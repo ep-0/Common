@@ -24,14 +24,14 @@ i think that maybe habits are kind of like votes, 3 a day at least, for the pers
 </note>
 ===== schema
 {
+  "type": "object",
   "properties": {
     "rewrite": {
-      "minLength": 1,
-      "type": "string"
+      "type": "string",
+      "minLength": 1
     }
   },
   "required": [
     "rewrite"
-  ],
-  "type": "object"
+  ]
 }

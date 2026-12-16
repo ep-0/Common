@@ -1,0 +1,21 @@
+[package]
+name = "cb-ui-richtext"
+description = "gpui WYSIWYG editor view over cb-richtext (RichTextView + formatting toolbar)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+cb-richtext = { workspace = true }
+gpui-kit = { workspace = true }
+icu_segmenter = { workspace = true }
+
+[dev-dependencies]
+gpui-kit = { workspace = true, features = ["test-support"] }
+gpui_platform = { workspace = true, features = ["bench-support"] }
+pulldown-cmark = { workspace = true }
+proptest = { workspace = true }

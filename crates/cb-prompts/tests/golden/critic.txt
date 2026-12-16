@@ -13,15 +13,19 @@ Habits shape us. Everyone knows this, so it needs no argument.
 </passage>
 ===== schema
 {
+  "type": "object",
   "properties": {
     "comments": {
+      "type": "array",
       "items": {
+        "type": "object",
         "properties": {
-          "comment": {
-            "maxLength": 400,
-            "type": "string"
+          "quote": {
+            "type": "string",
+            "maxLength": 300
           },
           "issue": {
+            "type": "string",
             "enum": [
               "thesis",
               "evidence",
@@ -31,16 +35,15 @@ Habits shape us. Everyone knows this, so it needs no argument.
               "clarity",
               "concision",
               "style"
-            ],
-            "type": "string"
+            ]
           },
-          "quote": {
-            "maxLength": 300,
-            "type": "string"
+          "comment": {
+            "type": "string",
+            "maxLength": 400
           },
           "suggestion": {
-            "maxLength": 300,
-            "type": "string"
+            "type": "string",
+            "maxLength": 300
           }
         },
         "required": [
@@ -48,22 +51,19 @@ Habits shape us. Everyone knows this, so it needs no argument.
           "issue",
           "comment",
           "suggestion"
-        ],
-        "type": "object"
+        ]
       },
-      "maxItems": 8,
-      "type": "array"
+      "maxItems": 8
     },
     "overall": {
-      "maxLength": 400,
-      "type": "string"
+      "type": "string",
+      "maxLength": 400
     }
   },
   "required": [
     "comments",
     "overall"
-  ],
-  "type": "object"
+  ]
 }
 
 ##########

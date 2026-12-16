@@ -1,8 +1,7 @@
 [workspace]
 resolver = "3"
-# Non-UI build: the ui/* crates and app/common-book are being redesigned ("Studio" UI with a custom WYSIWYG editor) and
-# are added to `members` (with their GUI pins) when that design lands. No crate listed here may depend on gpui.
-members = ["crates/*", "tools/cb-eval", "xtask"]
+# crates/* never depend on gpui; the GUI lives in ui/* (Studio UI) and app/common-book (the binary).
+members = ["crates/*", "tools/cb-eval", "xtask", "ui/*", "app/common-book"]
 
 [workspace.package]
 version = "0.1.0"
@@ -31,9 +30,16 @@ cb-spell = { path = "crates/cb-spell" }
 cb-api = { path = "crates/cb-api" }
 cb-core = { path = "crates/cb-core" }
 cb-testkit = { path = "crates/cb-testkit" }
+cb-richtext = { path = "crates/cb-richtext" }
+cb-ui-richtext = { path = "ui/cb-ui-richtext" }
+cb-ui-kit = { path = "ui/cb-ui-kit" }
+cb-ui-screens = { path = "ui/cb-ui-screens" }
 
-# GUI: intentionally absent in the non-UI build (gpui-kit, gpui, gpui_platform, lsp-types, embed-resource are pinned
-# when the UI crates are created).
+# GUI (merged from the former ui/ staging workspace)
+gpui-kit = { version = "=1.0.0" }
+gpui_platform = { version = "=0.3.0" }
+icu_segmenter = "=2.4.0"
+embed-resource = "3"
 
 # async and HTTP
 tokio = { version = "1.54", features = ["rt-multi-thread", "macros", "time", "sync", "net", "io-util", "fs"] }
@@ -44,7 +50,7 @@ reqwest = { version = "0.13.5", default-features = false, features = ["rustls", 
 
 # data
 serde = { version = "1.0.230", features = ["derive"] }
-serde_json = "1.0.157"
+serde_json = { version = "1.0.157", features = ["preserve_order"] }   # gpui enables it anyway; on everywhere so prompt JSON is the same in every build
 uuid = { version = "1.29", features = ["v7", "serde"] }
 jiff = { version = "1.1.1", features = ["serde"] }
 rusqlite = { version = "0.44", features = ["bundled", "backup", "functions"] }
@@ -107,7 +113,6 @@ dbg_macro = "deny"
 # Scaffold declares every crate's final dependency list up front so Cargo.lock is settled once (§13); stubs and
 # partially implemented crates therefore have unused dependencies by design. Re-enable after the integration wave.
 unused_dependencies = "allow"
-# cb-core is consumed only by app/common-book, which arrives with the UI redesign.
 unused_workspace_dependencies = "allow"
 
 [profile.dev.package."*"]

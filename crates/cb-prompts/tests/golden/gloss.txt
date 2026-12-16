@@ -15,17 +15,17 @@ We are what we repeatedly do.
 </quote>
 ===== schema
 {
+  "type": "object",
   "properties": {
     "gloss": {
-      "maxLength": 400,
+      "type": "string",
       "minLength": 1,
-      "type": "string"
+      "maxLength": 400
     }
   },
   "required": [
     "gloss"
-  ],
-  "type": "object"
+  ]
 }
 
 ##########

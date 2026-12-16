@@ -22,33 +22,34 @@ Habits are votes for the person I want to become.
 </rewrite>
 ===== schema
 {
+  "type": "object",
   "properties": {
-    "added": {
+    "dropped": {
+      "type": "array",
       "items": {
-        "maxLength": 160,
-        "type": "string"
+        "type": "string",
+        "maxLength": 160
       },
-      "maxItems": 5,
-      "type": "array"
+      "maxItems": 5
+    },
+    "added": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "maxLength": 160
+      },
+      "maxItems": 5
     },
     "certainty_changed": {
       "type": "boolean"
     },
-    "dropped": {
-      "items": {
-        "maxLength": 160,
-        "type": "string"
-      },
-      "maxItems": 5,
-      "type": "array"
-    },
     "verdict": {
+      "type": "string",
       "enum": [
         "same",
         "minor",
         "changed"
-      ],
-      "type": "string"
+      ]
     }
   },
   "required": [
@@ -56,6 +57,5 @@ Habits are votes for the person I want to become.
     "added",
     "certainty_changed",
     "verdict"
-  ],
-  "type": "object"
+  ]
 }

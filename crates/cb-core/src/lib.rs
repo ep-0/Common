@@ -38,13 +38,8 @@
 //! calls `process::exit(0)` after the quit callback, so destructors may never run. Safety rests on the recovery journal
 //! and the Job Object's `KILL_ON_JOB_CLOSE`.
 
-// Scaffold stubs have `todo!()` bodies; this expectation turns into a warning once every stub is implemented, which is
-// the core unit's cue to delete it.
-#![expect(
-    unused_variables,
-    reason = "scaffold stubs: todo!(\"core\") bodies do not use their parameters yet"
-)]
-
+mod adapters;
+mod api;
 mod config;
 mod handle;
 mod panic_hook;

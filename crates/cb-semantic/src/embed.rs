@@ -1,5 +1,5 @@
-//! The embedder seam and the pure helpers around it: long-input chunking, normalization, chunk averaging, the text a
-//! resource is embedded as, text hashes and a small in-memory cache of resource vectors (DESIGN §8.8).
+﻿//! The embedder seam and the pure helpers around it: long-input chunking, normalization, chunk averaging, the text a
+//! resource is embedded as, text hashes and a small in-memory cache of resource vectors (DESIGN Â§8.8).
 
 use std::collections::HashMap;
 
@@ -10,7 +10,7 @@ use futures::future::BoxFuture;
 
 use crate::error::SemanticError;
 
-/// Documents longer than this many words are chunked by paragraph (§8.8: "about 1,500 words").
+/// Documents longer than this many words are chunked by paragraph (Â§8.8: "about 1,500 words").
 pub(crate) const CHUNK_WORDS: usize = 1500;
 
 /// What the index needs from the scheduler's Embed lane. Production uses [`Scheduler`]; the crate's tests script
@@ -50,7 +50,7 @@ pub(crate) fn text_hash(text: &str) -> u64 {
     xxhash_rust::xxh3::xxh3_64(text.as_bytes())
 }
 
-/// The text a resource is embedded as (§8.7): "title. snippet" (no extra full stop after a title that already ends
+/// The text a resource is embedded as (Â§8.7): "title. snippet" (no extra full stop after a title that already ends
 /// in punctuation); the title alone without a snippet.
 pub(crate) fn resource_text(r: &Resource) -> String {
     let title = r.title.trim();
@@ -222,7 +222,7 @@ mod tests {
     fn resource(title: &str, snippet: Option<&str>) -> Resource {
         Resource {
             id: ResourceId::new(),
-            kind: ResourceKind::Article,
+            kind: ResourceKind::Paper,
             title: title.to_owned(),
             authors: Vec::new(),
             year: None,

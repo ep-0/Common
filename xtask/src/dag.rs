@@ -99,6 +99,7 @@ pub const ALLOWED_INTERNAL: &[(&str, &[&str])] = &[
         ],
     ),
     ("cb-testkit", &["cb-types"]),
+    ("cb-richtext", &[]),
     (
         "cb-eval",
         &[
@@ -129,8 +130,16 @@ pub const GUI_CRATES: &[&str] = &[
 ];
 
 /// The internal crates a `ui/*` crate may depend on (§3.2 rule 2).
-pub const UI_ALLOWED_INTERNAL: &[&str] =
-    &["cb-api", "cb-types", "cb-text", "cb-spell", "cb-ui-kit"];
+/// Prototype merge: the editor model (`cb-richtext`), the editor view and the screens are UI-side crates too.
+pub const UI_ALLOWED_INTERNAL: &[&str] = &[
+    "cb-api",
+    "cb-types",
+    "cb-text",
+    "cb-spell",
+    "cb-ui-kit",
+    "cb-richtext",
+    "cb-ui-richtext",
+];
 
 /// External crates `cb-api` must not depend on (in `[dependencies]`).
 pub const API_FORBIDDEN: &[&str] = &["tokio", "tokio-util", "reqwest", "gpui", "gpui-kit"];

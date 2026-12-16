@@ -1,8 +1,4 @@
 //! Append-only prompt assembly within a token budget (§8.9).
-#![expect(
-    unused_variables,
-    reason = "scaffold stub: bodies are todo!() until the dialogue unit implements them"
-)]
 
 use std::ops::Range;
 
@@ -97,5 +93,71 @@ pub fn assemble(
     budget: &ContextBudget,
     est: &dyn Fn(&str) -> u32,
 ) -> Result<PromptPlan, LlmError> {
-    todo!("dialogue")
+    let new_user = if guide.is_empty() {
+        new_user_text.to_owned()
+    } else if new_user_text.is_empty() {
+        guide.to_owned()
+    } else {
+        format!("{new_user_text}\n\n{guide}")
+    };
+    let live: Vec<&StoredTurn> = turns
+        .iter()
+        .filter(|t| !t.folded && t.status != TurnStatus::Superseded && t.role != TurnRole::Note)
+        .filter(|t| !(t.role == TurnRole::Assistant && t.sent_content.trim().is_empty()))
+        .collect();
+    let mut costs: Vec<u32> = live.iter().map(|t| est(&t.sent_content)).collect();
+    let system_tokens = est(stored_system);
+    let new_tokens = est(&new_user);
+    let margin = (budget.num_ctx as f32 * budget.margin) as u32;
+    let limit = budget
+        .num_ctx
+        .saturating_sub(budget.reserve_output)
+        .saturating_sub(margin);
+    let mut first = 0usize;
+    let total = |first: usize, costs: &[u32]| {
+        system_tokens + new_tokens + costs[first..].iter().copied().sum::<u32>()
+    };
+    // TODO(prototype): fold old turns into a <record> instead of dropping them.
+    while total(first, &costs) > limit && live.len() - first > budget.min_verbatim_turns as usize {
+        first += 1;
+    }
+    let estimate = total(first, &costs);
+    if estimate > limit {
+        return Err(LlmError::ContextOverflow {
+            estimated: estimate,
+            limit,
+        });
+    }
+    let kept = &live[first..];
+    costs.drain(..first);
+    let history: Vec<ChatMessage> = kept
+        .iter()
+        .map(|t| match t.role {
+            TurnRole::Assistant => ChatMessage::assistant(t.sent_content.clone()),
+            _ => ChatMessage::user(t.sent_content.clone()),
+        })
+        .collect();
+    let needs_fold = (estimate as f32 > limit as f32 * budget.fold_trigger
+        && kept.len() > budget.min_verbatim_turns as usize)
+        .then(|| {
+            let fold_to = kept.len() - budget.min_verbatim_turns as usize;
+            kept[0].n..kept[fold_to].n
+        });
+    let report = ContextReport {
+        num_ctx: budget.num_ctx,
+        system: system_tokens,
+        seed: 0,
+        record: 0,
+        history: costs.iter().sum::<u32>() + new_tokens,
+        reserved: budget.reserve_output,
+        folded_turns: turns.iter().filter(|t| t.folded).count() as u32 + first as u32,
+    };
+    Ok(PromptPlan {
+        system: stored_system.to_owned(),
+        history,
+        new_user: ChatMessage::user(new_user),
+        estimate,
+        report,
+        needs_fold,
+    })
 }

@@ -24,39 +24,42 @@ People act in identity-congruent ways.
 </results>
 ===== schema
 {
+  "type": "object",
   "properties": {
     "judgments": {
+      "type": "array",
       "items": {
+        "type": "object",
         "properties": {
           "id": {
+            "type": "string",
             "enum": [
               "r1",
               "r2"
-            ],
-            "type": "string"
+            ]
           },
           "reason": {
-            "maxLength": 160,
-            "type": "string"
+            "type": "string",
+            "maxLength": 160
           },
           "relation": {
+            "type": "string",
             "enum": [
               "supports",
               "challenges",
               "context",
               "source",
               "none"
-            ],
-            "type": "string"
+            ]
           },
           "relevance": {
+            "type": "integer",
             "enum": [
               0,
               1,
               2,
               3
-            ],
-            "type": "integer"
+            ]
           }
         },
         "required": [
@@ -64,16 +67,13 @@ People act in identity-congruent ways.
           "reason",
           "relation",
           "relevance"
-        ],
-        "type": "object"
+        ]
       },
-      "maxItems": 2,
       "minItems": 2,
-      "type": "array"
+      "maxItems": 2
     }
   },
   "required": [
     "judgments"
-  ],
-  "type": "object"
+  ]
 }

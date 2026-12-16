@@ -1,10 +1,6 @@
 //! The deterministic move planner (§8.9).
-#![expect(
-    unused_variables,
-    reason = "scaffold stub: bodies are todo!() until the dialogue unit implements them"
-)]
 
-use cb_prompts::dialogue::ModeSpec;
+use cb_prompts::dialogue::{CONSOLIDATE_MOVE, EXAMPLE_MOVE, ModeSpec, MoveSpec, scaffold_move};
 use cb_types::LengthHint;
 
 use crate::phase::ModeState;
@@ -31,5 +27,64 @@ pub fn plan_move(
     chosen: Option<&str>,
     length: LengthHint,
 ) -> MovePlan {
-    todo!("dialogue")
+    let max_words = match length {
+        LengthHint::Shorter => (spec.max_words * 3 / 5).max(20),
+        LengthHint::Normal => spec.max_words,
+        LengthHint::Longer => spec.max_words * 8 / 5,
+    };
+    let plan = |m: Option<&'static MoveSpec>| MovePlan {
+        move_id: m.map(|m| m.id),
+        extra: Vec::new(),
+        max_words,
+    };
+    let Some(phase) = spec
+        .phases
+        .get(state.phase_ix)
+        .or_else(|| spec.phases.last())
+    else {
+        return plan(None);
+    };
+    if let Some(id) = chosen {
+        return plan(find_move(spec, id));
+    }
+    if state.turn == 0 {
+        return plan(phase.moves.first());
+    }
+    let words = last_user.split_whitespace().count();
+    let lower = last_user.to_lowercase();
+    if words < 12
+        || ["not sure", "don't know", "dont know", "do not know", "no idea"]
+            .iter()
+            .any(|p| lower.contains(p))
+    {
+        return plan(Some(scaffold_move(phase)));
+    }
+    if (state.turn + 1) % 6 == 0 {
+        return plan(Some(&CONSOLIDATE_MOVE));
+    }
+    let recent: Vec<&str> = state
+        .moves_used
+        .iter()
+        .rev()
+        .take(2)
+        .map(String::as_str)
+        .collect();
+    let candidates: Vec<&'static MoveSpec> = phase
+        .moves
+        .iter()
+        .filter(|m| !recent.contains(&m.id))
+        .collect();
+    if candidates.is_empty() {
+        return plan(phase.moves.first());
+    }
+    plan(Some(candidates[state.turn as usize % candidates.len()]))
+}
+
+/// The move with id `id` in any phase of `spec` (or one of the shared moves).
+pub(crate) fn find_move(spec: &ModeSpec, id: &str) -> Option<&'static MoveSpec> {
+    spec.phases
+        .iter()
+        .flat_map(|p| p.moves.iter())
+        .find(|m| m.id == id)
+        .or_else(|| [&CONSOLIDATE_MOVE, &EXAMPLE_MOVE].into_iter().find(|m| m.id == id))
 }

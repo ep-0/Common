@@ -4,7 +4,7 @@ family: catalog
 task: Analyze
 think: false
 sampling: temperature=0.2 top_p=0.8 top_k=20 min_p=0 presence_penalty=0 repeat_penalty=1 repeat_last_n=64 num_predict=450 seed=None stop=[]
-ctx: {"original":"“We are what we repeatedly do.” — Will Durant, The Story of Philosophy","allowed_ids":[],"user_turns":[],"blocked_tags":[],"passage":null}
+ctx: {"original":"“We are what we repeatedly do.” — Will Durant, The Story of Philosophy","allowed_ids":["user_kind=quote"],"user_turns":[],"blocked_tags":[],"passage":null}
 ===== System
 You index entries in a private commonplace book. An entry is a short thought, a quotation, a question, or a pointer to something to read.
 Read the entry inside <entry> and fill in the JSON fields.

@@ -15,58 +15,59 @@ You keep the running record of a long dialogue so it can continue after older tu
 </turns>
 ===== schema
 {
+  "type": "object",
   "properties": {
-    "agreed_definitions": {
+    "user_positions": {
+      "type": "array",
       "items": {
-        "maxLength": 160,
-        "type": "string"
+        "type": "string",
+        "maxLength": 160
       },
-      "maxItems": 6,
-      "type": "array"
+      "maxItems": 8
     },
     "challenges_raised": {
+      "type": "array",
       "items": {
-        "maxLength": 160,
-        "type": "string"
+        "type": "string",
+        "maxLength": 160
       },
-      "maxItems": 8,
-      "type": "array"
+      "maxItems": 8
     },
     "concessions": {
+      "type": "array",
       "items": {
-        "maxLength": 160,
-        "type": "string"
+        "type": "string",
+        "maxLength": 160
       },
-      "maxItems": 6,
-      "type": "array"
+      "maxItems": 6
     },
-    "current_focus": {
-      "maxLength": 160,
-      "type": "string"
-    },
-    "key_examples": {
+    "agreed_definitions": {
+      "type": "array",
       "items": {
-        "maxLength": 160,
-        "type": "string"
+        "type": "string",
+        "maxLength": 160
       },
-      "maxItems": 5,
-      "type": "array"
+      "maxItems": 6
     },
     "open_questions": {
+      "type": "array",
       "items": {
-        "maxLength": 160,
-        "type": "string"
+        "type": "string",
+        "maxLength": 160
       },
-      "maxItems": 6,
-      "type": "array"
+      "maxItems": 6
     },
-    "user_positions": {
+    "key_examples": {
+      "type": "array",
       "items": {
-        "maxLength": 160,
-        "type": "string"
+        "type": "string",
+        "maxLength": 160
       },
-      "maxItems": 8,
-      "type": "array"
+      "maxItems": 5
+    },
+    "current_focus": {
+      "type": "string",
+      "maxLength": 160
     }
   },
   "required": [
@@ -77,8 +78,7 @@ You keep the running record of a long dialogue so it can continue after older tu
     "open_questions",
     "key_examples",
     "current_focus"
-  ],
-  "type": "object"
+  ]
 }
 
 ##########

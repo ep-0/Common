@@ -34,6 +34,40 @@ pub mod metrics;
 pub mod report;
 pub mod run;
 
+/// Test helpers shared by the module tests.
+#[cfg(test)]
+pub(crate) mod test_support {
+    use std::path::{Path, PathBuf};
+
+    /// A temporary directory removed on drop.
+    pub(crate) struct TempDir(PathBuf);
+
+    impl TempDir {
+        pub(crate) fn new(prefix: &str) -> Self {
+            let unique = format!(
+                "cb-eval-{prefix}-{}-{}",
+                std::process::id(),
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |d| d.as_nanos())
+            );
+            let dir = std::env::temp_dir().join(unique);
+            std::fs::create_dir_all(&dir).expect("create temp dir");
+            Self(dir)
+        }
+
+        pub(crate) fn path(&self) -> &Path {
+            &self.0
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+}
+
 use std::process::ExitCode;
 
 /// The whole program: parses `args` (without the program name), initializes tracing (`RUST_LOG`, default `info`),
@@ -46,5 +80,10 @@ use std::process::ExitCode;
 /// Bad arguments, unreadable corpus or report files, or a live suite that could not run (for example Ollama is not
 /// reachable).
 pub fn run_cli<I: IntoIterator<Item = String>>(args: I) -> anyhow::Result<ExitCode> {
-    todo!("eval")
+    // TODO(prototype): the evaluation harness is not wired up yet (cli/corpus/metrics/gates are partly written).
+    let args: Vec<String> = args.into_iter().collect();
+    anyhow::bail!(
+        "cb-eval is not implemented in this prototype (arguments: {})",
+        args.join(" ")
+    )
 }

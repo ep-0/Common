@@ -42,45 +42,10 @@ maybe the reason habits stick is that they are votes for who I want to be
 TASK: kind. Fill in only language, kind, quote, title and entities.
 ===== schema
 {
+  "type": "object",
   "properties": {
-    "entities": {
-      "items": {
-        "properties": {
-          "name": {
-            "type": "string"
-          },
-          "type": {
-            "enum": [
-              "person",
-              "work",
-              "concept",
-              "place",
-              "organization",
-              "event"
-            ],
-            "type": "string"
-          }
-        },
-        "required": [
-          "name",
-          "type"
-        ],
-        "type": "object"
-      },
-      "maxItems": 8,
-      "type": "array"
-    },
-    "kind": {
-      "enum": [
-        "thought",
-        "quote",
-        "question",
-        "observation",
-        "reference"
-      ],
-      "type": "string"
-    },
     "language": {
+      "type": "string",
       "enum": [
         "en",
         "de",
@@ -92,21 +57,31 @@ TASK: kind. Fill in only language, kind, quote, title and entities.
         "la",
         "el",
         "other"
-      ],
-      "type": "string"
+      ]
+    },
+    "kind": {
+      "type": "string",
+      "enum": [
+        "thought",
+        "quote",
+        "question",
+        "observation",
+        "reference"
+      ]
     },
     "quote": {
+      "type": "object",
       "properties": {
-        "author": {
-          "type": "string"
-        },
-        "locator": {
-          "type": "string"
-        },
         "text": {
           "type": "string"
         },
+        "author": {
+          "type": "string"
+        },
         "work": {
+          "type": "string"
+        },
+        "locator": {
           "type": "string"
         }
       },
@@ -115,12 +90,38 @@ TASK: kind. Fill in only language, kind, quote, title and entities.
         "author",
         "work",
         "locator"
-      ],
-      "type": "object"
+      ]
     },
     "title": {
-      "maxLength": 80,
-      "type": "string"
+      "type": "string",
+      "maxLength": 80
+    },
+    "entities": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "person",
+              "work",
+              "concept",
+              "place",
+              "organization",
+              "event"
+            ]
+          }
+        },
+        "required": [
+          "name",
+          "type"
+        ]
+      },
+      "maxItems": 8
     }
   },
   "required": [
@@ -129,8 +130,7 @@ TASK: kind. Fill in only language, kind, quote, title and entities.
     "quote",
     "title",
     "entities"
-  ],
-  "type": "object"
+  ]
 }
 
 ##########
@@ -177,9 +177,21 @@ maybe the reason habits stick is that they are votes for who I want to be
 TASK: tags. Fill in only tags and domains.
 ===== schema
 {
+  "type": "object",
   "properties": {
-    "domains": {
+    "tags": {
+      "type": "array",
       "items": {
+        "type": "string",
+        "maxLength": 40
+      },
+      "minItems": 1,
+      "maxItems": 5
+    },
+    "domains": {
+      "type": "array",
+      "items": {
+        "type": "string",
         "enum": [
           "philosophy",
           "literature",
@@ -194,28 +206,16 @@ TASK: tags. Fill in only tags and domains.
           "education",
           "personal",
           "other"
-        ],
-        "type": "string"
+        ]
       },
-      "maxItems": 2,
       "minItems": 1,
-      "type": "array"
-    },
-    "tags": {
-      "items": {
-        "maxLength": 40,
-        "type": "string"
-      },
-      "maxItems": 5,
-      "minItems": 1,
-      "type": "array"
+      "maxItems": 2
     }
   },
   "required": [
     "tags",
     "domains"
-  ],
-  "type": "object"
+  ]
 }
 
 ##########
@@ -262,24 +262,24 @@ maybe the reason habits stick is that they are votes for who I want to be
 TASK: queries. Fill in only keyword_queries and semantic_query.
 ===== schema
 {
+  "type": "object",
   "properties": {
     "keyword_queries": {
+      "type": "array",
       "items": {
-        "maxLength": 80,
-        "type": "string"
+        "type": "string",
+        "maxLength": 80
       },
-      "maxItems": 3,
       "minItems": 2,
-      "type": "array"
+      "maxItems": 3
     },
     "semantic_query": {
-      "maxLength": 240,
-      "type": "string"
+      "type": "string",
+      "maxLength": 240
     }
   },
   "required": [
     "keyword_queries",
     "semantic_query"
-  ],
-  "type": "object"
+  ]
 }

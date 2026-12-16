@@ -1,0 +1,17 @@
+[package]
+name = "cb-richtext"
+description = "Rich-text document model, Markdown codec, edits and undo (no gpui)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+pulldown-cmark = { workspace = true }
+unicode-segmentation = { workspace = true }
+
+[dev-dependencies]
+proptest = { workspace = true }

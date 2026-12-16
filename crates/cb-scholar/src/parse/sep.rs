@@ -162,7 +162,8 @@ fn entry_url(entry_path: &str) -> Option<String> {
     let tail = tail.trim();
     let tail_ok = tail
         .bytes()
-        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'/'));
+        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'/'))
+        && !tail.split('/').any(|seg| seg == "." || seg == "..");
     Some(if tail.is_empty() || !tail_ok {
         format!("{SEP_ROOT}/entries/{slug}/")
     } else {

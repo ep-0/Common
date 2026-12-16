@@ -94,6 +94,8 @@ const QUOTE_MIN_SIMILARITY: f32 = 0.9;
 const NAME_MIN_SIMILARITY: f32 = 0.85;
 /// An unquoted trailing ` — Name, Work` counts as an attribution when it has at most this many words.
 const MAX_ATTRIBUTION_WORDS: usize = 8;
+/// Words in the name part of an attribution tail.
+const MAX_NAME_WORDS: usize = 5;
 /// Quoted spans shorter than this are not taken as "the quotation" of an entry.
 const MIN_QUOTED_WORDS: usize = 3;
 
@@ -831,6 +833,36 @@ fn quote_scan(text: &str) -> (Vec<Range<usize>>, Vec<usize>) {
     (regions, unclosed)
 }
 
+/// The byte index of the mark closing a quotation opened by `open`, searching from `from`.
+fn closing_mark(text: &str, from: usize, open: char) -> Option<usize> {
+    let close = match open {
+        '\u{201C}' => '\u{201D}',
+        '\u{201E}' => '\u{201C}',
+        '\u{00AB}' => '\u{00BB}',
+        _ => '"',
+    };
+    text[from..].find(close).map(|i| from + i)
+}
+
+/// Whether two names (authors or works) are the same, ignoring case, punctuation and spacing (fuzzy, 0.85).
+fn same_name(a: &str, b: &str) -> bool {
+    let norm = |s: &str| {
+        s.chars()
+            .filter(|c| c.is_alphanumeric() || c.is_whitespace())
+            .collect::<String>()
+            .to_lowercase()
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    let (a, b) = (norm(a), norm(b));
+    !a.is_empty()
+        && !b.is_empty()
+        && (a == b
+            || fuzzy_contains(&a, &b, NAME_MIN_SIMILARITY)
+            || fuzzy_contains(&b, &a, NAME_MIN_SIMILARITY))
+}
+
 fn opens_quote(text: &str, at: usize, c: char) -> bool {
     match c {
         '\u{201C}' | '\u{201E}' | '\u{00AB}' => true,
@@ -1403,29 +1435,29 @@ mod tests {
     fn quote_core_finds_the_quotation() {
         let o = "\u{201C}We suffer more often in imagination than in reality.\u{201D} \u{2014} Seneca, Letters";
         assert_eq!(
-            &o[quote_core(o, 0..o.len())],
+            &o[quote_core(o)],
             "We suffer more often in imagination than in reality."
         );
         let o = "We suffer more in imagination than in reality \u{2014} Seneca";
         assert_eq!(
-            &o[quote_core(o, 0..o.len())],
+            &o[quote_core(o)],
             "We suffer more in imagination than in reality"
         );
         let o = "The unexamined life is not worth living\n\u{2014} Socrates, Apology";
         assert_eq!(
-            &o[quote_core(o, 0..o.len())],
+            &o[quote_core(o)],
             "The unexamined life is not worth living"
         );
         let o = "> A long excerpt from a book";
-        assert_eq!(&o[quote_core(o, 0..o.len())], "A long excerpt from a book");
+        assert_eq!(&o[quote_core(o)], "A long excerpt from a book");
         let o = "I love how Kant puts it: \"two things fill the mind with wonder\" in the Critique";
         assert_eq!(
-            &o[quote_core(o, 0..o.len())],
+            &o[quote_core(o)],
             "two things fill the mind with wonder"
         );
         // A dash inside prose followed by a lowercase clause is not an attribution.
         let o = "Plato is dear to me \u{2014} but dearer still is truth";
-        assert_eq!(&o[quote_core(o, 0..o.len())], o);
+        assert_eq!(&o[quote_core(o)], o);
     }
 
     #[test]

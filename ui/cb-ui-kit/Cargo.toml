@@ -1,0 +1,19 @@
+[package]
+name = "cb-ui-kit"
+description = "Studio theme, fonts and shell widgets (title strip, sidebar, status bar, palette) + Workspace"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+cb-api = { workspace = true }
+cb-types = { workspace = true }
+gpui-kit = { workspace = true }
+
+[dev-dependencies]
+cb-api = { workspace = true, features = ["fake"] }
+gpui-kit = { workspace = true, features = ["test-support"] }

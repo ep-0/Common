@@ -867,6 +867,12 @@ impl ScholarHub {
             .collect()
     }
 
+    /// The live configuration (additive, prototype: cb-enrich plans retrievals with it).
+    #[must_use]
+    pub fn config(&self) -> ScholarConfig {
+        self.inner.snapshot().cfg.clone()
+    }
+
     /// Replaces the live configuration (settings or secrets changed); in-flight requests finish under the old one.
     pub fn set_config(&self, cfg: ScholarConfig) {
         let snap = Arc::new(Snapshot {

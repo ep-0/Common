@@ -1,0 +1,32 @@
+[package]
+name = "common-book"
+description = "Common Book: the Windows app binary (wires cb-core to the Studio UI)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+build = "build.rs"
+
+[[bin]]
+name = "common-book"
+path = "src/main.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+cb-api = { workspace = true }
+cb-core = { workspace = true }
+cb-settings = { workspace = true }
+cb-types = { workspace = true }
+cb-ui-kit = { workspace = true }
+cb-ui-screens = { workspace = true }
+gpui-kit = { workspace = true }
+futures = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+tracing-appender = { workspace = true }
+windows-sys = { workspace = true }
+
+[build-dependencies]
+embed-resource = { workspace = true }

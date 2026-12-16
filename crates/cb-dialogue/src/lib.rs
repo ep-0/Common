@@ -101,4 +101,51 @@ mod tests {
         let json = serde_json::to_string(&s).unwrap();
         assert_eq!(serde_json::from_str::<ModeState>(&json).unwrap(), s);
     }
+
+    #[test]
+    fn socratic_planner_and_phases_advance() {
+        let spec = cb_prompts::dialogue::spec(DialogueMode::Socratic);
+        let mut st = ModeState::new(DialogueMode::Socratic, Challenge::Gentle);
+        let first = plan_move(spec, &st, "", None, cb_types::LengthHint::Normal);
+        assert_eq!(first.move_id, spec.phases[0].moves.first().map(|m| m.id));
+        for _ in 0..20 {
+            let p = plan_move(
+                spec,
+                &st,
+                "I think habits matter more than goals because they shape what we do every single day.",
+                None,
+                cb_types::LengthHint::Normal,
+            );
+            advance_phase(spec, &mut st, p.move_id);
+        }
+        assert_eq!(st.turn, 20);
+        assert!(st.phase_ix < spec.phases.len());
+    }
+
+    #[test]
+    fn assemble_appends_the_guide_and_drops_superseded_turns() {
+        let turns = vec![
+            StoredTurn {
+                n: 1,
+                role: cb_types::TurnRole::User,
+                sent_content: "hi".into(),
+                status: cb_types::TurnStatus::Complete,
+                folded: false,
+            },
+            StoredTurn {
+                n: 2,
+                role: cb_types::TurnRole::Assistant,
+                sent_content: "old".into(),
+                status: cb_types::TurnStatus::Superseded,
+                folded: false,
+            },
+        ];
+        let est = |t: &str| u32::try_from(t.len()).unwrap_or(u32::MAX);
+        let p = assemble("sys", &turns, "next", "<guide>g</guide>", &ContextBudget::default(), &est)
+            .expect("fits");
+        assert_eq!(p.history.len(), 1);
+        assert_eq!(p.new_user.content, "next\n\n<guide>g</guide>");
+        let tiny = ContextBudget::new(100, false);
+        assert!(assemble("sys", &turns, "next", "", &tiny, &est).is_err());
+    }
 }

@@ -66,18 +66,12 @@ pub(super) fn markup_text(raw: &str) -> String {
         }
     }
     escaped.push_str(rest);
-    if has_tags {
+    if has_tags || raw.contains('&') {
+        // No tags but entities: the HTML converter decodes every named entity (`&eacute;`); literal `<` were escaped.
         clean_text(&escaped)
     } else {
         collapse_ws(&decode_entities(raw))
     }
-}
-
-/// A snippet of text that is already plain (the arXiv summary, whose entities the XML reader decoded): whitespace
-/// collapsed and cut to 300 characters, nothing decoded or stripped.
-fn plain_snippet(raw: &str) -> Option<String> {
-    let text = collapse_ws(raw);
-    (!text.is_empty()).then(|| cut_snippet(&text, SNIPPET_CHARS))
 }
 
 // ------------------------------------------------------------------------------------------------------------------
@@ -86,6 +80,7 @@ fn plain_snippet(raw: &str) -> Option<String> {
 /// The records of a result list, each read on its own: a record that does not fit `T` is skipped (logged at debug),
 /// so one odd record cannot fail a whole page. A missing or `null` list is empty; a list that is not an array is a
 /// parse error (the response has another shape).
+#[allow(dead_code)] // TODO(prototype): wire the lenient readers into the opt-in parsers.
 fn records<T: DeserializeOwned>(source: &str, list: Option<Value>) -> Result<Vec<T>, SourceError> {
     match list {
         None | Some(Value::Null) => Ok(Vec::new()),
@@ -108,6 +103,7 @@ fn records<T: DeserializeOwned>(source: &str, list: Option<Value>) -> Result<Vec
 /// A list read leniently (`#[serde(default, deserialize_with = "lenient_vec")]`): `null` is empty, an element that
 /// does not fit `T` is dropped, and a lone value is a one-element list. serde's `default` alone covers only a missing
 /// field, so an explicit `null` would fail the record.
+#[allow(dead_code)] // TODO(prototype): wire the lenient readers into the opt-in parsers.
 pub(super) fn lenient_vec<'de, D, T>(d: D) -> Result<Vec<T>, D::Error>
 where
     D: Deserializer<'de>,
@@ -125,6 +121,7 @@ where
 
 /// A count read leniently (`#[serde(default, deserialize_with = "lenient_count")]`): a non-negative integer
 /// (saturated at `u32::MAX`) or a string of one; anything else (`null`, `-1`, `"n/a"`) is unknown.
+#[allow(dead_code)] // TODO(prototype): wire the lenient readers into the opt-in parsers.
 pub(super) fn lenient_count<'de, D: Deserializer<'de>>(d: D) -> Result<Option<u32>, D::Error> {
     let saturate = |c: u64| u32::try_from(c).unwrap_or(u32::MAX);
     Ok(match Value::deserialize(d)? {
@@ -822,7 +819,7 @@ pub fn arxiv(atom: &str) -> Result<Vec<Resource>, SourceError> {
             doi: entry.child_text("doi").as_deref().and_then(normalize_doi),
             oa_url: Some(pdf.unwrap_or_else(|| abs.clone())),
             url: abs,
-            snippet: entry.child_text("summary").as_deref().and_then(snippet),
+            snippet: entry.child_text("summary").as_deref().and_then(|t| abstract_snippet(Some(t))),
             citations: None,
             hits: one_hit(SourceId::Arxiv, native_id, rank),
         });

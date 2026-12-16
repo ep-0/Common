@@ -17,7 +17,6 @@ fn fatal_count(issues: &[cb_types::ValidationIssue]) -> usize {
 /// glosses as "Suggests that…", which makes "{Name} suggests that…" the most likely way a small model names the
 /// author, and the sentence-initial check only recognizes a short list of saying verbs.
 #[test]
-#[ignore = "review finding: gloss name check misses sentence-initial names with common verbs"]
 fn gloss_names_at_sentence_start_with_common_verbs_are_caught() {
     let quote = "We suffer more often in imagination than in reality.";
     let ctx = gloss::build(quote, None).ctx;
@@ -225,7 +224,6 @@ fn interlocutor_guide_names_no_placeholder() {
 /// quoted speech of three words or more is cut down to the inner quoted phrase, because `quote_core` runs on the
 /// aligned slice (where the outer marks and attribution are gone) and picks the longest inner quoted span.
 #[test]
-#[ignore = "review finding: nested quoted speech narrows the aligned quotation to the inner phrase"]
 fn quotation_containing_quoted_speech_is_kept_whole() {
     let mut wrong = Vec::new();
     for full in [
@@ -262,7 +260,6 @@ fn quotation_containing_quoted_speech_is_kept_whole() {
 /// quotation short, the cut-off words count as "outside" the quotation, so a name the quotation merely mentions
 /// becomes an `InText` attribution.
 #[test]
-#[ignore = "review finding: a name inside a cut-short quotation becomes an in-text attribution"]
 fn a_name_mentioned_inside_an_unattributed_quotation_is_no_attribution() {
     // The model copies the quoted words without the marks, as the few-shot answer does.
     let words = "We suffer more in imagination than in reality - Seneca knew this well.";

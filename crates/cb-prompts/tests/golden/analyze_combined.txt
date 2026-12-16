@@ -41,9 +41,100 @@ maybe the reason habits stick is that they are votes for who I want to be
 <hint>looks like: thought</hint>
 ===== schema
 {
+  "type": "object",
   "properties": {
-    "domains": {
+    "language": {
+      "type": "string",
+      "enum": [
+        "en",
+        "de",
+        "fr",
+        "es",
+        "it",
+        "pt",
+        "nl",
+        "la",
+        "el",
+        "other"
+      ]
+    },
+    "kind": {
+      "type": "string",
+      "enum": [
+        "thought",
+        "quote",
+        "question",
+        "observation",
+        "reference"
+      ]
+    },
+    "quote": {
+      "type": "object",
+      "properties": {
+        "text": {
+          "type": "string"
+        },
+        "author": {
+          "type": "string"
+        },
+        "work": {
+          "type": "string"
+        },
+        "locator": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "text",
+        "author",
+        "work",
+        "locator"
+      ]
+    },
+    "title": {
+      "type": "string",
+      "maxLength": 80
+    },
+    "entities": {
+      "type": "array",
       "items": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "person",
+              "work",
+              "concept",
+              "place",
+              "organization",
+              "event"
+            ]
+          }
+        },
+        "required": [
+          "name",
+          "type"
+        ]
+      },
+      "maxItems": 8
+    },
+    "tags": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "maxLength": 40
+      },
+      "minItems": 1,
+      "maxItems": 5
+    },
+    "domains": {
+      "type": "array",
+      "items": {
+        "type": "string",
         "enum": [
           "philosophy",
           "literature",
@@ -58,113 +149,23 @@ maybe the reason habits stick is that they are votes for who I want to be
           "education",
           "personal",
           "other"
-        ],
-        "type": "string"
+        ]
       },
-      "maxItems": 2,
       "minItems": 1,
-      "type": "array"
-    },
-    "entities": {
-      "items": {
-        "properties": {
-          "name": {
-            "type": "string"
-          },
-          "type": {
-            "enum": [
-              "person",
-              "work",
-              "concept",
-              "place",
-              "organization",
-              "event"
-            ],
-            "type": "string"
-          }
-        },
-        "required": [
-          "name",
-          "type"
-        ],
-        "type": "object"
-      },
-      "maxItems": 8,
-      "type": "array"
+      "maxItems": 2
     },
     "keyword_queries": {
+      "type": "array",
       "items": {
-        "maxLength": 80,
-        "type": "string"
+        "type": "string",
+        "maxLength": 80
       },
-      "maxItems": 3,
       "minItems": 2,
-      "type": "array"
-    },
-    "kind": {
-      "enum": [
-        "thought",
-        "quote",
-        "question",
-        "observation",
-        "reference"
-      ],
-      "type": "string"
-    },
-    "language": {
-      "enum": [
-        "en",
-        "de",
-        "fr",
-        "es",
-        "it",
-        "pt",
-        "nl",
-        "la",
-        "el",
-        "other"
-      ],
-      "type": "string"
-    },
-    "quote": {
-      "properties": {
-        "author": {
-          "type": "string"
-        },
-        "locator": {
-          "type": "string"
-        },
-        "text": {
-          "type": "string"
-        },
-        "work": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "text",
-        "author",
-        "work",
-        "locator"
-      ],
-      "type": "object"
+      "maxItems": 3
     },
     "semantic_query": {
-      "maxLength": 240,
-      "type": "string"
-    },
-    "tags": {
-      "items": {
-        "maxLength": 40,
-        "type": "string"
-      },
-      "maxItems": 5,
-      "minItems": 1,
-      "type": "array"
-    },
-    "title": {
-      "maxLength": 80,
-      "type": "string"
+      "type": "string",
+      "maxLength": 240
     }
   },
   "required": [
@@ -177,6 +178,5 @@ maybe the reason habits stick is that they are votes for who I want to be
     "domains",
     "keyword_queries",
     "semantic_query"
-  ],
-  "type": "object"
+  ]
 }

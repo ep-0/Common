@@ -1,0 +1,26 @@
+[package]
+name = "cb-ui-screens"
+description = "Studio screens: essay, book, capture, insert picker, dialogue, settings/models, welcome"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+# Pulls in cb-api's in-memory FakeCore (used by the prototype example and tests).
+fake = ["cb-api/fake"]
+
+[dependencies]
+cb-api = { workspace = true }
+cb-types = { workspace = true }
+cb-richtext = { workspace = true }
+cb-ui-richtext = { workspace = true }
+cb-ui-kit = { workspace = true }
+gpui-kit = { workspace = true }
+
+[dev-dependencies]
+cb-api = { workspace = true, features = ["fake"] }
+gpui-kit = { workspace = true, features = ["test-support"] }

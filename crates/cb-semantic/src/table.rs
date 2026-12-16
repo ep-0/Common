@@ -24,6 +24,7 @@ impl VectorTable {
     }
 
     /// Number of rows.
+    #[allow(dead_code)]
     pub(crate) fn len(&self) -> usize {
         self.owners.len()
     }

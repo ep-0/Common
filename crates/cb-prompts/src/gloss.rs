@@ -189,38 +189,100 @@ pub(crate) fn unstated_names(gloss: &str, quote: &str, allowed: &[String]) -> Ve
     found
 }
 
-/// Verbs of saying that, after a sentence-initial capitalized word, mark it as a person ("Seneca argues").
-const SAYING_VERBS: [&str; 30] = [
-    "argues",
+/// Verbs whose subject is a person: after a sentence-initial capitalized word they mark it as a name
+/// ("Seneca argues", "Epictetus teaches", "Seneca held").
+const SAYING_VERBS: [&str; 91] = [
+    "admits",
+    "admitted",
+    "advised",
+    "advises",
     "argued",
-    "says",
+    "argues",
+    "asked",
+    "asks",
+    "believed",
+    "believes",
+    "claimed",
+    "claims",
+    "concluded",
+    "concludes",
+    "considered",
+    "considers",
+    "contended",
+    "contends",
+    "counseled",
+    "counselled",
+    "counsels",
+    "declared",
+    "declares",
+    "denied",
+    "denies",
+    "described",
+    "describes",
+    "doubted",
+    "doubts",
+    "emphasized",
+    "emphasizes",
+    "explained",
+    "explains",
+    "feared",
+    "fears",
+    "held",
+    "holds",
+    "hoped",
+    "hopes",
+    "implied",
+    "implies",
+    "insisted",
+    "insists",
+    "knew",
+    "knows",
+    "maintained",
+    "maintains",
+    "noted",
+    "notes",
+    "observed",
+    "observes",
+    "pointed",
+    "points",
+    "proposed",
+    "proposes",
+    "quipped",
+    "quips",
+    "reasoned",
+    "reasons",
+    "recalled",
+    "recalls",
+    "recognized",
+    "recognizes",
+    "remarked",
+    "remarks",
+    "reminded",
+    "reminds",
     "said",
+    "saw",
+    "says",
+    "sees",
+    "stressed",
+    "stresses",
+    "suggested",
+    "suggests",
+    "taught",
+    "teaches",
+    "tells",
+    "thinks",
+    "thought",
+    "told",
+    "understands",
+    "understood",
+    "urged",
+    "urges",
+    "wanted",
+    "wants",
+    "warned",
+    "warns",
     "writes",
     "wrote",
-    "claims",
-    "claimed",
-    "believes",
-    "believed",
-    "insists",
-    "insisted",
-    "contends",
-    "contended",
-    "maintains",
-    "maintained",
-    "observes",
-    "observed",
-    "warns",
-    "warned",
-    "urges",
-    "urged",
-    "advises",
-    "advised",
-    "thought",
-    "thinks",
-    "asks",
-    "asked",
-    "quips",
-    "quipped",
 ];
 
 /// Whether a sentence-initial capitalized word reads as a name (see [`unstated_names`]).
@@ -232,11 +294,21 @@ fn reads_as_name(raw: &str, next: Option<&str>, stops: &BTreeSet<&str>) -> bool 
     if word.ends_with("'s") || word.ends_with("\u{2019}s") {
         return true;
     }
+    let next = next.map(|n| n.trim_matches(|c: char| !c.is_alphanumeric()));
+    // An appositive ("Seneca, writing to a friend, …" / "Seneca, who …") marks a person; an adverb ("Ultimately,")
+    // does not.
+    if raw.ends_with(',') {
+        let lower = word.to_lowercase();
+        return !lower.ends_with("ly")
+            && next.is_some_and(|n| {
+                n.starts_with(char::is_lowercase) && (n.ends_with("ing") || n == "who")
+            });
+    }
     // A sentence or clause that ends at this word has no next word to read.
-    if raw.ends_with([',', ';', ':', '.', '!', '?']) {
+    if raw.ends_with([';', ':', '.', '!', '?']) {
         return false;
     }
-    let Some(next) = next.map(|n| n.trim_matches(|c: char| !c.is_alphanumeric())) else {
+    let Some(next) = next else {
         return false;
     };
     (next != "I" && next.chars().next().is_some_and(char::is_uppercase))

@@ -2,11 +2,15 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use cb_api::RecoveryRegistry;
 use cb_settings::AppDirs;
 
 use crate::KillSwitch;
+
+/// Re-entrancy guard of the hook.
+static IN_HOOK: AtomicBool = AtomicBool::new(false);
 
 /// Installed right after `cb_api::guard::register_main_thread()`, before tracing, settings or the DB. The hook never
 /// takes a lock and never sleeps:
@@ -22,7 +26,45 @@ pub fn install_panic_hook(
     recovery: Arc<dyn RecoveryRegistry>,
     crash_marker: PathBuf,
 ) {
-    todo!("core")
+    let default = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        if IN_HOOK.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        let location = info
+            .location()
+            .map(|l| format!("{}:{}", l.file(), l.line()))
+            .unwrap_or_default();
+        let file = info.location().map(|l| l.file()).unwrap_or("");
+        let message = info
+            .payload()
+            .downcast_ref::<&str>()
+            .map(|s| (*s).to_owned())
+            .or_else(|| info.payload().downcast_ref::<String>().cloned())
+            .unwrap_or_else(|| "panic".to_owned());
+        if cb_api::guard::is_fatal(file) {
+            kill.fire();
+            recovery.flush_all_sync();
+            let marker = serde_json::json!({
+                "at": jiff::Timestamp::now().to_string(),
+                "location": location,
+            });
+            if let Some(parent) = crash_marker.parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            let _ = cb_settings::fsx::atomic_write_with(
+                &crash_marker,
+                marker.to_string().as_bytes(),
+                cb_settings::fsx::Retry::None,
+            );
+            tracing::error!(location, message, "fatal panic");
+            default(info);
+        } else {
+            tracing::error!(location, message, "panic in a guarded task");
+            cb_api::guard::report_nonfatal(format!("Internal error at {location}"));
+        }
+        IN_HOOK.store(false, Ordering::Release);
+    }));
 }
 
 /// `<data>\crash\marker.json` (§5.2): the path `main()` passes to [`install_panic_hook`] and the one [`start`](crate::start)

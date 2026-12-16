@@ -28,11 +28,19 @@ Author's positions:
 </dialogue>
 ===== schema
 {
+  "type": "object",
   "properties": {
     "insights": {
+      "type": "array",
       "items": {
+        "type": "object",
         "properties": {
+          "statement": {
+            "type": "string",
+            "maxLength": 300
+          },
           "kind": {
+            "type": "string",
             "enum": [
               "claim",
               "definition",
@@ -42,19 +50,14 @@ Author's positions:
               "analogy",
               "example",
               "reading_lead"
-            ],
-            "type": "string"
-          },
-          "statement": {
-            "maxLength": 300,
-            "type": "string"
+            ]
           },
           "turns": {
+            "type": "array",
             "items": {
               "type": "integer"
             },
-            "maxItems": 6,
-            "type": "array"
+            "maxItems": 6
           },
           "user_words": {
             "type": "string"
@@ -65,24 +68,22 @@ Author's positions:
           "kind",
           "turns",
           "user_words"
-        ],
-        "type": "object"
+        ]
       },
-      "maxItems": 8,
       "minItems": 1,
-      "type": "array"
+      "maxItems": 8
+    },
+    "thesis_suggestion": {
+      "type": "string"
     },
     "open_questions": {
+      "type": "array",
       "items": {
         "type": "string"
       },
-      "maxItems": 3,
-      "type": "array"
+      "maxItems": 3
     },
     "strongest_unanswered_objection": {
-      "type": "string"
-    },
-    "thesis_suggestion": {
       "type": "string"
     }
   },
@@ -91,6 +92,5 @@ Author's positions:
     "thesis_suggestion",
     "open_questions",
     "strongest_unanswered_objection"
-  ],
-  "type": "object"
+  ]
 }

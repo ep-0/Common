@@ -9,6 +9,7 @@
 //!
 //! Every public item is re-exported at the crate root.
 
+mod embed;
 mod error;
 mod index;
 mod table;

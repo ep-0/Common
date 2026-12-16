@@ -14,14 +14,10 @@ use crate::KillSwitch;
 /// destructors may never run (§6.4 Tier 2). Quit goes through `CoreApi::shutdown`, then [`CoreHandle::release_runtime`];
 /// `on_app_quit` calls `CoreApi::emergency_stop`.
 pub struct CoreHandle {
-    api: Arc<dyn CoreApi>,
-    kill: KillSwitch,
-    recovery: Arc<dyn RecoveryRegistry>,
-    #[expect(
-        dead_code,
-        reason = "scaffold stub: read by release_runtime once the core unit implements it"
-    )]
-    runtime: Option<tokio::runtime::Runtime>,
+    pub(crate) api: Arc<dyn CoreApi>,
+    pub(crate) kill: KillSwitch,
+    pub(crate) recovery: Arc<dyn RecoveryRegistry>,
+    pub(crate) runtime: Option<tokio::runtime::Runtime>,
 }
 
 impl CoreHandle {
@@ -42,7 +38,23 @@ impl CoreHandle {
 
     /// Called after `CoreApi::shutdown` resolved (or its budget expired). Moves the runtime to a helper thread and shuts
     /// it down there with `budget` as the time limit, so the UI thread never waits on runtime teardown.
-    pub fn release_runtime(self, budget: Duration) {
-        todo!("core")
+    pub fn release_runtime(mut self, budget: Duration) {
+        if let Some(rt) = self.runtime.take() {
+            let spawned = std::thread::Builder::new()
+                .name("cb-core-teardown".into())
+                .spawn(move || rt.shutdown_timeout(budget));
+            if let Err(e) = spawned {
+                tracing::warn!(%e, "could not spawn the runtime teardown thread");
+            }
+        }
+    }
+}
+
+impl Drop for CoreHandle {
+    fn drop(&mut self) {
+        // Dropping a runtime inside an async context panics; hand it to a background shutdown instead.
+        if let Some(rt) = self.runtime.take() {
+            rt.shutdown_background();
+        }
     }
 }
