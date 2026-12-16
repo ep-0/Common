@@ -1,0 +1,37 @@
+[package]
+name = "cb-llm"
+description = "Three-lane LLM scheduler, lifecycle gate, request builder invariants, repair ladder, token estimator"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+# gate::FakeAsker for dependents' tests.
+testing = []
+
+[dependencies]
+cb-types = { workspace = true }
+cb-settings = { workspace = true }
+cb-ollama = { workspace = true }
+tokio = { workspace = true }
+tokio-util = { workspace = true }
+futures = { workspace = true }
+async-channel = { workspace = true }
+arc-swap = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tracing = { workspace = true }
+jiff = { workspace = true }
+
+[dev-dependencies]
+# Self dev-dependency: integration tests in tests/ get gate::FakeAsker under `cargo test -p cb-llm` (unit tests get it
+# from cfg(test)); declared by scaffold so the lockfile stays settled.
+cb-llm = { workspace = true, features = ["testing"] }
+cb-testkit = { workspace = true }
+tokio = { workspace = true, features = ["test-util"] }
+proptest = { workspace = true }

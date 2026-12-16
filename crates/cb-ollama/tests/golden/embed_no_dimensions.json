@@ -1,0 +1,13 @@
+{
+  "model": "qwen3-embedding:0.6b",
+  "input": [
+    "query"
+  ],
+  "truncate": true,
+  "options": {
+    "num_ctx": 8192,
+    "num_gpu": 0,
+    "num_thread": 4
+  },
+  "keep_alive": 1800.0
+}

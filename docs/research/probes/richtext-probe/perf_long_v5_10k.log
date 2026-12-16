@@ -1,0 +1,47 @@
+   Compiling richtext-probe v0.1.0 (C:\Users\evanp\AppData\Local\Temp\claude\s\868164101209\scratchpad\richtext-probe)
+    Finished `release` profile [optimized] target(s) in 2.63s
+     Running tests\perf_review.rs (target\release\build\richtext-probe/004407fca39c1fe3\out\perf_review-004407fca39c1fe3.exe)
+
+running 1 test
+test perf_long_paragraphs ... 
+=== long paragraphs: 33985 words ===  open+first frame 4.2234ms
+keystroke->frame in 500-word paragraph (start ) median 0.518 ms  p95 0.686 ms  max 0.749 ms  (n=40)  rows=Some(41)
+keystroke->frame in 500-word paragraph (middle) median 0.530 ms  p95 0.557 ms  max 0.619 ms  (n=40)  rows=Some(41)
+keystroke->frame in 500-word paragraph (end   ) median 0.458 ms  p95 0.507 ms  max 0.578 ms  (n=40)  rows=Some(41)
+enter split / backspace merge at end of 500-word: 324µs / 284.8µs
+idle frame with caret in 500-word paragraph          median 0.191 ms  p95 0.199 ms  max 0.204 ms  (n=30)
+keystroke->frame in 1,000-word paragraph (start ) median 0.551 ms  p95 0.687 ms  max 0.752 ms  (n=40)  rows=Some(83)
+keystroke->frame in 1,000-word paragraph (middle) median 0.580 ms  p95 0.635 ms  max 0.674 ms  (n=40)  rows=Some(83)
+keystroke->frame in 1,000-word paragraph (end   ) median 0.507 ms  p95 0.575 ms  max 0.585 ms  (n=40)  rows=Some(83)
+enter split / backspace merge at end of 1,000-word: 393.1µs / 376.6µs
+idle frame with caret in 1,000-word paragraph          median 0.195 ms  p95 0.211 ms  max 0.225 ms  (n=30)
+keystroke->frame in 2,000-word paragraph (start ) median 0.608 ms  p95 0.718 ms  max 0.749 ms  (n=40)  rows=Some(160)
+keystroke->frame in 2,000-word paragraph (middle) median 0.626 ms  p95 0.714 ms  max 0.913 ms  (n=40)  rows=Some(160)
+keystroke->frame in 2,000-word paragraph (end   ) median 0.663 ms  p95 0.760 ms  max 0.779 ms  (n=40)  rows=Some(160)
+enter split / backspace merge at end of 2,000-word: 326.4µs / 308.7µs
+idle frame with caret in 2,000-word paragraph          median 0.171 ms  p95 0.183 ms  max 0.187 ms  (n=30)
+keystroke->frame in 5,000-word paragraph (start ) median 0.835 ms  p95 1.014 ms  max 1.412 ms  (n=40)  rows=Some(404)
+keystroke->frame in 5,000-word paragraph (middle) median 0.789 ms  p95 1.016 ms  max 1.032 ms  (n=40)  rows=Some(404)
+keystroke->frame in 5,000-word paragraph (end   ) median 0.864 ms  p95 0.958 ms  max 0.963 ms  (n=40)  rows=Some(404)
+enter split / backspace merge at end of 5,000-word: 1.2046ms / 624.9µs
+idle frame with caret in 5,000-word paragraph          median 0.214 ms  p95 0.283 ms  max 0.406 ms  (n=30)
+keystroke->frame in 10,000-word paragraph (start ) median 1.182 ms  p95 1.873 ms  max 1.879 ms  (n=40)  rows=Some(799)
+keystroke->frame in 10,000-word paragraph (middle) median 1.133 ms  p95 1.227 ms  max 1.229 ms  (n=40)  rows=Some(799)
+keystroke->frame in 10,000-word paragraph (end   ) median 1.087 ms  p95 1.279 ms  max 1.279 ms  (n=40)  rows=Some(799)
+enter split / backspace merge at end of 10,000-word: 1.3011ms / 836.4µs
+idle frame with caret in 10,000-word paragraph          median 0.163 ms  p95 0.171 ms  max 0.189 ms  (n=30)
+keystroke->frame in 300-line poem paragraph (start ) median 0.254 ms  p95 0.311 ms  max 0.368 ms  (n=40)  rows=Some(300)
+keystroke->frame in 300-line poem paragraph (middle) median 0.229 ms  p95 0.289 ms  max 0.424 ms  (n=40)  rows=Some(300)
+keystroke->frame in 300-line poem paragraph (end   ) median 0.246 ms  p95 0.302 ms  max 0.306 ms  (n=40)  rows=Some(300)
+enter split / backspace merge at end of 300-line poem: 2.0556ms / 851.1µs
+idle frame with caret in 300-line poem paragraph          median 0.140 ms  p95 0.179 ms  max 0.217 ms  (n=30)
+keystroke->frame in 1,500-line code paragraph (start ) median 0.522 ms  p95 0.756 ms  max 0.789 ms  (n=40)  rows=Some(1500)
+keystroke->frame in 1,500-line code paragraph (middle) median 0.539 ms  p95 0.624 ms  max 0.683 ms  (n=40)  rows=Some(1500)
+keystroke->frame in 1,500-line code paragraph (end   ) median 0.530 ms  p95 0.642 ms  max 0.796 ms  (n=40)  rows=Some(1500)
+enter split / backspace merge at end of 1,500-line code: 496.1µs / 505.1µs
+idle frame with caret in 1,500-line code paragraph          median 0.147 ms  p95 0.160 ms  max 0.194 ms  (n=30)
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.86s
+
+exit=0

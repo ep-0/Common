@@ -1,0 +1,1073 @@
+{
+ "research": {
+  "qwen-ollama-library": {
+   "candidates": [
+    {
+     "tag": "qwen4:35b-a3b (same blob as qwen4:latest; explicit quant tag qwen4:35b-a3b-q4_K_M)",
+     "family": "Qwen4 (newest open Qwen, the only open Qwen4 model so far)",
+     "params": "MoE: 35B total, about 3B active (256 experts, 8 routed + 1 shared). Also a 20B n-gram 'engram' embedding table and a 2B MTP head. GGUF metadata reports 56.4B. Ollama arch is 'qwen4exp'. Hybrid Gated DeltaNet + Qwen Sparse Attention.",
+     "size_gb": 37,
+     "context": "1M native (1,048,576)",
+     "capabilities": "vision, tools, thinking with levels off/low/high(default)/xhigh",
+     "min_ollama": "0.40.21 (release note: 'Alibaba's new Qwen4-35B-A3B is now available'). 0.40.22 added thinking-level support in ollama run.",
+     "release_date": "2026-12-03/04 (Hugging Face)",
+     "fit_notes": "Exists on ollama.com (8 tags, 1.4M pulls). Does NOT fit this PC well under Ollama. Ollama loads about 34-37 GB (the n-gram table goes into RAM), and Ollama has no lazy-table or n-cpu-moe control. On 8 GB VRAM that leaves about 28 GB in RAM out of 31.8 GB, so expect heavy paging. One Ollama 0.40.21 report: about 40 tok/s on a 16 GB 5060 Ti + 32 GB RAM, with 37.6% of the model on GPU. Its default draft_num_predict=4 can spill VRAM (a 4090 dropped to 21 tok/s until it was set to 0). It is viable only through raw llama.cpp with -ncmoe and the lazy n-gram table on NVMe (a 3060 12 GB + DDR4 rig got 24.8 tok/s with all experts in RAM). Not recommended for this app. Revisit when Alibaba ships the smaller Qwen4 models it has promised."
+    },
+    {
+     "tag": "qwen3.6:35b-a3b (alias qwen3.6:35b / qwen3.6:latest). Pin qwen3.6:35b-a3b-q4_K_M for a fixed quant.",
+     "family": "Qwen3.6",
+     "params": "MoE: 35.5B total, about 3B active. Ollama arch is qwen35moe.",
+     "size_gb": 23,
+     "context": "256K",
+     "capabilities": "vision, tools, thinking (plus 'thinking preservation')",
+     "min_ollama": "Supported well before 0.40.14 (released Apr 2026). The exact first version is unverified. Works on the installed 0.40.14.",
+     "release_date": "2026-04-16",
+     "fit_notes": "This is the newest Qwen generation that plausibly runs well here. The model is 22 GB plus a 903 MB projector, with MTP draft_num_predict=2 by default. Since Ollama 0.30, GGUF models run through llama-server, whose fit step puts MoE experts in system RAM first. That would mean about 6-7 GB on GPU and about 16-17 GB in RAM. Estimated speed on this machine (i7-14700F, DDR5-5600): about 20-35 tok/s decode, about 400-600 tok/s prefill. Comparable data: a 3060 + i7-7700 DDR4 rig got 28.4 tok/s with all experts on CPU, and an 8 GB 3070 Ti got 40.9 tok/s with -ncmoe. Without expert-aware placement it falls to about 8 tok/s (measured on an RTX 4060 8 GB). This is not measured on this PC: benchmark it before adopting. Do not set num_gpu, because that reportedly turns off expert-aware placement. Set draft_num_predict 0 if VRAM spills. Good as an optional 'Deep dialogue' model. It cannot share VRAM with a second GPU model."
+    },
+    {
+     "tag": "qwen3.5:9b (pin qwen3.5:9b-q4_K_M)",
+     "family": "Qwen3.5",
+     "params": "Dense 8.95B (hybrid Gated DeltaNet + gated attention) plus a 456M vision projector",
+     "size_gb": 6.6,
+     "context": "256K (use num_ctx 8K-32K here)",
+     "capabilities": "vision, tools, thinking",
+     "min_ollama": "Supported well before 0.40.14 (Qwen3.5 has been on Ollama since Feb-Mar 2026). 0.40.15 fixed YaRN long-context scaling for Qwen3/3.5.",
+     "release_date": "2026-02/03",
+     "fit_notes": "Fits fully on the 8 GB GPU: 5.6 GB of Q4_K_M weights, a 922 MB projector, and a small KV cache because only 1 in 4 layers is full attention. Measured 45.5 tok/s decode and 2552 tok/s prefill on an RTX 4060 Ti with Ollama 0.40.14 at 4K context (ModelFit). Measured 33 tok/s on an RTX 4060 8 GB with llama.cpp. Expect about 40-45 tok/s here, consistent with the installed 4B measuring 68 tok/s on this PC. It leaves the CPU free. It takes almost all usable VRAM, so a second GPU model will not fit beside it."
+    },
+    {
+     "tag": "qwen3.5:4b (ALREADY INSTALLED, digest d8b0f5e9760c = qwen3.5:4b-q4_K_M)",
+     "family": "Qwen3.5",
+     "params": "Dense 4.2B",
+     "size_gb": 3.3,
+     "context": "256K",
+     "capabilities": "vision, tools, thinking (Ollama reports completion, vision, tools, thinking; runner llamacpp)",
+     "min_ollama": "Runs on installed 0.40.14 (verified locally)",
+     "release_date": "2026-02/03",
+     "fit_notes": "MEASURED ON THIS PC with Ollama 0.40.14 at num_ctx 8192. On GPU: 100% in VRAM, about 3.3 GB, 68 tok/s warm decode, about 6-8 s cold load. CPU-only (options.num_gpu=0): 10-12 tok/s decode, about 80 tok/s prefill. A JSON-schema 'format' request with think:false returned valid schema-conforming JSON (rephrase + tags + category enum + search queries) on both GPU and CPU. A good FAST model for background tagging."
+    },
+    {
+     "tag": "qwen3.5:2b (qwen3.5:2b-q4_K_M = 1.9 GB; the default 2b tag is 2.7-3.1 GB)",
+     "family": "Qwen3.5",
+     "params": "Dense about 2B",
+     "size_gb": 1.9,
+     "context": "256K",
+     "capabilities": "vision, tools, thinking",
+     "min_ollama": "Runs on 0.40.14",
+     "release_date": "2026-02/03",
+     "fit_notes": "Optional faster background or CPU-only tagger. Estimated about 2x the 4B's CPU speed (about 20 tok/s on CPU, not measured). Lower quality for rephrasing."
+    },
+    {
+     "tag": "qwen3.8:27b (alias qwen3.8:latest; qwen3.8:27b-q4_K_M)",
+     "family": "Qwen3.8",
+     "params": "Dense 27.3B (arch qwen35) plus a 931M projector. Also ships a DFlash2 draft model.",
+     "size_gb": 18,
+     "context": "256K",
+     "capabilities": "vision, tools, thinking (reasoning_effort levels, preserve_thinking)",
+     "min_ollama": "About 0.32.12 per secondary sources (Aug 2026). Works on 0.40.14.",
+     "release_date": "2026-08-14",
+     "fit_notes": "The only Qwen3.8 size on Ollama is 27B; there are no small sizes. A 17 GB dense model on an 8 GB GPU means most layers run on CPU: about 3-4 tok/s (a 27B dense model measured 3.5 tok/s on an RTX 4060 8 GB). Not interactive on this PC. Reject."
+    },
+    {
+     "tag": "qwen3.8-flash-next (only qwen3.8-flash-next:125b-mlx is shown; the page says 6 tags)",
+     "family": "Qwen3.8 Flash Next (experimental preview of the Qwen4 architecture)",
+     "params": "MoE: 125B total / 6B active, plus a 51B n-gram embedding",
+     "size_gb": 105,
+     "context": "256K (1M with YaRN)",
+     "capabilities": "vision, tools, thinking",
+     "min_ollama": "Not stated (memory fixes in 0.40.16)",
+     "release_date": "about 2026-11",
+     "fit_notes": "Needs a 128 GB-class machine. Does not fit. Reject."
+    },
+    {
+     "tag": "qwen3.6:27b / qwen3.5:27b / qwen3.5:35b-a3b / qwen3.5:122b",
+     "family": "Qwen3.5/3.6",
+     "params": "27B dense; 35B-A3B MoE; 122B-A10B MoE",
+     "size_gb": 17,
+     "context": "256K",
+     "capabilities": "vision, tools, thinking",
+     "min_ollama": "Works on 0.40.14",
+     "release_date": "2026-02 to 2026-04",
+     "fit_notes": "The 27B dense models are too slow here (about 3-4 tok/s). qwen3.5:35b-a3b is superseded by qwen3.6:35b-a3b. The 122B (81 GB) does not fit."
+    },
+    {
+     "tag": "qwen3:14b (ALREADY INSTALLED)",
+     "family": "Qwen3 (2025)",
+     "params": "Dense 14.8B",
+     "size_gb": 9.3,
+     "context": "40K",
+     "capabilities": "tools, thinking (no vision)",
+     "min_ollama": "old",
+     "release_date": "2025-04",
+     "fit_notes": "Obsolete. At 9.3 GB it exceeds 8 GB VRAM, so it partially offloads, and it uses the legacy 'ggml' runner. It is superseded by qwen3.5:9b. The user could remove it to free 9.3 GB of disk."
+    }
+   ],
+   "primary_recommendation": "PRIMARY: qwen3.5:9b. Pin the explicit tag qwen3.5:9b-q4_K_M; the download is 6.6 GB. It is the highest-quality Qwen that runs entirely in the RTX 4060 Ti's 8 GB VRAM. Expected speed is about 40-45 tok/s decode and about 2,500 tok/s prefill (45.5 tok/s was measured on a 4060 Ti with Ollama 0.40.14). It works on the installed Ollama 0.40.14 and supports vision, tools and thinking. The same family on this PC returned correct JSON-schema output.\n\nUse it for rephrasing, tagging, search-query generation and Socratic dialogue. Suggested settings: num_ctx 16384-32768 for dialogue and 4096-8192 for tagging; think:false for rephrase/tag/query jobs. For dialogue, use thinking off, or on when the user asks for \"deeper\" turns.\n\nMake the model configurable and offer an optional 'Deep' model, qwen3.6:35b-a3b-q4_K_M (23 GB, MoE with about 3B active). It is the newest Qwen generation that plausibly runs at interactive speed here: an estimated 20-35 tok/s, with experts placed in RAM by Ollama's llama-server fit step, using about 6-7 GB of VRAM and 16-17 GB of RAM. That speed is not verified on this PC, so the app should run a short first-run benchmark and recommend the model only if it reaches 20 tok/s or more.\n\nThe absolute newest Qwen is Qwen4-35B-A3B (qwen4:35b-a3b, released Dec 3-4, 2026). Its 37 GB Ollama package (35B MoE plus a 20B n-gram table) does not fit well in 8 GB VRAM + 32 GB RAM under Ollama, and it needs Ollama 0.40.21 or later. Do not use it as a default. Qwen3.8 is 27B dense only, which runs at about 3-4 tok/s here, so reject it too.",
+   "fast_recommendation": "FAST: qwen3.5:4b, already installed (digest d8b0f5e9760c, Q4_K_M, 3.3 GB). Measured on this PC with Ollama 0.40.14: 68 tok/s on the GPU (100% VRAM, about 3.3 GB at 8K context) and 10-12 tok/s CPU-only (options.num_gpu=0). JSON-schema format with think:false works.\n\nVRAM caveat: qwen3.5:9b (about 6.5 GB) plus qwen3.5:4b (3.3 GB) is more than the roughly 7.2 GB of usable VRAM, so Ollama would evict and reload models (about 6-8 s each time). Options for the app:\n(a) Preferred: when the primary is resident, send background tagging through it with think:false and a priority queue, and use the 4B on the GPU only when no primary is loaded or in a 'low-resource' mode.\n(b) Run the 4B pinned to the CPU (num_gpu:0, about 10-12 tok/s) so it never evicts the primary. This is acceptable for short JSON jobs.\nqwen3.5:2b-q4_K_M (1.9 GB) is an optional faster CPU-only tagger.",
+   "ollama_update_needed": "Not required for the recommended models. qwen3.5:9b, qwen3.5:4b (verified locally) and qwen3.6:35b-a3b all run on the installed 0.40.14. An update to at least 0.40.21 is required only for qwen4:35b-a3b, which is not recommended for this hardware.\n\nUpdating to 0.40.22 (stable, Dec 5) is still recommended. Fixes since 0.40.14:\n- 0.40.15: YaRN long-context scaling for Qwen3/Qwen3.5.\n- 0.40.17: disabling thinking now maps to the model's lowest reasoning level instead of being ignored; tool JSON-schema keywords are preserved through the API; KV-cache allocation fixed for partially offloaded models on Windows iGPUs.\n- 0.40.22: thinking levels taken from model capabilities.\nAvoid 0.40.23, which is a pre-release (Dec 14).\n\nLifecycle note for the app: Ollama is already running on this PC, started at login by the tray app 'ollama app.exe' (PIDs 28988 and 15564; GET /api/version returns 0.40.14). The app will usually find a user-owned server. It must detect that with GET http://127.0.0.1:11434/api/version and must not kill it. On exit it can still unload the models it loaded by sending keep_alive:0.",
+   "thinking_mode_notes": "Ollama /api/chat (and /api/generate):\n\n- Qwen3.5/Qwen3.6 take a boolean \"think\": true|false at the top level of the request. Qwen3.8 and Qwen4 also accept levels: \"think\": \"low\"|\"high\"|\"xhigh\" (Qwen4 offers off/low/high/xhigh as of 0.40.22). Since 0.40.17, think:false maps to the model's lowest supported level.\n- Reasoning comes back in message.thinking, separate from message.content, including when streaming (thinking chunks arrive first). If think is omitted, these models think by default, so always set think explicitly.\n- Structured output: pass \"format\": <JSON Schema object> together with \"think\": false. This was verified on this PC with qwen3.5:4b on 0.40.14 and returned valid JSON with an enum field. The old bug where format was ignored when think=false (ollama issue #14645) was fixed by PR #15901 and confirmed in 0.31.2. Still validate the JSON with serde and retry on failure.\n- Sampling (Qwen model card): non-thinking temperature 0.7, top_p 0.8, top_k 20, min_p 0, presence_penalty 1.5. Thinking temperature 1.0, top_p 0.95, top_k 20, presence_penalty 0 (Qwen4 card). The Ollama defaults for qwen3.5 tags are temperature 1, top_k 20, top_p 0.95, presence_penalty 1.5, so override them in \"options\" for think:false jobs.\n- Always set options.num_ctx explicitly, for example 8192 for tagging and 16384-32768 for dialogue.\n- For MoE models, do NOT set options.num_gpu: it reportedly disables llama-server's expert-aware fit. options.draft_num_predict (MTP speculative drafting; defaults are 2 for qwen3.6 and 4 for qwen4) can be set to 0 if VRAM spills.\n- Use \"keep_alive\" per request (for example \"10m\" for the interactive model). keep_alive:0 unloads a model immediately, which is useful on app exit.\n- Qwen3.6+ 'preserve_thinking' (keep earlier reasoning in history) is described on the model cards. Its exact Ollama request syntax was not confirmed, so for multi-turn dialogue send prior assistant turns as content only.",
+   "confidence": "High that qwen3.5:9b and qwen3.5:4b are right for this PC: the 4B was measured locally, the 9B was measured by a third party on the same GPU model and Ollama version, and all tags were checked on ollama.com. High that Qwen4-35B-A3B is the newest Qwen and needs Ollama 0.40.21 or later; medium-high that it does not fit well in 8 GB VRAM + 32 GB RAM under stock Ollama. Medium on the 20-35 tok/s estimate for qwen3.6:35b-a3b: it is extrapolated from comparable llama.cpp expert-offload benchmarks and an unverified third-party claim that Ollama 0.30+ does expert-aware placement automatically. Benchmark it on this PC before relying on it.",
+   "sources": [
+    "https://ollama.com/search?q=qwen",
+    "https://ollama.com/library/qwen4",
+    "https://ollama.com/library/qwen4/tags",
+    "https://ollama.com/library/qwen4:35b-a3b-q4_K_M",
+    "https://ollama.com/library/qwen3.8",
+    "https://ollama.com/library/qwen3.8/tags",
+    "https://ollama.com/library/qwen3.8:27b",
+    "https://ollama.com/library/qwen3.8-flash-next",
+    "https://ollama.com/library/qwen3.6",
+    "https://ollama.com/library/qwen3.6/tags",
+    "https://ollama.com/library/qwen3.6:35b",
+    "https://ollama.com/library/qwen3.6:35b-a3b-q4_K_M",
+    "https://ollama.com/library/qwen3.5",
+    "https://ollama.com/library/qwen3.5/tags",
+    "https://ollama.com/library/qwen3.5:9b",
+    "https://github.com/ollama/ollama/releases",
+    "https://github.com/ollama/ollama/releases/tag/v0.40.21",
+    "https://github.com/ollama/ollama/releases/tag/v0.40.22",
+    "https://github.com/ollama/ollama/issues/14645",
+    "https://huggingface.co/Qwen/Qwen4-35B-A3B",
+    "https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/discussions/53",
+    "https://atomicagent.io/blog/qwen-4-35b-a3b-ollama/",
+    "https://dev.to/8gblab/5122-toks-on-8gb-vram-vs-40-toks-on-16gb-qwen4-35b-a3b-speed-is-not-decided-by-vram-alone-20af",
+    "https://pasqualepillitteri.it/en/news/39173/qwen4-35b-a3b-local-speed-vram-pc-mac",
+    "https://lowvramlab.com/notes/qwen4-35b-a3b-8gb-vram-guide",
+    "https://insiderllm.com/guides/qwen-4-35b-a3b-rtx-3090-3060/",
+    "https://www.betterclaw.io/blog/qwen-4-vs-qwen-3-8",
+    "https://vdf.ai/blog/qwen-4/",
+    "https://codersera.com/blog/qwen-3-5-complete-guide-2026/",
+    "https://modelfit.io/r/vh2a6z6s4w/",
+    "https://dev.to/plasmon_imp/i-pitted-3-qwen35-models-against-each-other-on-an-rtx-4060-8gb-what-spec-sheets-dont-tell-you-ko0",
+    "https://jeanfbrito.github.io/posts/running-qwen3.6-35b-moe-rtx3060-ncmoe/",
+    "https://aliteq.com/ollama-moe-offload-cpu.md"
+   ]
+  },
+  "qwen-official": {
+   "releases": [
+    {
+     "name": "Qwen3",
+     "date": "2025-04-29",
+     "open_sizes": "Dense 0.6B, 1.7B, 4B, 8B, 14B, 32B; MoE 30B-A3B, 235B-A22B (Apache 2.0)",
+     "ollama_tags": "qwen3:0.6b/1.7b/4b/8b/14b/30b/32b/235b (verified on ollama.com). The user's installed qwen3:14b is from this April 2025 generation.",
+     "notes": "Hybrid thinking/non-thinking. The date is from prior knowledge, and the Qwen3 collection on HF confirms the family. Superseded by everything below."
+    },
+    {
+     "name": "Qwen3-2507 refresh (Instruct/Thinking split)",
+     "date": "2025-07-21 to early Aug 2025",
+     "open_sizes": "235B-A22B-Instruct/Thinking-2507, 30B-A3B-Instruct/Thinking-2507, 4B-Instruct/Thinking-2507",
+     "ollama_tags": "Folded into qwen3 tags, e.g. qwen3:30b / qwen3:4b 2507 variants (exact tag names not re-verified this session)",
+     "notes": "A refresh of Qwen3, not a new generation. Dates are from prior knowledge."
+    },
+    {
+     "name": "Qwen3-Coder",
+     "date": "2025-07-22 (480B-A35B); 2025-07-31 (30B-A3B)",
+     "open_sizes": "480B-A35B, 30B-A3B",
+     "ollama_tags": "qwen3-coder:30b, qwen3-coder:480b (verified)",
+     "notes": "Coding-specialised MoE."
+    },
+    {
+     "name": "Qwen3-Next",
+     "date": "2025-09-11",
+     "open_sizes": "80B-A3B Instruct / Thinking",
+     "ollama_tags": "qwen3-next:80b (verified)",
+     "notes": "Introduced the hybrid Gated DeltaNet linear attention plus ultra-sparse MoE architecture that Qwen3.5 and later build on."
+    },
+    {
+     "name": "Qwen3-Omni / Qwen3-VL / Qwen3-Max",
+     "date": "Sept to Oct 2025 (Omni 2025-09-22; VL from 2025-09-23; Max 2025-09-24)",
+     "open_sizes": "Omni 30B-A3B. VL 2B, 4B, 8B, 32B, 30B-A3B, 235B-A22B. Qwen3-Max is closed (API only).",
+     "ollama_tags": "qwen3-vl:2b/4b/8b/30b/32b/235b (verified). No official Ollama Omni tag found.",
+     "notes": "Side branches of Qwen3. Max was proprietary."
+    },
+    {
+     "name": "Qwen3-Coder-Next",
+     "date": "2026-02-03",
+     "open_sizes": "80B-A3B (built on Qwen3-Next)",
+     "ollama_tags": "qwen3-coder-next (listed in the Ollama library)",
+     "notes": "Coding agent model."
+    },
+    {
+     "name": "Qwen3.5",
+     "date": "2026-02-16 (397B-A17B); 2026-02-24 (122B-A10B, 35B-A3B, 27B); 2026-03-02 (0.8B, 2B, 4B, 9B)",
+     "open_sizes": "0.8B, 2B, 4B, 9B, 27B dense; 35B-A3B, 122B-A10B, 397B-A17B MoE. All Apache 2.0, natively multimodal, 262K context.",
+     "ollama_tags": "qwen3.5:0.8b, :2b (q4_K_M 1.9GB), :4b (q4_K_M 3.3GB, already installed), :9b (q4_K_M 6.6GB, the default/latest tag), :27b (17GB), :35b-a3b (22GB), :122b (81GB). The 397B is not in the official library.",
+     "notes": "Still the newest generation with small dense sizes (<=9B). Qwen3.6, 3.8 and 4 have shipped no small open models. Qwen3.5-Omni (Mar 2026) is API only."
+    },
+    {
+     "name": "Qwen3.6",
+     "date": "2026-04-02 (Qwen3.6-Plus, API only); 2026-04-16 (35B-A3B open); 2026-04-22 (27B open)",
+     "open_sizes": "35B-A3B MoE (256 experts, 8 routed + 1 shared, 262K context), 27B dense VL. Apache 2.0.",
+     "ollama_tags": "qwen3.6:35b-a3b (= qwen3.6:latest, 23GB; q4_K_M 24GB; mtp-q4_K_M 23GB), qwen3.6:27b (q4_K_M 17GB), plus -coding variants",
+     "notes": "Plus and Max-Preview stayed closed. One secondary source put the 35B-A3B release at Apr 2; Alibaba Cloud's list and Gigazine support Apr 16."
+    },
+    {
+     "name": "Qwen3.7",
+     "date": "2026-05-20 (Max), 2026-06-01/02 (Plus), 2026-07-21 (Flash)",
+     "open_sizes": "None. All proprietary, API only.",
+     "ollama_tags": "None",
+     "notes": "A Hugging Face search of the Qwen org for 'Qwen3.7' returns 0 models. Talk of an open Plus tier in Q3 2026 was a rumor that never shipped."
+    },
+    {
+     "name": "Qwen3.8",
+     "date": "2026-08-02/03 (Max, API); 2026-08-12/13 (2.4T-A95B weights); ~2026-08-14 (27B; Alibaba Cloud lists 08-17); ~2026-08-26 (Flash-Next)",
+     "open_sizes": "Qwen3.8-27B dense VL (Apache 2.0, 262K context, extendable to 1M). Qwen3.8-2.4T-A95B (custom Max license, text only). Qwen3.8-Flash-Next 125B-A6B plus a 51B n-gram embedding (180B stored, qwen-community license; a preview of the Qwen4 architecture).",
+     "ollama_tags": "qwen3.8:27b (= latest; q4_K_M 18GB, 256K context). qwen3.8-flash-next:125b-a6b-q4_K_M (120GB). No official 2.4T tag.",
+     "notes": "Qwen3.8-27B is the newest dense open model and beats Qwen3.6-27B on every benchmark both cards report. Its 18GB of dense weights are poorly suited to an 8 GB GPU."
+    },
+    {
+     "name": "Qwen4",
+     "date": "2026-11-11 (Max-Preview, API); 2026-11-16 (Qwen4-Max, API); 2026-12-04 (Qwen4-35B-A3B open weights; MTP weights updated 2026-12-07)",
+     "open_sizes": "Qwen4-35B-A3B only: 35B backbone (3B active; 256 experts, 8 routed + 1 shared) + 20B n-gram embedding + 2B MTP = 57B stored. Gated DeltaNet + Qwen Sparse Attention, native 1M context, image/video input, Apache 2.0. Also an FP8 variant. Qwen4-Max is closed.",
+     "ollama_tags": "qwen4:35b-a3b (= qwen4:latest = q4_K_M, 37GB download), qwen4:35b-a3b-bf16 (114GB). Needs Ollama >= 0.40.21 (Qwen4 support added); 0.40.22 adds Qwen4 thinking levels. The installed 0.40.14 cannot run it.",
+     "notes": "Newest open-weight Qwen as of 2026-12-15. Thinking levels: xhigh, high (default), low, off. Artificial Analysis ranked it #1 among open models with 4-40B main parameters, but it is token-hungry. It runs at about 0.73-0.86x the speed of Qwen3.6-35B-A3B on the same hardware. Ollama 0.40.21 reads the n-gram table lazily from disk, so real process memory is about 22-23 GiB even though ollama ps shows about 36GB. No smaller Qwen4 sizes have been released or announced."
+    }
+   ],
+   "newest_open_weight_series": "Qwen4. Its only open-weight model so far is Qwen4-35B-A3B, released 2026-12-04 under Apache 2.0 (Ollama tag qwen4:35b-a3b). The newest dense or small open models are Qwen3.8-27B (Aug 2026) and the Qwen3.5 0.8B/2B/4B/9B family (Mar 2026).",
+   "best_fit_for_this_pc": "Use a two-model setup.\n\nPRIMARY (quality): qwen4:35b-a3b (Q4_K_M). It is the newest Qwen and an MoE with 3B active parameters. Its roughly 11.5GB n-gram table is read lazily from the SSD, so resident memory is about 22-23 GiB, which fits 8 GB VRAM + 32 GB RAM.\n- Ollama must first be updated from 0.40.14 to at least 0.40.22: Qwen4 support arrived in 0.40.21 and thinking levels in 0.40.22.\n- Set think/reasoning to low or off for writing tasks and cap num_ctx at about 16-32K.\n\nFAST / ALWAYS-ON: qwen3.5:9b (q4_K_M, 6.6GB). It fits entirely in 8 GB VRAM and suits quick rephrasing, tagging and summaries.\n\nFALLBACK: qwen3.6:35b-a3b (23-24GB). Use it if qwen4 fails Ollama's memory check (the scheduler counts the full ~36GB file) or decodes below about 10 tok/s.\n\nAVOID:\n- qwen3.8:27b and qwen3.6:27b. They are dense 18GB models, so only about 40% sits in VRAM and they will be slow.\n- qwen3.8-flash-next (120GB), qwen3.5:122b (81GB) and anything larger.",
+   "reasoning": "WHAT IS REAL VS RUMOR: Official sources confirm the releases listed.\n- The Hugging Face Qwen org lists Qwen4-35B-A3B(+FP8), the Qwen3.8 models (27B, Flash-Next, 2.4T-A95B), Qwen3.6 (27B, 35B-A3B) and Qwen3.5.\n- Alibaba Cloud's Model Studio release log gives the dates.\n- Ollama GitHub releases v0.40.21 (Dec 4) say \"Alibaba's new Qwen4-35B-A3B is now available.\"\n- Qwen3.7 was API only: a Hugging Face search of the Qwen org returns 0 models. A floated open Qwen3.7 Plus never shipped.\n- No smaller Qwen4 sizes exist. One search snippet mentioned an Aug 26 \"Qwen3.8-Flash-Next\" release that looked inconsistent, but it is real: it was an open preview of the Qwen4 architecture.\n- Some secondary outlets disagree on dates by 1-3 days (time zones, or the API date vs the weights date). I used the official Alibaba Cloud and Hugging Face dates where available.\n- The 2025 dates for Qwen3, 2507, Coder, Next, Omni, VL and Max are mostly from prior knowledge. The HF collections and Ollama tags confirm those families exist.\n\nFIT ANALYSIS (i7-14700F, 31.8GB RAM, RTX 4060 Ti 8GB):\n1) Fits entirely in VRAM: qwen3.5:9b (6.6GB) and qwen3.5:4b (3.3GB, installed). Expect fast decoding. Qwen3.5 9B is the newest small dense model, since Qwen3.6, 3.8 and 4 released no sub-27B models.\n\n2) MoE with CPU offload (3B active, so usable speed):\n- qwen4:35b-a3b downloads 37GB. Ollama 0.40.21 logs \"lazy read enabled\" for per_layer_token_embd, and real RSS is about 22-23 GiB in a 4K-context CPU-only test.\n- qwen3.6:35b-a3b (23-24GB) and qwen3.5:35b-a3b (22GB) must be fully resident.\n- Reported speeds on similar cards: one self-report of Qwen4 IQ4_XS at about 40 tok/s on an RTX 2070S 8GB with 32GB RAM, engine unstated. Qwen3.6-35B-A3B reached 32.8 tok/s on an 8GB RTX 3070 Laptop with llama.cpp --n-cpu-moe 28. Qwen4 measured 33.7 tok/s on an RTX 3060 12GB with 32GB RAM using -ncmoe 24 and the lazy n-gram table.\n- Caveat: Ollama does not expose --n-cpu-moe. Its layer split on an 8GB card will probably be slower than llama.cpp, perhaps 10-25 tok/s (estimate, not measured).\n- Qwen4 runs at 0.73-0.86x the speed of Qwen3.6 per token. Its default high reasoning uses many tokens, so the app should send low or off thinking for rewriting.\n- One user reported Ollama refusing to load Qwen4 on a 24GB Mac because its estimate counted 33.4 GiB. The app should therefore detect load failure and fall back to qwen3.6:35b-a3b.\n- Lazy n-gram reads need the model on an SSD; on an HDD, decode dropped to about 10 tok/s.\n\n3) Dense 27B (qwen3.8:27b, qwen3.6:27b, about 18GB) fits in RAM, but most layers run on the CPU, so expect low single-digit tok/s. That is acceptable only for background batch jobs.\n\n4) Not feasible: Flash-Next 125B-A6B (120GB), 122B, 397B, 2.4T.\n\nAPP IMPLICATIONS (Ollama integration):\n- Call GET /api/version and require >= 0.40.21 for qwen4. Prompt the user to update to 0.40.22, since an update is already available.\n- Make the model configurable through GET /api/tags.\n- Use the chat API's think parameter (levels supported for Qwen4 in 0.40.22) and set num_ctx explicitly.\n- Optionally set draft_num_predict=0 if MTP drafting slows CPU-offloaded decoding. This was reported for CPU runs; verify it on this PC.\n- The installed qwen3:14b (Apr 2025, 9.3GB, does not fit fully in 8GB) is obsolete compared with qwen3.5:9b and qwen4.",
+   "sources": [
+    "https://huggingface.co/Qwen",
+    "https://huggingface.co/collections/Qwen",
+    "https://huggingface.co/Qwen/Qwen4-35B-A3B",
+    "https://huggingface.co/Qwen/Qwen3.8-27B",
+    "https://huggingface.co/Qwen/Qwen3.8-Flash-Next",
+    "https://huggingface.co/models?author=Qwen&search=Qwen3.8",
+    "https://huggingface.co/models?author=Qwen&search=Qwen3.6",
+    "https://huggingface.co/models?author=Qwen&search=Qwen3.7",
+    "https://www.alibabacloud.com/help/en/model-studio/newly-released-models",
+    "https://www.alibabacloud.com/blog/alibaba-unveils-qwen3-8-27b-and-releases-weights-of-qwen3-8-flagship-model_603463",
+    "https://qwenlm.github.io/blog/",
+    "https://ollama.com/library?q=qwen",
+    "https://ollama.com/library/qwen4",
+    "https://ollama.com/library/qwen4/tags",
+    "https://ollama.com/library/qwen3.8/tags",
+    "https://ollama.com/library/qwen3.8-flash-next/tags",
+    "https://ollama.com/library/qwen3.6/tags",
+    "https://ollama.com/library/qwen3.5/tags",
+    "https://github.com/ollama/ollama/releases",
+    "https://unsloth.ai/docs/models/qwen4",
+    "https://insiderllm.com/guides/qwen-4-35b-a3b-rtx-3090-3060/",
+    "https://computingforgeeks.com/qwen4-vs-qwen3-8-27b/",
+    "https://jacar.es/en/run-qwen4-35b-a3b-ollama-llama-cpp-ram-no-gpu/",
+    "https://llmhardware.io/guides/qwen-4-nvidia-gpu-setup",
+    "https://pasqualepillitteri.it/en/news/39173/qwen4-35b-a3b-local-speed-vram-pc-mac",
+    "https://thenextweb.com/news/qwen38-flash-next-qwen4-architecture-open-licence-ai-act",
+    "https://technode.com/2026/12/04/alibaba-opens-qwen4-35b-a3b-with-multimodal-input-and-million-token-context/",
+    "https://rits.shanghai.nyu.edu/ai/qwen3-8-2-4t-a95b-alibaba-open-weights-its-max-tier-flagship/",
+    "https://www.eweek.com/news/alibaba-qwen3-8-27b-license-apac-china/",
+    "https://venturebeat.com/technology/alibabas-proprietary-qwen3-7-max-can-run-for-35-hours-autonomously-and-supports-external-harnesses-like-anthropics-claude-code",
+    "https://epoch.ai/models/qwen3-7-plus",
+    "https://gigazine.net/gsc_news/en/20260417-qwen36-35b-a3b",
+    "https://www.marktechpost.com/2026/03/02/alibaba-just-released-qwen-3-5-small-models-a-family-of-0-8b-to-9b-parameters-built-for-on-device-applications/",
+    "https://venturebeat.com/technology/alibabas-new-open-source-qwen3-5-medium-models-offer-sonnet-4-5-performance",
+    "https://jeanfbrito.github.io/posts/running-qwen3.6-35b-moe-rtx3060-ncmoe/",
+    "https://www.gigazine.net/news/20260204-alibaba-qwen3-coder-next/"
+   ]
+  },
+  "rust-gui": {
+   "frameworks": [
+    {
+     "name": "gpui + gpui-component (shipped together as gpui-kit)",
+     "crate_version": "gpui 0.3.0 (2026-12-09, first release from the new standalone zed-industries/gpui repo); gpui-kit 1.0.0 / gpui-component 1.0.0 / gpui-base 1.0.0 (2026-12-14)",
+     "verdict": "RECOMMENDED. It is the only option with a full-featured editor built in, and Zed has proven it on Windows. You must move to Rust 1.100 or later, and you should pin exact versions.",
+     "text_editing": "Widgets: gpui_component::input::{Editor, EditorState} (the code-editor mode) and {Textarea, TextareaState} (plain multi-line text). Both sit on the shared gpui-base InputBaseState engine. The text buffer is a rope (ropey 2.0.0-beta.1). Undo/redo is built in, with a configurable undo_group_interval. IME goes through gpui's EntityInputHandler (DirectWrite text on Windows). Soft wrap supports a configurable wrapping_indent. There are multiple selections (selections/set_selections) and a cursor-position API (Position line/char). A built-in search panel offers Search, Replace, ReplaceNext and ReplaceAll; searchable(true) turns it on, and the same engine is callable from code (set_search_query) if we want our own find bar. Highlighting comes from tree-sitter: the gpui-kit features tree-sitter-markdown and tree-sitter-markdown-inline, or a custom InputHighlighter that returns styled runs (colour, weight, italic, underline, background). There are hooks for a SpellChecker trait plus CorrectSpelling/LearnSpelling actions, inline tokens (clickable atomic spans, useful for citation chips), plus read-only mode, folding and LSP-style completion/hover providers. LIMITATIONS: (1) Highlighting only exists in EditorState, which is code-oriented (line numbers default on; turn them off with line_number(false)). TextareaState has search and wrap but no highlighter. (2) Highlight styles cannot change font size, because line height is uniform, so markdown headings cannot be drawn larger inside the editor. Use the markdown TextView preview pane instead. (3) The source documents EditorState as 'simple code editing\u2026 handles large text up to about 50K lines', and the README claims stable performance at 200K lines. A 50k-word essay is only about 1-3k lines, so this is fine. (4) This is not Zed's own editor crate. Zed's editor is not published, so this is the longbridge implementation.",
+     "windows": "Production-grade. Zed has shipped stable on Windows since Oct 2025 using gpui's Direct3D 11 renderer, DirectWrite text and Win32 windows. Release builds compile the shaders with the Windows SDK's fxc.exe, which is present at C:/Program Files (x86)/Windows Kits/10/bin/10.0.26100.0/x64. Measured release probe on this PC: window visible in 469 ms (small doc) and 1.1 s (10k-line, about 85k-word markdown doc with tree-sitter highlighting). Idle CPU 0.5% of one core. Working set 73 MB and 101 MB, the lowest of the three probes. The exe is 28.8 MB.",
+     "perf": "Rendering is GPU-driven, retained and reactive: it only redraws on cx.notify(). The rope buffer makes edits O(log n). Only visible lines are shaped and painted. Of all the probes it had the best memory footprint and a near-zero idle cost.",
+     "async": "gpui has its own executors (a foreground thread for UI/entities plus background_spawn), smol-based and not tokio. To stream Ollama tokens: run a tokio runtime on its own thread (for reqwest/ollama-rs), send tokens over an async_channel, and in the UI receive them in cx.spawn(async move |this, cx| { while let Ok(t)=rx.recv().await { this.update(cx, |s,cx|{...; cx.notify()}) } }). I compiled this pattern in the probe. Dropping the stored Task cancels the stream, which maps cleanly to a 'stop generating' button.",
+     "stability": "gpui itself is pre-1.0 and may break its API, and it 'tracks the latest stable Rust release'. Only two crates.io release lines exist (0.2.x Oct 2025, 0.3.0 Dec 2026). gpui-kit just hit 1.0.0 after weekly 0.9 to 0.13 releases in Nov-Dec 2026, so expect churn. Docs: gpui.rs (concepts, async, Windows platform page), gpui-kit.com guides, docs.rs, an AGENTS.md and agent skills. They are thinner than iced or egui docs, but the source is readable and heavily tested. Several forks exist (gpui-pre, gpui-ce, longbridge's gpui-fast backend, enabled via a gpui-kit feature), which causes name confusion. Component coverage for the 3-pane layout is strong: sidebar, resizable panels, dock, tab, dialog, sheet, list/searchable_list, table, tree, menu, command palette, notification, tooltip, markdown/HTML text rendering, message/bubble/message_scroller for the LLM chat view, and status_bar."
+    },
+    {
+     "name": "egui / eframe",
+     "crate_version": "egui 0.38.1 / eframe 0.38.1 (2026-12-15); egui_extras 0.38.1",
+     "verdict": "RUNNER-UP. Text editing is surprisingly capable and measured fast at 50k words, and Windows support is the most mature here. The weaker points are immediate-mode ergonomics for a large app, snapshot-based undo, find/replace you must build yourself, and frequent breaking releases.",
+     "text_editing": "Widget: egui::TextEdit::multiline over a String, or any TextBuffer, with .layouter(&mut dyn FnMut(&Ui,&dyn TextBuffer,f32)->Arc<Galley>). Inside the layouter you build a LayoutJob with per-span TextFormat (colour, font family/size, italics, underline, background), so markdown headings can be drawn larger. Built in: undo/redo (an Undoer that stores whole-text snapshots), IME (composition reworked in 0.35, fixed again in 0.38), word wrap, double/triple-click-drag selection, AccessKit. Find/replace is not built in. You implement it by searching the String, setting TextEditState's CCursorRange, and painting match backgrounds in the layouter. Limitations: no rope; each undo snapshot clones the full text; no multi-cursor; the whole document is one galley. The galley is cached per paragraph, so edits only re-lay the changed paragraph. Headless benchmark (release, 50k words / 251 KB, including tessellation): 0.45 ms per frame idle and about 1.1 ms per frame after a 1-character edit, with or without a markdown layouter.",
+     "windows": "Very mature (wgpu with DX12/Vulkan, or glow). Measured release probe: window in 151 ms (small doc) and 802 ms (10k-line doc, full initial layout). Idle CPU 0.26-0.52%. Working set 177 MB and 215 MB.",
+     "perf": "Immediate mode, but eframe repaints reactively, so idle CPU stays low. Per-paragraph galley caching keeps edits about 1 ms at 50k words. The first layout of a very large doc costs hundreds of ms.",
+     "async": "No runtime integration. Run tokio on a thread, send tokens over a channel, poll it each frame and call ctx.request_repaint(). This is simple and robust.",
+     "stability": "Breaking releases roughly every 6-8 weeks. My first 0.38 probe failed to compile because eframe::App::update was replaced by ui(&mut Ui, ..), SidePanel became Panel, and CentralPanel::show now takes &mut Ui. Docs, examples and ecosystem are excellent (egui_commonmark, egui_extras tables, egui_dock). For a 3-pane app, panels, ScrollArea, Window/Modal and egui_dock tabs are all adequate."
+    },
+    {
+     "name": "iced",
+     "crate_version": "0.14.0 (2025-12-07; iced_widget 0.14.2). No release in the 12 months since.",
+     "verdict": "VIABLE BUT NOT CHOSEN. It has the best async model and architecture, but text_editor lacks undo/redo, a scrollbar and find/replace, and releases are slow.",
+     "text_editing": "Widget: iced::widget::text_editor(&Content) plus Content::perform(Action), built on cosmic-text. It has .highlight(syntax, theme) via syntect (the 'highlighter' feature) or .highlight_with::<H: Highlighter>() for a custom line-based stateful highlighter that returns Format{colour, font}. It also has .wrapping(Wrapping::Word), .key_binding(Fn(KeyPress)->Option<Binding>), IME/preedit (new in 0.14), Content::move_to(Cursor), a select_range operation, indent/unindent, and LineEnding. MISSING: undo/redo (no history API; you must record and invert edits yourself), a scrollbar on the editor (it scrolls internally with no scrollbar), built-in find/replace, multi-cursor and per-span font size. Content::text() allocates the whole String.",
+     "windows": "wgpu 27 (DX12/Vulkan) with a tiny-skia fallback. Measured release probe: window in 164 ms (small doc) and 1.7 s (10k lines with syntect markdown highlighting). Idle CPU 0.8-2%. Working set 177 MB and 332 MB. A pathological single 570 KB paragraph drove idle CPU to 39% and memory to 406 MB.",
+     "perf": "Reactive rendering since 0.14. Acceptable for essays, but it had the highest memory use of the three probes.",
+     "async": "Best in class. The 'tokio' feature, Task::run(stream, Message) and Subscription stream Ollama tokens directly. My probe compiled on the first try.",
+     "stability": "Elm architecture is very maintainable. Breaking changes land between releases, and the long gap means master has drifted from 0.14. Good docs and book. Layout: pane_grid, scrollable, stack/float/pin for modals, plus table and grid (0.14). Clean debug build took 1m50s."
+    },
+    {
+     "name": "slint",
+     "crate_version": "1.19.1 (2026-11-24)",
+     "verdict": "Not suitable for this app.",
+     "text_editing": "The std-widgets TextEdit (wrap, read-only, undo()/redo(), set-selection-offsets, key-pressed interception, IME hints) only edits a plain string. You cannot style spans inside the editable text, so there is no in-editor markdown highlighting or search-hit highlighting. StyledText is display-only.",
+     "windows": "Mature (femtovg, skia or software renderers). Fast startup and small footprint.",
+     "async": "slint::spawn_local plus invoke_from_event_loop, and works with tokio on a thread.",
+     "stability": "Stable 1.x API with good docs. The .slint DSL needs a build.rs compile step. License is GPLv3, royalty-free (attribution) or commercial."
+    },
+    {
+     "name": "floem",
+     "crate_version": "0.2.0 (2024-11-14; no crates.io release since, development is git-only)",
+     "verdict": "Not recommended (stale releases).",
+     "text_editing": "It has Lapce's editor view (rope, undo, styling and syntax hooks), which is technically strong. But crates.io is two years old, and using it means a git dependency on a moving branch.",
+     "windows": "Supported (wgpu/vger).",
+     "async": "Reactive signals; you bridge from tokio through channels.",
+     "stability": "The README says it is 'still maturing' with occasional breaking changes, and Lapce's own momentum has slowed."
+    },
+    {
+     "name": "xilem / masonry",
+     "crate_version": "xilem 0.5.0 / masonry 0.5.0 (2026-12-03), declaring rust-version 1.100",
+     "verdict": "Too early. It also will not build on the installed Rust 1.99.1 because its MSRV is 1.100.",
+     "text_editing": "masonry::widgets::TextArea/TextInput are built on parley's PlainEditor, with IME. There are VirtualScroll, Portal and Split widgets, but no tabs widget. Rich styled editing, undo and find/replace are not documented or provided.",
+     "windows": "winit + vello (wgpu). Experimental.",
+     "async": "xilem has async worker/task views. Tokio-compatible.",
+     "stability": "Alpha with frequent breaking changes and sparse docs."
+    },
+    {
+     "name": "makepad",
+     "crate_version": "makepad-widgets 1.0.0 (2025-05-13). Makepad 2.0 ('Splash' runtime scripting, reportedly Feb 2026) is not on crates.io.",
+     "verdict": "Not recommended.",
+     "text_editing": "It has a TextInput and a separate code editor crate. Both use a custom shader DSL. Documentation is sparse.",
+     "windows": "Supported (DX11). Very fast rendering.",
+     "async": "Custom event loop; you bridge through channels/signals.",
+     "stability": "crates.io release is stale while development happens on git with a new 2.0 DSL. Small community and a steep learning curve."
+    },
+    {
+     "name": "freya",
+     "crate_version": "0.5.4 stable (2026-11-22); 0.6.0-alpha.5 (2026-12-13)",
+     "verdict": "Viable outsider, not chosen.",
+     "text_editing": "use_editable with a rope, cursor/selection, virtualization and custom formatting. A code-editor feature uses tree-sitter. IME and undo are not documented in the README.",
+     "windows": "Skia renderer. The build downloads prebuilt skia-safe binaries. Larger binaries, and the windows-gnu target has known compile issues (MSVC is fine).",
+     "async": "Dioxus-style hooks on tokio. Streaming tokens is easy.",
+     "stability": "0.6 is in alpha with a weekly alpha cadence, so the API is churning. Small community."
+    },
+    {
+     "name": "dioxus-native (blitz)",
+     "crate_version": "dioxus-native 0.8.0-alpha.4 (2026-11-27); blitz 0.3.0-beta.7 (2026-12-09, MSRV 1.96)",
+     "verdict": "Not ready.",
+     "text_editing": "HTML input/textarea through blitz with parley layout. There is no rich editable text, and textarea maturity is limited.",
+     "windows": "wgpu/vello. Works, but at alpha quality.",
+     "async": "Excellent (Dioxus on tokio).",
+     "stability": "Alpha/beta with fast-moving APIs."
+    },
+    {
+     "name": "vizia / kas / cushy / ribir (other contenders)",
+     "crate_version": "vizia 0.5.0 (2026-12-12); kas 0.17.0 (2026-01-27); cushy 0.4.0 (2024-08-20, stale); ribir 0.4.0-alpha.65 (2026-04-21)",
+     "verdict": "Not recommended. None offers a long-document editor comparable to gpui-component or egui, and communities are small or releases stale.",
+     "text_editing": "Basic multi-line textboxes only. No rope, styled-span editing or built-in find/replace.",
+     "windows": "Supported to varying degrees.",
+     "async": "Channel bridging.",
+     "stability": "Small user bases. cushy and ribir have had no recent releases."
+    }
+   ],
+   "recommendation": "Use gpui-kit 1.0, which bundles gpui 0.3.0 and gpui-component 1.0.0. Pin it exactly (gpui-kit = \"=1.0.0\" plus a committed Cargo.lock), and add a rust-toolchain.toml pinning Rust 1.100.1 or later.\n\nWhy, against the criteria in priority order:\n\n(a) Text editing. It is the only framework that ships what an essay editor needs. The buffer is a rope. Undo/redo groups edits. IME has been proven in Zed on Windows. Soft wrap has wrapping indent, and there are multiple selections. A built-in find/replace panel exists, and its search engine can also be driven from code. Markdown highlighting is incremental via tree-sitter (features tree-sitter-markdown and tree-sitter-markdown-inline). It also has a spell-checker hook and clickable inline tokens, which can serve as citation chips linking to commonplace entries. With iced or egui we would have to build undo, find/replace and highlighting plumbing ourselves.\n\n(b) Windows. gpui's Direct3D 11 + DirectWrite backend is what Zed ships on Windows. Measured on this PC: idle CPU 0.5%, 73-101 MB working set (iced 177-332 MB, egui 177-215 MB), and the window visible in about 0.5 s, or 1.1 s with an 85k-word highlighted document open.\n\n(c) Layout. gpui has a Tailwind-like flex/grid layout. gpui-component supplies every piece the 3-pane app needs: sidebar, resizable panels, dock, tabs, dialogs and sheets, virtualized list/table/tree, a command palette, notifications, markdown rendering for entry previews and the resources view, and chat message bubbles plus message_scroller for the dialogue modes.\n\n(d) Async. Tokens can be streamed from a dedicated tokio thread (reqwest or ollama-rs) over async_channel into cx.spawn, then entity.update plus cx.notify. I compiled exactly this pattern. Dropping the stored Task cancels a generation.\n\n(e) and (f) are weaker. The API is pre-1.0 or freshly 1.0, docs are thinner, and Rust 1.100+ is required. The MSVC build is otherwise uneventful: tree-sitter C code compiled with cl.exe, release shaders with fxc.exe. Clean builds took about 2 minutes.\n\nArchitecture advice: wrap the editor behind a thin in-house document/editor module, so a fallback to egui stays possible if gpui-kit churn bites. Show markdown headings at a larger size in a rendered preview pane rather than inside the editor, because editor line height is uniform.",
+   "runner_up": "egui/eframe 0.38.1. It handles long text well. Measured headless in release with a 50k-word / 251 KB document: about 1.1 ms per frame after a keystroke, including tessellation and a markdown layouter. It has undo/redo and IME, and its LayoutJob spans can vary font size, so headings can render large in-editor. It is the most battle-tested option on Windows, with idle CPU around 0.3-0.5%. Its downsides: undo stores full-text snapshots, there is no rope, find/replace must be hand-built, immediate-mode state management gets harder as the app grows, and every release breaks things (0.38 renamed App::update to ui and SidePanel to Panel). iced 0.14 ranks third. Its async story is the best, but text_editor has no undo/redo, no scrollbar and no find/replace, and there has been no release since Dec 2025.",
+   "risks": [
+    "TOOLCHAIN: gpui 0.3.0 does NOT compile on the installed Rust 1.99.1 (verified). gpui-macros-0.3.0/src/derive_inspector_reflection.rs:169 uses str::trim_prefix (error E0658, feature trim_prefix_suffix), and gpui-0.3.0/src/app.rs:3931 uses DropGuard (E0658, feature drop_guard). Both were stabilized in Rust 1.100 (Nov 2026). Fix with `rustup update stable` (1.100.1 is available) and pin it in rust-toolchain.toml. gpui says it tracks the latest stable Rust, so expect to need future bumps too. xilem 0.5 also declares MSRV 1.100.",
+    "API CHURN: gpui is pre-1.0 and explicitly allows breaking changes. gpui-kit went 0.9 to 1.0 in five weekly releases and 1.0.0 is one day old (2026-12-14). Pin exact versions, commit Cargo.lock, and isolate editor and component usage behind in-house modules.",
+    "ECOSYSTEM FRAGMENTATION: gpui, gpui-pre, gpui-ce, longbridge's gpui-fast backend and many re-published forks share similar names on crates.io. Depend only on gpui-kit with default features (upstream gpui), and do not mix backends.",
+    "EDITOR FIT: the gpui-component editor is code-oriented. Highlighting exists only in EditorState, not TextareaState. Highlight runs cannot change font size (uniform line height), so in-editor heading sizes cannot vary. The docs state 'about 50K lines' for EditorState, which essays will not approach, but very long single paragraphs re-wrap as one line. Plan a rendered-preview pane, and run a 100k-word stress test early.",
+    "ASYNC RUNTIME MISMATCH: gpui uses its own smol-style executors, not tokio. Ollama HTTP streaming via reqwest/ollama-rs needs a dedicated tokio runtime thread bridged with channels. Lifecycle code, such as shutting down an Ollama process we launched when the app quits, must run from gpui's quit/window-close hooks and join the tokio thread.",
+    "DOCS AND COMMUNITY: gpui.rs and gpui-kit.com docs are newer and thinner than iced's or egui's, so expect to read source (gpui-base input state.rs is about 16.5k lines). Zed maintains the gpui core with merge rights, and gpui-component is maintained by longbridge, so there are two upstreams.",
+    "BUILD: release builds require the Windows SDK's fxc.exe (present; GPUI_FXC_PATH overrides it) and the MSVC C++ tools for tree-sitter grammars (present: VS 18 BuildTools, SDK 10.0.26100). In Git Bash, PATH resolves link.exe to Git's coreutils version. cargo found the MSVC linker anyway, but build from PowerShell or a Developer prompt to be safe. Clean debug builds take about 2 minutes and the release exe is about 29 MB.",
+    "FALLBACK COST: if gpui-kit proves unworkable, moving to egui means re-implementing find/replace, highlight plumbing and component chrome. Keep document, model and LLM layers UI-agnostic (a separate crate) to limit this."
+   ],
+   "compile_probe_results": "Environment: rustc 1.99.1 x86_64-pc-windows-msvc (rustup offers 1.100.1), VS 18 BuildTools, Windows SDK 10.0.26100 with fxc.exe present. The probes are in C:\\Users\\evanp\\AppData\\Local\\Temp\\claude\\s\\868164101209\\scratchpad\\guiprobe (probe_gpui, probe_iced, probe_egui, bench_egui; measure.ps1 launches a probe, waits for its window, samples CPU for 6 s, then stops only that process). Each GUI probe has a sidebar and a large markdown-ish document, controlled by the LINES environment variable (10,000 lines is about 570 KB / 85k words). Builds ran on this 28-thread i7-14700F.\n\n1) gpui-kit 1.0.0 (gpui 0.3.0) with features tree-sitter-markdown and tree-sitter-markdown-inline, plus tokio and async-channel.\n- On stock Rust 1.99.1 the build FAILED. gpui-macros needs str::trim_prefix and gpui needs DropGuard (both E0658; stable only from Rust 1.100).\n- With a probe-only shim (RUSTC_BOOTSTRAP=1 and RUSTFLAGS=-Zcrate-attr=feature(trim_prefix_suffix) -Zcrate-attr=feature(drop_guard)) the whole stack compiled, including tree-sitter C via cl.exe. Debug took 1m54s and release 2m18s.\n- The probe code compiled on the first attempt. It uses EditorState::new().language(\"markdown\").line_number(false).searchable(true).soft_wrap(true).default_value(..), a TextareaState, and a tokio thread sending tokens through async_channel into cx.spawn with entity.update and cx.notify.\n- Release run: window visible in 469 ms (10 lines) and 1107 ms (10k lines). Idle CPU 0.52% of one core. Working set 73 MB and 101 MB. Exe 28.8 MB.\n\n2) iced 0.14.0 (features tokio, highlighter, markdown) plus tokio.\n- Clean debug build 1m50s. Compiled on the first attempt using text_editor(&content).on_action(..).highlight(\"md\", Theme::SolarizedDark).wrapping(Wrapping::Word), and a tokio-timer stream fed through Task::run.\n- Release run: window in 164 ms (10 lines) and 1725 ms (10k lines). Idle CPU 0.78% and 2.08%. Working set 177 MB and 332 MB. Exe 14 MB.\n- Pathological case, one 570 KB paragraph: idle CPU 39% and 406 MB.\n\n3) egui/eframe 0.38.1.\n- Clean debug build 2m18s (run alongside other builds).\n- My first probe FAILED on 0.38 API breaks: eframe::App now requires ui(&mut Ui, &mut Frame) instead of update(&Context, ..), egui::SidePanel became egui::Panel, and CentralPanel::show takes &mut Ui. After fixing those it compiled.\n- Release run: window in 151 ms (10 lines) and 802 ms (10k lines). Idle CPU 0.26% and 0.52%. Working set 177 MB and 215 MB.\n- Headless bench (release, 50,000 words / 251 KB in 1000 paragraphs, including tessellation): 0.45 ms per frame unchanged and 1.09 ms per frame after a 1-character edit. With a per-line markdown LayoutJob layouter: 0.47 ms and 1.11 ms.\n\nNot compiled (time): slint, floem, xilem (declares rust-version 1.100, so it would fail on 1.99.1 the same way), makepad, freya (needs a Skia prebuilt-binary download), dioxus-native/blitz, vizia.",
+   "sources": [
+    "https://crates.io/api/v1/crates/gpui",
+    "https://crates.io/api/v1/crates/gpui-component",
+    "https://crates.io/api/v1/crates/gpui-component/1.0.0/dependencies",
+    "https://crates.io/api/v1/crates/iced",
+    "https://crates.io/api/v1/crates/xilem",
+    "https://github.com/longbridge/gpui-kit",
+    "https://github.com/zed-industries/gpui",
+    "https://zed.dev/blog/gpui-own-repository",
+    "https://gpui.rs/docs",
+    "https://gpui.rs/docs/concepts/async/",
+    "https://gpui.rs/docs/platforms/windows/",
+    "https://zed.dev/blog/zed-for-windows-is-here",
+    "https://zed.dev/blog/windows-progress-report",
+    "https://www.theregister.com/2025/08/22/everything_is_different_on_windows/",
+    "https://docs.rs/gpui-component/1.0.0/gpui_component/input/index.html",
+    "https://docs.rs/gpui-component/1.0.0/gpui_component/input/struct.Textarea.html",
+    "https://docs.rs/gpui-component/1.0.0/gpui_component/input/type.TextareaState.html",
+    "https://docs.rs/iced/latest/iced/widget/text_editor/index.html",
+    "https://docs.rs/iced/latest/iced/widget/text_editor/struct.TextEditor.html",
+    "https://docs.rs/iced/latest/iced/widget/text_editor/struct.Content.html",
+    "https://raw.githubusercontent.com/iced-rs/iced/master/CHANGELOG.md",
+    "https://github.com/emilk/egui/releases",
+    "https://newreleases.io/project/github/emilk/egui/release/0.38.0",
+    "https://docs.slint.dev/latest/docs/slint/reference/std-widgets/views/textedit/",
+    "https://github.com/lapce/floem",
+    "https://github.com/marc2332/freya",
+    "https://docs.rs/masonry/0.5.0/masonry/widgets/index.html",
+    "https://skills.sh/zhanghandong/makepad-skills/makepad-2.0-splash",
+    "https://lib.rs/crates/makepad-widgets",
+    "https://www.pistack.xyz/posts/2026-12-10-rust-gui-frameworks-egui-iced-slint-comparison/",
+    "https://phoronix.com/news/Rust-1.100-Released",
+    "https://byteiota.com/rust-1-100-is-out-allocator-api-stable-never-type-and-extern-custom/",
+    "https://alphasignal.ai/news/zed-spins-off-gpui-0-3-0-as-a-standalone-open-source-rust-ui-framework"
+   ]
+  },
+  "ollama-api-process": {
+   "chat_api": "POST {base}/api/chat. base defaults to http://127.0.0.1:11434. Every observed response below came from Ollama 0.40.14 on the target PC using qwen3.5:4b.\n\nREQUEST (all fields optional except model; messages is required by the OpenAPI spec):\n{\n  \"model\": \"qwen3.5:4b\",                // exact name:tag; if the tag is missing, :latest is assumed\n  \"messages\": [\n    {\"role\":\"system\",\"content\":\"...\"},\n    {\"role\":\"user\",\"content\":\"...\", \"images\":[\"<base64, no data: prefix>\"]},\n    {\"role\":\"assistant\",\"content\":\"...\", \"thinking\":\"...\", \"tool_calls\":[...]},\n    {\"role\":\"tool\",\"tool_name\":\"get_weather\",\"tool_call_id\":\"...\",\"content\":\"...\"}\n  ],\n  \"stream\": true,            // default true. NDJSON when true, a single JSON object when false\n  \"think\": false,            // bool | string level | null/omitted. See THINK below\n  \"format\": \"json\" | { JSON-Schema object },   // structured output\n  \"options\": { \"num_ctx\": 8192, \"temperature\": 0.7, \"top_p\": 0.8, \"top_k\": 20, \"min_p\": 0, \"presence_penalty\": 1.5, \"frequency_penalty\": 0, \"repeat_penalty\": 1.0, \"repeat_last_n\": 64, \"seed\": 42, \"num_predict\": 512, \"stop\": [\"\\n\\n\"], \"num_keep\": 5, \"num_batch\": 512, \"num_gpu\": 99, \"main_gpu\": 0, \"use_mmap\": true, \"num_thread\": 8, \"draft_num_predict\": 4 },\n  \"keep_alive\": \"10m\" | 600 | -1 | 0,\n  \"tools\": [{\"type\":\"function\",\"function\":{\"name\":\"get_weather\",\"description\":\"...\",\"parameters\":{\"type\":\"object\",\"properties\":{\"city\":{\"type\":\"string\"}},\"required\":[\"city\"]}}}],\n  \"truncate\": true,          // default true: if the rendered history exceeds num_ctx, the oldest messages are silently dropped\n  \"shift\": true,             // default true: context shift when generation hits the limit, instead of an error\n  \"logprobs\": false, \"top_logprobs\": 0   // top_logprobs takes 0-20\n}\nThe Options struct in api/types.go for 0.40 contains: num_keep, seed, num_predict, top_k, top_p, min_p, typical_p (deprecated), repeat_last_n, temperature, repeat_penalty, presence_penalty, frequency_penalty, stop, num_ctx, num_batch, num_gpu, main_gpu, use_mmap, num_thread, draft_num_predict. The older doc example also lists \"penalize_newline\" and \"numa\". Those are no longer in the struct, so leave them out.\nDefaults /api/show reports for qwen3.5:4b: temperature 1, top_k 20, top_p 0.95, presence_penalty 1.5. Any option you omit keeps the model default.\n\nNON-STREAM RESPONSE (observed, think:false):\n{\"model\":\"qwen3.5:4b\",\"created_at\":\"2026-12-16T01:41:52.5463102Z\",\"message\":{\"role\":\"assistant\",\"content\":\"Hello there friend.\"},\"done\":true,\"done_reason\":\"stop\",\"total_duration\":6158245300,\"load_duration\":5831752500,\"prompt_eval_count\":19,\"prompt_eval_cached_count\":0,\"prompt_eval_duration\":240061000,\"eval_count\":5,\"eval_duration\":78303000}\n- Durations are in nanoseconds (use u64).\n- Metric fields use omitempty, so they can be missing. Make them all Option or #[serde(default)].\n- prompt_eval_cached_count is a newer field: the number of KV-prefix-cache hits.\n- message.thinking is present only when thinking ran.\n- message.tool_calls has this shape: [{\"id\":\"...\",\"function\":{\"index\":0,\"name\":\"get_weather\",\"arguments\":{\"city\":\"Tokyo\"}}}]. arguments is a JSON object, not a string as in OpenAI.\n- Optional fields: logprobs:[{token,logprob,bytes,top_logprobs:[...]}], remote_model, remote_host.\n\nSTREAMING (Content-Type application/x-ndjson, one JSON object per line). Observed with think:true:\n{\"model\":\"qwen3.5:4b\",\"created_at\":\"2026-12-16T01:41:55.6635978Z\",\"message\":{\"role\":\"assistant\",\"content\":\"\",\"thinking\":\"Thinking\"},\"done\":false}\n{\"model\":\"qwen3.5:4b\",\"created_at\":\"...\",\"message\":{\"role\":\"assistant\",\"content\":\"\",\"thinking\":\" Process\"},\"done\":false}\n... then the content chunks: {\"model\":...,\"message\":{\"role\":\"assistant\",\"content\":\"4\"},\"done\":false}\nFinal chunk: {\"model\":\"qwen3.5:4b\",\"created_at\":\"...\",\"message\":{\"role\":\"assistant\",\"content\":\"\"},\"done\":true,\"done_reason\":\"stop\",\"total_duration\":2095440800,\"load_duration\":5708100,\"prompt_eval_count\":16,\"prompt_eval_cached_count\":12,\"prompt_eval_duration\":334165000,\"eval_count\":120,\"eval_duration\":1701373000}\n- Each chunk carries a delta: either a thinking piece or a content piece. Thinking always streams before content.\n- done_reason values: \"stop\", \"length\" (num_predict reached), \"load\", \"unload\".\n- A mid-stream error arrives as the line {\"error\":\"...\"} and the HTTP status stays 200.\n- If the stream ends without done:true, the reply is incomplete.\n- Errors before the stream starts come back as a non-2xx status with a JSON body {\"error\":\"...\"}. Observed: 404 {\"error\":\"model 'x' not found\"}; 400 {\"error\":\"think must be a boolean or string; supported values: [false,true]\"} for think:1; 400 {\"error\":\"time: invalid duration \\\"abc\\\"\"} for keep_alive:\"abc\". The docs add 499 (cancelled before generation), 503 (queue full, OLLAMA_MAX_QUEUE=512) and 500.\n- To cancel, drop the HTTP response or connection. The server then aborts generation.\n\nTHINK:\n- true or false. A string selects a model-defined level, and the exact names come from /api/show \"thinking.values\". The docs list \"low\",\"medium\",\"high\",\"max\" for models without metadata; the 0.40.22 release notes say Qwen4 offers off/low/high/xhigh. null or omitted means the model default.\n- qwen3.5:4b and qwen3:14b both report \"thinking\":{\"values\":[false,true],\"default\":true}. So if you omit think, they THINK.\n- Observed: an unsupported string (\"low\", or even \"foo\") is accepted and resolves to the default (thinking on). A number gives 400.\n- Since 0.40.17, false maps to the lowest level on models that cannot fully disable thinking.\n- Where the thinking text appears: chat puts it in message.thinking, generate puts it in a top-level \"thinking\" field.\n- num_predict counts thinking tokens. Observed: num_predict 120 with think:true returned done_reason \"length\" and empty content.\n\nFORMAT:\n- \"json\", or any JSON Schema object (type, properties, required, enum, items). The output is grammar-constrained.\n- Observed: think:false with format {type:object, properties:{title:string, tags:array<string>}, required:[...]} returned content \"{\\n  \\\"title\\\": \\\"The Memory Palace\\\",\\n  \\\"tags\\\": [\\\"mnemonics\\\", \\\"visualization\\\"]\\n}\".\n- With think:true plus format, the thinking is free-form and only the content is constrained. Observed: about 830 thinking tokens and 20 s total for a trivial classification.\n- Content is a JSON string. Parse it only when done_reason==\"stop\". Observed: format \"json\" with num_predict 30 produced truncated, invalid JSON with done_reason \"length\".\n- The docs advise also asking for JSON in the prompt.\n\nKEEP_ALIVE (parsed by api.Duration):\n- A JSON number is seconds (floats allowed).\n- A string is a Go duration: \"30s\", \"5m\", \"1h30m\", \"0\", \"-1m\".\n- Any negative value keeps the model loaded forever (expires_at becomes a far-future date).\n- 0 unloads right after the request.\n- Omitted means the server default OLLAMA_KEEP_ALIVE (5m).\n- The timer resets on every request, and the last request's value wins.\n- Preload: {\"model\":m} with empty messages (or no prompt on generate) returns done_reason \"load\". Send the same options.num_ctx you will use later. Verified: a preload with options.num_ctx 32768 loaded the model at 32768.\n- Unload: {\"model\":m,\"messages\":[],\"keep_alive\":0}. Observed reply: {\"model\":\"qwen3.5:4b\",\"created_at\":\"...\",\"message\":{\"role\":\"assistant\",\"content\":\"\"},\"done\":true,\"done_reason\":\"unload\"}. Afterwards /api/ps is empty and llama-server.exe has exited.\n\nRUST SHAPES: serde with #[serde(skip_serializing_if=\"Option::is_none\")]. Model think as #[serde(untagged)] enum Think { Bool(bool), Level(String) }. Use serde_json::Value for format and keep_alive.\n\nSTREAM READER for reqwest 0.13 (no \"stream\" feature needed):\nlet mut buf=Vec::new();\nwhile let Some(chunk)=resp.chunk().await? {\n  buf.extend_from_slice(&chunk);\n  while let Some(i)=buf.iter().position(|&b|b==b'\\n') {\n    let line:Vec<u8>=buf.drain(..=i).collect();\n    if line.iter().all(|b|b.is_ascii_whitespace()){continue}\n    let c:ChatChunk=serde_json::from_slice(&line)?;\n    if let Some(e)=c.error{bail!(e)}\n    /* append c.message.thinking / content */\n    if c.done{/* metrics */}\n  }\n}\nChunk boundaries do not line up with lines, so always buffer as above. The maintained ollama-rs 0.3.7 (2026-11-28) also supports ThinkType, truncate, shift and logprobs. A thin in-house client is about 150 LOC.",
+   "other_endpoints": "/api/generate (POST). Differences from /api/chat:\n- Request takes \"prompt\" (string) and optionally suffix (fill-in-the-middle), system, template (override), raw (true skips templating), images (top-level base64 array), context (deprecated). It also takes model, stream, think, format, options, keep_alive, truncate, shift, logprobs and top_logprobs, the same as chat.\n- Response text is in top-level \"response\" and reasoning in top-level \"thinking\"; tool_calls is also top-level.\n- The final chunk still returns a large deprecated \"context\" token array (observed in 0.40.14). Ignore it.\n- Observed stream: {\"model\":\"qwen3.5:4b\",\"created_at\":\"...\",\"response\":\"ok\",\"done\":false} then {\"model\":\"qwen3.5:4b\",\"created_at\":\"...\",\"response\":\"\",\"done\":true,\"done_reason\":\"stop\",\"context\":[...],\"total_duration\":108628800,\"load_duration\":4896900,\"prompt_eval_count\":14,\"prompt_eval_cached_count\":0,\"prompt_eval_duration\":52218000,\"eval_count\":2,\"eval_duration\":17865000}.\n- {\"model\":m} returns done_reason \"load\". {\"model\":m,\"keep_alive\":0} returns {\"model\":\"qwen3.5:4b\",\"created_at\":\"...\",\"response\":\"\",\"done\":true,\"done_reason\":\"unload\"} (observed).\n- qwen3.5 uses a Go RENDERER/PARSER (template \"{{ .Prompt }}\", template_source \"renderer_parser\"), so template/raw overrides are risky. Prefer /api/chat.\n\nGET /api/version returns {\"version\":\"0.40.14\"} (observed). GET / returns text/plain \"Ollama is running\", and HEAD / returns 200. Use /api/version for readiness and version gating; for example, /api/show reports requires:\"0.30.0\" for qwen3.5.\n\nGET /api/tags. Observed:\n{\"models\":[{\"name\":\"qwen3.5:4b\",\"model\":\"qwen3.5:4b\",\"modified_at\":\"2026-11-05T18:56:47.3324088-06:00\",\"size\":3324173934,\"digest\":\"d8b0f5e9...\",\"details\":{\"parent_model\":\"model.gguf\",\"format\":\"gguf\",\"family\":\"qwen35\",\"families\":[\"qwen35\"],\"parameter_size\":\"4.2B\",\"quantization_level\":\"Q4_K_M\",\"context_length\":262144,\"embedding_length\":2560,\"runner\":\"llamacpp\"},\"capabilities\":[\"completion\",\"vision\",\"tools\",\"thinking\"]},{\"name\":\"qwen3:14b\",...,\"details\":{...,\"context_length\":40960,\"embedding_length\":5120,\"runner\":\"ggml\"},\"capabilities\":[\"completion\",\"tools\",\"thinking\"]}]}\nFilter on capabilities (\"completion\", \"embedding\", \"thinking\", \"tools\", \"vision\") to find installed chat and embedding models.\n\nGET /api/ps. Observed:\n{\"models\":[{\"name\":\"qwen3.5:4b\",\"model\":\"qwen3.5:4b\",\"size\":3071289588,\"digest\":\"...\",\"details\":{\"parent_model\":\"\",\"format\":\"gguf\",\"family\":\"qwen35\",\"families\":[\"qwen35\"],\"parameter_size\":\"4.2B\",\"quantization_level\":\"Q4_K_M\"},\"expires_at\":\"2026-12-15T19:43:13.3796192-06:00\",\"size_vram\":3071289588,\"context_length\":2048,\"runner\":\"llamacpp\"}]}\n- size_vram == size means the model is fully on the GPU. size_vram < size means partial CPU offload, which is slow.\n- An empty list is {\"models\":[]}.\n\nPOST /api/show {\"model\":\"qwen3.5:4b\",\"verbose\":false}. Observed top-level keys: thinking, license, modelfile, parameters, template, renderer, parser, template_source, details, model_info, projector_info, capabilities, modified_at, requires.\n- The types also define licenses[], system, messages, tensors, manifests and serving_context_length.\n- \"thinking\":{\"values\":[false,true],\"default\":true}.\n- \"parameters\":\"temperature 1\\ntop_k 20\\ntop_p 0.95\\npresence_penalty 1.5\" (a whitespace-aligned text block).\n- model_info holds GGUF keys, for example qwen35.context_length 262144, qwen35.embedding_length 2560, and qwen35.full_attention_interval 4 (a hybrid SSM/attention model, so its KV cache is small). verbose:true fills in the tokenizer arrays.\n\nPOST /api/pull {\"model\":\"qwen3-embedding:0.6b\",\"stream\":true}. NDJSON in this order:\n{\"status\":\"pulling manifest\"}\n{\"status\":\"pulling <digest>\",\"digest\":\"sha256:...\",\"total\":2142590208,\"completed\":241970}   // repeated per layer; completed may be missing at first\n{\"status\":\"verifying sha256 digest\"}\n{\"status\":\"writing manifest\"}\n{\"status\":\"removing any unused layers\"}\n{\"status\":\"success\"}\n- Progress is the sum of completed over the sum of total, grouped by digest.\n- With stream:false the reply is a single {\"status\":\"success\"}.\n- Errors, observed: with streaming, {\"status\":\"pulling manifest\"} then {\"error\":\"pull model manifest: file does not exist\"} with HTTP 200. Without streaming, HTTP 500 with the same body.\n- Pulls are resumable, and concurrent pulls of the same model share progress. insecure, username and password are deprecated and ignored.\n- Related: DELETE /api/delete {\"model\":...}, POST /api/copy {\"source\",\"destination\"}.\n\nPOST /api/embed:\n- Request: {\"model\":\"qwen3-embedding:0.6b\",\"input\":\"text\" | [\"a\",\"b\"] | [{\"text\":\"..\",\"image\":\"<b64>\"}], \"truncate\":true, \"dimensions\":512, \"keep_alive\":\"10m\", \"options\":{\"num_ctx\":8192}}.\n- truncate defaults to true. With false, over-length input returns an error.\n- dimensions is the MRL output size, for models that support it.\n- Response: {\"model\":\"...\",\"embeddings\":[[f32,...],[...]],\"total_duration\":ns,\"load_duration\":ns,\"prompt_eval_count\":n}.\n- The vectors are L2-normalized, so cosine similarity equals the dot product.\n- Legacy POST /api/embeddings {\"model\",\"prompt\"} returns {\"embedding\":[...]}. Avoid it.\n- Unknown model returns 404 {\"error\":\"model 'x' not found\"}.\n\nAlso available but not needed: the OpenAI-compatible /v1/chat/completions and /v1/embeddings, and the Anthropic-compatible endpoints.",
+   "embedding_models": "Ollama library embedding models (ollama.com/search?c=embedding, checked 2026-12-15). Ollama's own embeddings doc demos embeddinggemma.\n\n1. embeddinggemma-2 (new, about 2 months old)\n- Google's multimodal embedding model, built on Gemma 4.\n- Native output is 768-d, with MRL truncation to 512, 256 or 128 (vectors are re-normalized). Covers 100+ languages.\n- Tags:\n  - :270m (q8_0, 304 MB, text only)\n  - :440m (q8_0, 671 MB, text+image)\n  - :570m (q8_0, 918 MB, text)\n  - :740m = :latest (q8_0, 1.3 GB, text+image)\n  - bf16 and MLX variants\n- The tag list shows a 256K context, but the spec table says 8,192.\n- The pull slug is \"embeddinggemma-2\". The api.md example spells it \"embeddinggemma2\", so confirm the name in /api/tags after pulling.\n\n2. qwen3-embedding\n- :0.6b (q8_0, 639 MB, 32K ctx, 1024-d)\n- :4b (q4_K_M, 2.5 GB, 40K, 2560-d)\n- :8b = :latest (q4_K_M, 4.7 GB, 40K, 4096-d; user-defined dims 32-4096)\n- fp16/q8 variants: 0.6b-fp16 1.2 GB, 4b-q8_0 4.3 GB, 8b-q8_0 8.0 GB\n- Instruction-aware. The Qwen model card recommends \"Instruct: <task>\\nQuery: <text>\" for queries and no prefix for documents. The dimension figures also come from the Qwen card, not from the Ollama page.\n\n3. embeddinggemma (v1)\n- :300m = :latest (bf16, 622 MB); :300m-qat-q8_0 (338 MB); :300m-qat-q4_0 (239 MB).\n- 2K context, 768-d with MRL 512/256/128. Requires Ollama >= 0.11.10.\n- Google card prompts: \"task: search result | query: \" for queries, \"title: none | text: \" for documents.\n\n4. nomic-embed-text\n- :latest = :v1.5 = :137m-v1.5-fp16 (274 MB), 2K context, 768-d.\n- Requires the prefixes \"search_query: \" and \"search_document: \".\n- A multilingual nomic-embed-text-v2-moe also exists.\n\nOthers:\n- mxbai-embed-large 335m (1024-d)\n- bge-m3 567m (1024-d, 8K)\n- all-minilm 22m/33m (384-d)\n- snowflake-arctic-embed / -embed2 (568m)\n- granite-embedding 30m/278m\n- paraphrase-multilingual 278m\n- bge-large 335m\n- laya (421M)\n\nRecommendation for this PC (8 GB VRAM): qwen3-embedding:0.6b (639 MB, 1024-d, 32K context; can be shrunk with \"dimensions\":512), or embeddinggemma-2:270m (304 MB) for the smallest footprint. Either fits in VRAM next to qwen3.5:4b (about 3.1 GB at a 4096 context, 4.1 GB at 32768). Neither is installed today, so the app must POST /api/pull, with the user's consent.\n\nStore the model name and dimensions with every vector, and re-embed if either changes. Embed queries and documents with the same model and dims, using each model's prefixes.",
+   "windows_process_model": "INSTALL LAYOUT (per-user Inno Setup, no admin):\n- Binaries are in %LOCALAPPDATA%\\Programs\\Ollama\\:\n  - \"ollama app.exe\" (about 30 MB): tray, desktop UI and updater\n  - ollama.exe (about 41 MB): CLI and server\n  - lib\\ollama\\: llama-server.exe, ggml-*.dll, and the cuda_v12, cuda_v13, rocm_v7_1 and vulkan folders\n- The installer adds that folder to the user PATH.\n- Uninstall key: HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\{44E83376-CE68-45EB-8FC1-393500EB558C}_is1. Its values InstallLocation and DisplayVersion read \"...\\Programs\\Ollama\\\" and \"0.40.14\" on this PC.\n- State lives in %LOCALAPPDATA%\\Ollama\\: app.log, server.log (rotated as server-1..5.log), ollama.pid (PID of the serve process the tray manages), db.sqlite (tray settings), updates_v2\\ (downloaded OllamaSetup.exe; the 0.40.22 installer is already there).\n- Models are in %USERPROFILE%\\.ollama\\models unless OLLAMA_MODELS is set.\n- Autostart at login comes from the shortcut %APPDATA%\\Microsoft\\Windows\\Start Menu\\Programs\\Startup\\Ollama.lnk (observed).\n\n'ollama app.exe' (TRAY APP):\n- Single instance: a second launch forwards to the running one and exits.\n- Runs the tray icon, a WebView2 chat UI plus a local \"ui server\" on a random port, the hourly update checker and downloader, cloud sign-in, and a settings store.\n- Supervises the server. It spawns `ollama.exe serve` with HideWindow and CREATE_NEW_PROCESS_GROUP, sends its stdout/stderr to server.log, writes ollama.pid, and restarts serve 1 s after it exits.\n- Settings are passed to serve as environment variables: Expose sets OLLAMA_HOST=0.0.0.0, Browser sets OLLAMA_ORIGINS=*, plus OLLAMA_MODELS, OLLAMA_CONTEXT_LENGTH and OLLAMA_NO_CLOUD.\n- Graceful stop: AttachConsole, then GenerateConsoleCtrlEvent(CTRL_BREAK), then CTRL_C; after 5 s it kills.\n- IMPORTANT: if its own serve exits with code 1 (for example because port 11434 is taken), reapServers() runs `taskkill /F /T` on EVERY other ollama.exe whose command line is \"serve\" or \"start\". That includes a server our app spawned on 11434.\n- Flags: --hide starts with no window. --fast-startup defers a pending update; the CLI uses it. Without it, a hidden startup may install a pending update.\n\n'ollama.exe serve' (HEADLESS SERVER):\n- Binds OLLAMA_HOST (default 127.0.0.1:11434) and logs \"Listening on 127.0.0.1:11434 (version 0.40.14)\".\n- Runs GPU discovery right after it starts listening (\"discovering available GPUs...\", about 4 s here). HTTP requests, including /api/version, block until discovery finishes. Measured: the first 200 came 4.5 s after spawn, or 15 s while the GPU was busy.\n- Logs the VRAM-based default context: \"vram-based default context total_vram=8.0 GiB default_num_ctx=4096\". OLLAMA_CONTEXT_LENGTH overrides it.\n- Loads models on demand by spawning a runner child per model:\n  - runner \"llamacpp\" (qwen3.5, observed): lib\\ollama\\llama-server.exe --model <blob> --port <random> --host 127.0.0.1 -c <num_ctx> -np 1 --flash-attn auto ... --mmproj <blob>\n  - runner \"ggml\" (Ollama engine, for example qwen3:14b): an `ollama.exe runner --ollama-engine ...` child. This is from my knowledge of Ollama; I did not observe it this session.\n- Since commit e77773a \"win: prevent orphaned runners\" (2026-10-15, included in 0.40.14), serve places its runners in its own KILL_ON_JOB_CLOSE Job Object. Killing serve therefore kills its runners. Our outer job still covers discovery children, older versions and a crash of our own app.\n- Observed tree on this PC: cmd.exe /c \"ollama app.exe\" --hide --fast-startup -> ollama app.exe -> ollama.exe serve -> llama-server.exe.\n\nENV VARS (server config logged on this PC):\n- OLLAMA_HOST=http://127.0.0.1:11434. Parse rules from envconfig.Host: the default scheme is http; \"host\" alone gets port 11434; \"http://host\" alone gets port 80; \"0.0.0.0\" or \"::\" binds all interfaces, so clients must connect to 127.0.0.1 or ::1 instead.\n- OLLAMA_MODELS=C:\\Users\\<user>\\.ollama\\models\n- OLLAMA_KEEP_ALIVE=5m, OLLAMA_CONTEXT_LENGTH=0 (auto, which became 4096 here), OLLAMA_NUM_PARALLEL=1, OLLAMA_MAX_LOADED_MODELS=0 (auto, 3 per GPU), OLLAMA_MAX_QUEUE=512, OLLAMA_LOAD_TIMEOUT=5m\n- OLLAMA_FLASH_ATTENTION=false (the runner still uses --flash-attn auto), OLLAMA_KV_CACHE_TYPE (f16 by default; q8_0 halves the KV cache), OLLAMA_VULKAN=true, OLLAMA_NO_CLOUD=false, OLLAMA_DEBUG=INFO\n- OLLAMA_ORIGINS includes app://*, tauri://*, file://*. That does not matter for a native reqwest client, which sends no Origin header.\n- Others: OLLAMA_KV_CACHE_POLICY/DISK_SIZE/DIR/TTL (MLX only), OLLAMA_SCHED_SPREAD, OLLAMA_GPU_OVERHEAD, OLLAMA_NOPRUNE.\n- On Windows, serve inherits the user's environment. A server we spawn does NOT get the tray's db.sqlite settings (custom model dir, expose, context length, cloud-disabled).\n\nDETECTING A RUNNING SERVER:\n1. Resolve base_url from OLLAMA_HOST using the rules above (default http://127.0.0.1:11434).\n2. GET {base}/api/version with connect_timeout about 500 ms and total about 3 s. A 200 with {\"version\":...} means an existing Ollama: EXTERNAL mode. Never kill it.\n3. If the connection is refused, check for an \"ollama app.exe\" process (sysinfo 0.40.5 or Toolhelp32) and for OllamaSetup.exe (an upgrade in progress). If the tray is running, its serve is probably restarting or still in discovery, so poll /api/version for up to about 20 s instead of spawning a competing server.\n4. Otherwise spawn our own server: OWNED mode.\n\nUNLOADING ON EXIT IN EXTERNAL MODE:\n- Snapshot GET /api/ps at startup.\n- At exit, for each model now in /api/ps that was not in the snapshot (that is, models we loaded), POST /api/generate {\"model\":m,\"keep_alive\":0}, each with about a 2 s timeout. Leave the server and tray running.\n- Alternatively, send keep_alive of about \"5m\" on every request so models expire on their own soon after exit.",
+   "spawn_and_kill_recipe": "RECOMMENDED: process-wrap 11.1.0 (2026-12-09)\n- Cargo.toml: process-wrap = { version = \"11.1\", default-features = false, features = [\"std\",\"job-object\",\"creation-flags\",\"kill-on-drop\"] }\n- Use \"tokio1\" instead of \"std\" for the async API process_wrap::tokio::CommandWrap; it has the same wrappers.\n- It depends on windows 0.101.\n- Its JobObject wrapper spawns the child with CREATE_SUSPENDED, assigns it to a new Job Object, then resumes it with NtResumeProcess. That makes it race-free: serve's GPU-discovery children cannot start outside the job.\n- Adding KillOnDrop makes it set JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, and Drop or kill() calls TerminateJobObject.\n\nuse process_wrap::std::{CommandWrap, CreationFlags, JobObject, KillOnDrop, ChildWrapper};\nconst CREATE_NO_WINDOW: u32 = 0x0800_0000;\nfn spawn_ollama(exe:&Path, port:u16, log:&Path)->std::io::Result<Box<dyn ChildWrapper>>{\n  let f=std::fs::File::create(log)?;\n  let mut cmd=CommandWrap::with_new(exe,|c|{ c.arg(\"serve\")\n    .env(\"OLLAMA_HOST\",format!(\"127.0.0.1:{port}\"))   // override any user-level 0.0.0.0\n    .env(\"OLLAMA_NO_CLOUD\",\"1\")                        // optional, for privacy\n    .env(\"OLLAMA_KV_CACHE_TYPE\",\"q8_0\")                // optional, more context per GB\n    .stdin(Stdio::null()).stdout(f.try_clone().unwrap()).stderr(f); });\n  cmd.wrap(CreationFlags(CREATE_NO_WINDOW)).wrap(JobObject).wrap(KillOnDrop);\n  cmd.spawn()\n}\nKeep the returned Box<dyn ChildWrapper> in app state for the whole app lifetime.\n- Normal shutdown: drop(child), or call child.kill() then child.try_wait(). This TerminateJobObject call kills ollama.exe serve, llama-server.exe and any ollama runner.\n- Crash, panic=abort, process::exit or Task Manager kill: the kernel closes the job handle when our process dies, and KILL_ON_JOB_CLOSE kills the whole tree.\n- VERIFIED on this PC with a prototype that served on 127.0.0.1:11435 and loaded qwen3.5:4b. drop() removed serve and llama-server and closed the port. `taskkill /F` on the prototype parent also removed ollama.exe and llama-server.exe. The tray's own server was untouched.\n\nLocating ollama.exe, in order:\n1. %LOCALAPPDATA%\\Programs\\Ollama\\ollama.exe\n2. The InstallLocation value under HKCU\\...\\Uninstall\\{44E83376-CE68-45EB-8FC1-393500EB558C}_is1\n3. A PATH lookup with the which crate\n\nReadiness:\n- Poll GET http://127.0.0.1:{port}/api/version every 250 ms for up to 60 s, with a request timeout of 10 s or more, because requests block during GPU discovery.\n- On each loop also check child.try_wait(). Exit code 1 usually means the port is taken: fall back to EXTERNAL mode if something answers, or else try another port.\n- Use reqwest 0.13.5 with Client::builder().no_proxy(). The default \"system-proxy\" feature would otherwise route localhost traffic through a Windows proxy.\n- Use tokio 1.54 and serde_json 1.0.157.\n\nPort choice:\n- (a) 127.0.0.1:11434 when it is free. The CLI and other tools then share our server and never launch the tray. But if the user later starts the tray app, its serve fails to bind and reapServers taskkills ours. Watch for unexpected child exit, re-probe 11434, and switch to EXTERNAL mode without killing anything at exit.\n- (b) A private port: bind a TcpListener to 127.0.0.1:0, read the port, drop the listener, then spawn. This is fully isolated from the tray, but the tray server could load a second copy of a model into the same 8 GB VRAM.\n- Recommend (a) plus takeover handling.\n\nLower-level alternatives:\n- win32job 2.1.0 (2026-11-10, depends on windows 0.62):\n  let mut i=ExtendedLimitInfo::new(); i.limit_kill_on_job_close(); let job=Job::create_with_limit_info(&i)?;\n  let child=Command::new(exe).arg(\"serve\").creation_flags(CREATE_NO_WINDOW).spawn()?;\n  job.assign_process(child.as_raw_handle() as isize)?;\n  Keep job alive; drop(job) kills the tree. There is a tiny race between spawn and assignment unless you use CREATE_SUSPENDED and resume yourself.\n- windows-sys 0.101 directly: CreateJobObjectW, SetInformationJobObject(JobObjectExtendedLimitInformation, JOBOBJECT_EXTENDED_LIMIT_INFORMATION with BasicLimitInformation.LimitFlags=JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE), AssignProcessToJobObject, TerminateJobObject. This is what Ollama's own llm/runner_job_windows.go does.\n- Do NOT call Job::assign_current_process on our own app: every program we launch later, such as a browser opened via ShellExecute to show a source, would be killed when the app exits.\n- command-group 5.0.1 is unmaintained since 2023; process-wrap is its successor.\n\nExit sequence:\n1. Cancel in-flight streams by dropping their responses.\n2. OWNED: optionally POST keep_alive:0 for loaded models, then drop the child. Do not block the UI thread on JobObjectChild::wait, which waits for every process in the job.\n3. EXTERNAL: unload only the models we loaded (the diff against the startup /api/ps snapshot) with POST /api/generate {\"model\":m,\"keep_alive\":0} and about a 2 s timeout. Never kill the external server or the tray.",
+   "gotchas": [
+    "qwen3.5 and qwen3 default to thinking (/api/show thinking.default=true), so an omitted `think` means the model thinks. Send think:false explicitly for rephrasing, tagging and JSON work. Observed: a trivial classification with think:true took about 830 tokens and 20 s.",
+    "num_predict includes thinking tokens. A small budget with think:true can return done_reason \"length\" with empty content.",
+    "An unsupported think string (\"low\", even \"foo\") is accepted for qwen3.5 and resolves to the default (thinking on). A non-string, non-bool value gives 400. Read /api/show thinking.values and send only listed values. Levels are model-specific; Qwen4 uses off/low/high/xhigh.",
+    "Structured output: parse message.content only when done_reason==\"stop\"; a truncated reply is invalid JSON (observed with format \"json\" and num_predict 30). Also ask for JSON in the prompt.",
+    "Changing load-time options (num_ctx, num_gpu, num_batch, num_thread, use_mmap) between requests reloads the model (3-7.5 s observed). Pick one num_ctx per model app-wide and preload with the same options.",
+    "The default context is 4096 on this 8 GB GPU (vram-based). With truncate defaulting to true, older chat messages are silently dropped once history exceeds num_ctx, which matters for the multi-turn Socratic dialogue. Raise num_ctx (qwen3.5:4b measured: 2048 -> 3.07 GB VRAM, 4096 -> 3.14 GB, 16384 -> 3.65 GB, 32768 -> 4.11 GB, cheap because of its hybrid SSM design) and/or summarize history in the app.",
+    "OLLAMA_NUM_PARALLEL=1 by default, so requests to one model run one at a time. Background common-book enrichment will delay the interactive dialogue. Use an app-side priority queue and cancel background requests (drop the connection) when the user interacts.",
+    "Streaming errors arrive as an {\"error\":...} NDJSON line under HTTP 200. Treat a stream that ends without done:true as incomplete. Metric fields are omitempty (use Option). Durations are in ns (u64). created_at has 7 fractional digits; expires_at has a local offset and is a far-future date with keep_alive -1, so parse leniently or keep as String.",
+    "keep_alive must be a number (seconds) or a Go duration string. Anything else gives 400. Negative means forever, 0 means unload now. The value is per model and the last request wins. Unloading through a shared external server also unloads for other clients, so unload only models your app loaded.",
+    "Never call ollama CLI subcommands (list, ps, pull, show, run, stop, cp, rm, push, signin, launch) from the app. When no server answers they start the tray app via cmd.exe /c \"ollama app.exe\" --hide --fast-startup (confirmed in source and in this PC's process tree and app.log). Use the HTTP API. Only `ollama serve` and `ollama -v` are safe.",
+    "If the user starts the tray app while our server holds 11434, the tray's own serve exits with code 1 and its reapServers() runs taskkill /F /T on every `ollama.exe serve`, ours included. Detect the unexpected child exit and re-probe; if a server answers, switch to EXTERNAL mode.",
+    "After spawn, HTTP requests (even /api/version) block until GPU discovery finishes: 4.5 s measured, 15 s under GPU contention. Use a readiness window of 60 s or more and per-request timeouts of 10 s or more. Never treat a slow first probe as 'not Ollama'.",
+    "Spawn with CREATE_NO_WINDOW (0x08000000), not DETACHED_PROCESS. A console-less ollama.exe could make each console-subsystem runner child open its own visible console window. Redirect stdout/stderr to a log file or Stdio::null(). Undrained pipes eventually block the server, and a GUI-subsystem parent has no console to inherit.",
+    "The Job Object handle must live as long as the app. Dropping the process-wrap child early kills the server, and into_inner() leaks the job. Never make the job handle inheritable. Do not put our own process in the job (it would kill browsers or other programs we launch).",
+    "A server we spawn ignores the tray's db.sqlite settings. If the user set a custom model folder in the tray UI rather than through the OLLAMA_MODELS env var, /api/tags on our server will be empty. Verify the expected models after spawn and fall back to EXTERNAL mode or ask the user. Always set OLLAMA_HOST=127.0.0.1:<port> explicitly, because a user-level OLLAMA_HOST=0.0.0.0 would expose the server on the LAN and can trigger a firewall prompt.",
+    "reqwest 0.13 enables system-proxy by default. Use .no_proxy() on the Ollama client. Ollama's FAQ also warns that HTTP_PROXY can interfere with client connections.",
+    "Ollama tray auto-updates. While OllamaSetup.exe runs, ollama.exe may be killed or replaced (the CLI refuses to start the app with 'upgrade in progress...'). Check for an OllamaSetup.exe process before spawning, and back off.",
+    "The installed version is 0.40.14; 0.40.22 is available and its installer is already downloaded in %LOCALAPPDATA%\\Ollama\\updates_v2. Later releases bring the think:false fix (0.40.17, which maps to the lowest level), Qwen3/3.5 YaRN long-context (0.40.15) and llama.cpp updates. Running `ollama` with no args opens an interactive launcher since 0.40.15.",
+    "Model sizing for an 8 GB 4060 Ti: qwen3.5:4b (3.3 GB) runs fully on the GPU at about 67-70 tok/s measured. qwen3:14b (9.3 GB) cannot fit fully on the GPU. Newer Qwen releases in the library do not fit 8 GB VRAM: qwen3.8 is 27b only (18 GB q4_K_M), qwen4 is 35b-a3b (37 GB), qwen3.6 is 27b/35b, and qwen3.8-flash-next is 125b. qwen3.5 (0.8b/2b/4b/9b) is the newest small family; qwen3.5:9b q4_K_M is 6.6 GB and tight with context. Check /api/ps size_vram == size to confirm nothing spilled to CPU.",
+    "Web search via Ollama (POST https://ollama.com/api/web_search and /api/web_fetch) is a cloud service that needs an ollama.com API key (Authorization: Bearer OLLAMA_API_KEY); the local server does no web search itself. For scholarly sources, plan on separate HTTPS APIs (e.g. OpenAlex, Crossref, arXiv, Semantic Scholar) with the local model doing summarization. Set OLLAMA_NO_CLOUD=1 on our own server if cloud is not used.",
+    "/api/embed returns L2-normalized vectors (cosine = dot). Keep model, dimensions and prefix conventions fixed per index. The legacy /api/embeddings endpoint returns a single `embedding` array; avoid it.",
+    "Model blobs are only freed when the runner exits. On a shared GPU, if both the tray server and our own server load models, the second load may spill to CPU. Reusing an existing server is preferable to running two."
+   ],
+   "live_probe_results": "Read-only and tiny probes against the local server, 2026-12-15, Ollama 0.40.14:\n- GET /api/version -> {\"version\":\"0.40.14\"}. GET / -> \"Ollama is running\". /api/ps was initially {\"models\":[]}.\n- /api/tags lists qwen3.5:4b (runner \"llamacpp\", ctx 262144, capabilities completion/vision/tools/thinking) and qwen3:14b (runner \"ggml\", ctx 40960, completion/tools/thinking).\n- /api/show qwen3.5:4b: thinking {\"values\":[false,true],\"default\":true}; renderer and parser \"qwen3.5\"; template_source \"renderer_parser\"; requires \"0.30.0\"; parameters temperature 1 / top_k 20 / top_p 0.95 / presence_penalty 1.5. qwen3:14b has the same thinking metadata and template_source \"go_template\".\n- Chat, think:false, non-stream: \"Hello there friend.\", 5 eval tokens, cold load 5.8 s.\n- Chat, think:true, stream: 97 NDJSON lines of message.thinking deltas, ending done_reason \"length\" at num_predict 120 with empty content.\n- think \"low\" and think \"foo\" were both accepted (thinking on). think 1 -> 400 {\"error\":\"think must be a boolean or string; supported values: [false,true]\"}.\n- format schema with think:false -> valid JSON. format with think:true -> thinking of 3275 chars, content is the schema-valid {\"kind\":\"quote\"}, 20.5 s total.\n- keep_alive \"abc\" -> 400. Unknown model -> 404 {\"error\":\"model '...' not found\"}.\n- Pull of a nonexistent model: stream gives {\"status\":\"pulling manifest\"} then {\"error\":\"pull model manifest: file does not exist\"} (HTTP 200); non-stream gives HTTP 500.\n- Load/unload: messages [] -> done_reason \"load\". keep_alive 0 on chat or generate -> \"unload\". /api/ps then shows an empty list and llama-server.exe exits.\n- Generate stream final chunk includes the deprecated `context` array plus prompt_eval_cached_count.\n- Server log: default_num_ctx=4096 (vram-based, 8.0 GiB total, 6.9 GiB available, CUDA cuda_v13 driver 13.2). llama-server args include -c 4096 -np 1 --flash-attn auto.\n- VRAM for qwen3.5:4b by num_ctx: 2048 -> 3,071,289,588 B; 4096 -> 3,140,495,604; 16384 -> 3,650,124,512; 32768 -> 4,109,379,828 (all fully on GPU).\n- Throughput about 67-70 tok/s eval.\n- The tray process chain was cmd.exe /c \"ollama app.exe\" --hide --fast-startup -> ollama app.exe -> ollama.exe serve -> llama-server.exe. app.log shows \"deferring pending update for fast startup\", which is the CLI-triggered start path.\n- Prototype: a Rust 1.99 + process-wrap 11.1.0 binary spawned ollama serve headless on 127.0.0.1:11435 inside a kill-on-close job and loaded qwen3.5:4b. drop() killed serve and llama-server. Force-killing the prototype also killed both. The tray's server was unaffected.\n- The prototype is at C:\\Users\\evanp\\AppData\\Local\\Temp\\claude\\s\\868164101209\\scratchpad\\jobproto\\src\\main.rs.\n- Cleanup: every model I loaded was unloaded and port 11435 is closed.",
+   "cli_autolaunch_notes": "CONFIRMED from source (ollama/ollama main, cmd/cmd.go and cmd/start_windows.go) and from evidence on this PC.\n- These subcommands have PreRunE: checkServerHeartbeat: show, run, stop, pull, push, signin/login, signout/logout, list, ps, cp, rm, and the `launch` TUI path.\n- checkServerHeartbeat calls client.Heartbeat (HEAD / on OLLAMA_HOST). If the error contains \" refused\" or \"could not connect\", it calls startApp().\n- On Windows, startApp():\n  1. Refuses with \"upgrade in progress...\" if OllamaSetup.exe is running.\n  2. Finds \"ollama app.exe\" next to ollama.exe, else %LOCALAPPDATA%\\Ollama, else PATH.\n  3. Runs `c:\\Windows\\system32\\cmd.exe /c \"<app>\" --hide --fast-startup` with CREATE_NO_WINDOW.\n  4. Waits up to 5 s for the heartbeat.\n- That is exactly the chain on this PC: cmd.exe (orphaned parent) -> ollama app.exe --hide --fast-startup -> ollama.exe serve. app.log also shows \"deferring pending update for fast startup\", the CLI-start code path. So `ollama list` with no server running starts the full tray app, which keeps running after the CLI exits.\n- NOT affected: `ollama serve` (no PreRunE), `ollama -v`/`--version` (versionHandler only warns), and the hidden `runner`/`gpu-discover` commands.\n\nHow to avoid it:\n1. Never shell out to the CLI from the app. Use the HTTP API: /api/tags instead of list, /api/ps instead of ps, /api/pull, /api/show, /api/delete, and keep_alive:0 instead of stop.\n2. Spawn only `ollama.exe serve`.\n3. If a CLI call is ever unavoidable (diagnostics), make sure a server is reachable at that process's OLLAMA_HOST first, by setting OLLAMA_HOST to our server's address in the child environment. The heartbeat then succeeds and startApp is never reached.\n4. There is no environment variable or flag that disables the auto-launch.\n5. Running `ollama` with no args (0.40.15+) opens an interactive welcome launcher; never run it.\n6. If the tray was started this way during development, it is the user's app, not ours. Do not kill it. Treat its server as EXTERNAL.",
+   "sources": [
+    "https://github.com/ollama/ollama/blob/main/docs/api.md",
+    "https://raw.githubusercontent.com/ollama/ollama/main/docs/api.md",
+    "https://raw.githubusercontent.com/ollama/ollama/main/api/types.go",
+    "https://raw.githubusercontent.com/ollama/ollama/main/types/model/thinking.go",
+    "https://raw.githubusercontent.com/ollama/ollama/main/docs/openapi.yaml",
+    "https://raw.githubusercontent.com/ollama/ollama/main/docs/api/streaming.mdx",
+    "https://raw.githubusercontent.com/ollama/ollama/main/docs/api/errors.mdx",
+    "https://raw.githubusercontent.com/ollama/ollama/main/docs/capabilities/thinking.mdx",
+    "https://raw.githubusercontent.com/ollama/ollama/main/docs/capabilities/embeddings.mdx",
+    "https://raw.githubusercontent.com/ollama/ollama/main/docs/capabilities/web-search.mdx",
+    "https://raw.githubusercontent.com/ollama/ollama/main/docs/faq.mdx",
+    "https://raw.githubusercontent.com/ollama/ollama/main/docs/windows.mdx",
+    "https://raw.githubusercontent.com/ollama/ollama/main/cmd/start_windows.go",
+    "https://raw.githubusercontent.com/ollama/ollama/main/cmd/start.go",
+    "https://raw.githubusercontent.com/ollama/ollama/main/cmd/cmd.go",
+    "https://raw.githubusercontent.com/ollama/ollama/main/llm/runner_job_windows.go",
+    "https://raw.githubusercontent.com/ollama/ollama/main/app/server/server.go",
+    "https://raw.githubusercontent.com/ollama/ollama/main/app/server/server_windows.go",
+    "https://raw.githubusercontent.com/ollama/ollama/main/app/cmd/app/app.go",
+    "https://raw.githubusercontent.com/ollama/ollama/main/app/cmd/app/app_windows.go",
+    "https://raw.githubusercontent.com/ollama/ollama/main/envconfig/config.go",
+    "https://raw.githubusercontent.com/ollama/ollama/main/server/routes.go",
+    "https://api.github.com/repos/ollama/ollama/releases",
+    "https://api.github.com/repos/ollama/ollama/commits?path=llm/runner_job_windows.go",
+    "https://ollama.com/search?c=embedding",
+    "https://ollama.com/search?q=qwen",
+    "https://ollama.com/library/embeddinggemma-2",
+    "https://ollama.com/library/embeddinggemma-2/tags",
+    "https://ollama.com/library/qwen3-embedding",
+    "https://ollama.com/library/qwen3-embedding/tags",
+    "https://ollama.com/library/embeddinggemma",
+    "https://ollama.com/library/embeddinggemma/tags",
+    "https://ollama.com/library/nomic-embed-text",
+    "https://ollama.com/library/nomic-embed-text/tags",
+    "https://ollama.com/library/qwen3.5/tags",
+    "https://ollama.com/library/qwen3.8/tags",
+    "https://ollama.com/library/qwen4/tags",
+    "https://ollama.com/library/qwen3.8-flash-next/tags",
+    "https://docs.rs/win32job/2.1.0/win32job/",
+    "https://docs.rs/win32job/2.1.0/win32job/struct.Job.html",
+    "https://docs.rs/win32job/2.1.0/win32job/struct.ExtendedLimitInfo.html",
+    "https://docs.rs/process-wrap/11.1.0/process_wrap/",
+    "https://docs.rs/ollama-rs/0.3.7/ollama_rs/generation/chat/request/struct.ChatMessageRequest.html",
+    "https://crates.io/api/v1/crates/process-wrap",
+    "https://crates.io/api/v1/crates/win32job",
+    "https://crates.io/api/v1/crates/reqwest",
+    "http://127.0.0.1:11434 (local live probes: /api/version, /api/tags, /api/ps, /api/show, /api/chat, /api/generate, /api/embed, /api/pull error path)"
+   ]
+  },
+  "scholarly-apis": {
+   "apis": [
+    {
+     "name": "OpenAlex (works search + semantic search)",
+     "base_url": "https://api.openalex.org",
+     "example": "https://api.openalex.org/works?search=stoicism%20virtue&per-page=5&select=id,doi,display_name,publication_year,cited_by_count,authorships,primary_location,open_access,abstract_inverted_index,relevance_score   |  semantic: https://api.openalex.org/works?search.semantic=we%20suffer%20more%20in%20imagination%20than%20in%20reality&per_page=5  |  stricter: https://api.openalex.org/works?filter=title_and_abstract.search:stoicism%20virtue,cited_by_count:%3E5&sort=cited_by_count:desc",
+     "auth": "No key required. Keyless calls share a $0.10/day budget with everyone on the same IP (or IPv6 /64). A free self-service key raises this to $1/day. To get one, sign up at openalex.org, then Settings > API key. Email activation is required, and the activation link expires in 7 days. Send the key as ?api_key=KEY or as 'Authorization: Bearer KEY'. mailto/polite-pool is no longer mentioned in the current docs. The live response suggests an agent create a key by POSTing an email to /api-keys. I did NOT do this: the user's email must never be sent automatically. Treat it as an optional settings field the user fills in themselves. GET /rate-limit returns 401 without a key.",
+     "fields": "results[]: display_name/title; authorships[].author.display_name (+orcid); publication_year; abstract_inverted_index, rebuilt into text by placing each word at its positions; doi (full https://doi.org/ URL); id (openalex URL); primary_location.landing_page_url and primary_location.source.display_name (venue); open_access.oa_url and best_oa_location.pdf_url; cited_by_count; relevance_score; type; topics/keywords; fwci. meta.count gives the total.",
+     "rate_limit": "Costs per call: search (including .search filters) $0.001 ($1 per 1000), semantic search $0.001, list+filter $0.0001, single-entity lookup by ID/DOI free, PDF content $0.01. Keyless that is about 100 searches/day per IP; with a free key about 1000/day. Per-second limits: 10 req/s keyless, 30 with a free key. Semantic search is 1 req/s on every tier, max 50 results (70 for queries of 3 words or fewer), with no cursor paging. Budgets reset at midnight UTC. Until 27 Jun 2026 the limit was 100 req/s, so older docs show that figure. New free accounts created after 3 Nov 2026 get their first $1 paced at $0.10 per 5 minutes. Response headers: X-RateLimit-Remaining-USD, X-RateLimit-Cost-USD, X-RateLimit-Credits-Used (10 credits per search out of a 1000-credit keyless budget), X-RateLimit-Reset.",
+     "ua_policy": "No UA rule is documented. The generic UA 'CommonBook/0.1 (desktop app)' worked.",
+     "live_test": "2026-12-15 keyword search: HTTP 200, 0.60s, count=13317. Top results: 'Stoicism: Virtue and Happiness' (T. Irwin, 2007, doi 10.1093/acprof:oso/9780198242673.003.0013, OUP eBooks, abstract present as inverted index), then 'Knowledge and virtue in early Stoicism' (2015, 26 cites). The meta.notice said: 'No API key, so this request shares one free daily budget ($0.10)'. Filter+sort query: 200, 0.29s. search.semantic with a thought-style sentence: 200, 1.38s, cost $0.001; top hit 'Just the Imagination: Why Imagining Doesn't Behave Like Believing' (2006, 129 cites, relevance 0.959). Remaining keyless budget after 3 searches: $0.097.",
+     "verdict": "Primary scholarly source and a DEFAULT. It has the broadest coverage, including humanities book chapters, plus abstracts, citation counts and OA links. search.semantic fits fuzzy 'thoughts' unusually well. Keyless use works but the budget is small and shared per IP, so expose an optional API-key field. Cache aggressively, use select= to cut payload, and fall back gracefully on 429 or budget exhaustion."
+    },
+    {
+     "name": "Wikipedia (MediaWiki Action API + REST)",
+     "base_url": "https://en.wikipedia.org/w/api.php and https://en.wikipedia.org/w/rest.php/v1/ (plus legacy https://en.wikipedia.org/api/rest_v1/)",
+     "example": "Best single call (search + intro extract + URL): https://en.wikipedia.org/w/api.php?action=query&generator=search&gsrsearch=stoicism%20virtue&gsrlimit=5&prop=extracts%7Cinfo%7Cdescription&exintro=1&explaintext=1&exsentences=2&exlimit=5&inprop=url&format=json&formatversion=2  |  REST search: https://en.wikipedia.org/w/rest.php/v1/search/page?q=stoicism%20virtue&limit=5  |  summary: https://en.wikipedia.org/api/rest_v1/page/summary/Stoicism",
+     "auth": "None. Optional OAuth 2 sign-in raises limits; not needed.",
+     "fields": "generator=search: query.pages[]. Pages come back unordered, so sort by .index. Fields: title, extract, description, fullurl/canonicalurl, pageid, touched. list=search: query.search[].title/snippet (HTML with searchmatch spans)/wordcount/timestamp and searchinfo.totalhits. REST search: pages[].key/title/excerpt/description/thumbnail. Summary: title, description, extract, content_urls.desktop.page, thumbnail. No authors, DOIs or citation counts.",
+     "rate_limit": "New 2026 Wikimedia API limits: 10 req/min for requests identified only by IP (no meaningful UA); 200 req/min for unauthenticated bots with a policy-compliant UA; 200-2000 req/min when authenticated. Keep concurrency at 3 or less. Honor Retry-After on 429/503; if it is absent, wait at least 5s or back off exponentially. The limits are described as subject to change.",
+     "ua_policy": "REQUIRED. The Wikimedia User-Agent policy requires a descriptive UA with contact info (email, URL or wiki user), format '<client>/<version> (<contact>) <library>/<version>'. Generic UAs (curl, python-urllib) and browser UAs may get a 403 or a block. A project URL is acceptable contact info, so no personal email is needed. Recommended: 'CommonBook/0.1 (+https://<project-repo-url>; desktop app) reqwest/0.12'. The bare 'CommonBook/0.1 (desktop app)' worked in testing but has no contact, so it risks the 10 req/min tier.",
+     "live_test": "Action API list=search: 200, 0.47s, totalhits=599 (Stoicism, Virtue ethics, ...). generator=search+extracts: 200 (Ataraxia, Virtue ethics, ... with 2-sentence extracts and canonical URLs). REST /w/rest.php/v1/search/page: 200, 0.36s. /api/rest_v1/page/summary/Stoicism: 200, 0.12s ('Ancient philosophy'). /w/rest.php/v1/page/Stoicism/description: 404, because no such handler exists.",
+     "verdict": "DEFAULT, for encyclopedic and contextual grounding. It is fast and reliable. Use generator=search with extracts as one call per query, and set a compliant UA."
+    },
+    {
+     "name": "Stanford Encyclopedia of Philosophy (SEP)",
+     "base_url": "https://plato.stanford.edu (no API; HTML search page)",
+     "example": "https://plato.stanford.edu/search/searcher.py?query=stoicism+virtue  (then optionally fetch https://plato.stanford.edu/entries/stoicism/ and read div#preamble for an abstract)",
+     "auth": "None. There is no official API. An unofficial third-party 'SEP API' (writeonlycode, built by scraping) exists; do not depend on it.",
+     "fields": "HTML scrape: div.search_total ('1-10 of 1479 documents found'); div.result_listing > div.result_title > a.l. The href is a redirect URL of the form /search/r?entry=/entries/<slug>/&...; take the entry slug and build https://plato.stanford.edu/entries/<slug>/. div.result_snippet holds a <b>-highlighted snippet that includes 'First published <date>'. Entry pages: h1 title, div#pubinfo (first published/revised dates), div#preamble (summary), author in the copyright block. No DOI or citation counts.",
+     "rate_limit": "robots.txt sets crawl-delay: 5 and does not disallow /search/ or /entries/; /cgi-bin/, /rss/, /archives/ etc. are disallowed. Do at most 1 request per 5s and cache entry metadata long-term. Content is copyrighted with an exclusive distribution licence, so store only title, URL, short snippet and the user's own notes, not full text.",
+     "ua_policy": "No documented rule. Use the same descriptive UA.",
+     "live_test": "HTTP 200, 0.51s, 38.8KB HTML, '1-10 of 1479 documents found'. Ranked entries: Stoicism, Virtue Ethics, Virtue Epistemology, Justice as a Virtue, Shaaban Robert's ethics, Justus Lipsius, Antiochus of Ascalon, Philo of Alexandria, Seneca, Epictetus. The HTML also contains Lucene score-explanation comments, which must be stripped.",
+     "verdict": "DEFAULT for a philosophy-oriented commonplace book. It is the most authoritative humanities reference, and its ranking is good. Treat it as a polite, cached HTML scrape (a scraper crate plus a 5s limiter) that can break if the markup changes. Show only title, snippet and link, plus an 'Open in SEP' action."
+    },
+    {
+     "name": "Internet Encyclopedia of Philosophy (IEP)",
+     "base_url": "https://iep.utm.edu/wp-json/wp/v2/ (WordPress REST API)",
+     "example": "https://iep.utm.edu/wp-json/wp/v2/search?search=stoicism&per_page=5  then  https://iep.utm.edu/wp-json/wp/v2/posts?include=21496&_fields=id,title,link,excerpt,modified  (or one call: https://iep.utm.edu/wp-json/wp/v2/posts?search=stoicism&per_page=5&_fields=id,title,link,excerpt,modified)",
+     "auth": "None",
+     "fields": "/search: [].id, title, url, type/subtype (post = article). /posts: [].title.rendered, link, excerpt.rendered (HTML; the first paragraph of the article, usually a good abstract), modified. No authors in the default fields (the author byline is in the article body), and no DOI or citations.",
+     "rate_limit": "None documented. robots.txt only disallows /wp-admin/. Self-limit to about 1 req/s and cache.",
+     "ua_policy": "None documented",
+     "live_test": "/wp/v2/search?search=stoicism: 200, 1.0s. Results: 'Stoicism' (https://iep.utm.edu/stoicism/), 'Neo-Stoicism' (/neostoic/). /posts?include=21496: 200, and the excerpt begins 'Stoicism originated as a Hellenistic philosophy, founded in Athens by Zeno of Citium...'. Note that /posts?search= ranks by WordPress's crude text match: the first hit for 'stoicism' was 'Leibniz: Law and Justice', so /wp/v2/search ranks better.",
+     "verdict": "DEFAULT, as a cheap companion to SEP. It returns clean JSON, needs no key, and gives good peer-reviewed philosophy overviews. Use /wp/v2/search for ranking, then fetch excerpts by ID."
+    },
+    {
+     "name": "Wikiquote (MediaWiki Action API)",
+     "base_url": "https://en.wikiquote.org/w/api.php",
+     "example": "Phrase search: https://en.wikiquote.org/w/api.php?action=query&list=search&srsearch=%22unexamined%20life%20is%20not%20worth%20living%22&srwhat=text&srlimit=5&format=json&formatversion=2  |  person intro: https://en.wikiquote.org/w/api.php?action=query&prop=extracts&titles=Seneca%20the%20Younger&exintro=1&explaintext=1&format=json&formatversion=2  |  for the attribution section use action=parse&page=<title>&prop=sections|wikitext",
+     "auth": "None",
+     "fields": "query.search[].title (the page, usually a person or work), snippet (HTML context around the matched quote, often with the citation, e.g. 'Apology (Plato) ... 38a Variant translations'), pageid, totalhits. Use action=parse sections to tell whether the match sits under 'Sourced', 'Attributed', 'Misattributed' or 'Disputed', which matters for attribution confidence.",
+     "rate_limit": "Same Wikimedia 2026 limits as Wikipedia: 200 req/min with a compliant UA, 10/min IP-only, concurrency 3 or less.",
+     "ua_policy": "Same Wikimedia UA policy: descriptive UA plus contact URL.",
+     "live_test": "Phrase 'unexamined life is not worth living': 200, 0.16s, totalhits=9, first hit 'Apology (Plato)' with a 38a citation in the snippet. Exact phrase '\"virtue is the only good\"': 200, totalhits=0, so exact phrases miss paraphrases; fall back to unquoted keywords. Unquoted search for the Marcus Aurelius 'quality of your thoughts' line: 200, 465 hits but noisy (Happiness, A New Earth, ...). prop=extracts on 'Seneca the Younger': 200.",
+     "verdict": "DEFAULT, but only conditionally: run it when the LLM classifies a note as a quote. Use exact-phrase search first, then a keyword fallback, and check the section (Sourced vs Misattributed). Pair it with Wikidata to resolve the author entity."
+    },
+    {
+     "name": "Open Library Search",
+     "base_url": "https://openlibrary.org/search.json",
+     "example": "https://openlibrary.org/search.json?q=stoicism%20virtue&limit=5&fields=key,title,author_name,first_publish_year,edition_count,isbn,subject,ia,ebook_access",
+     "auth": "None",
+     "fields": "docs[].title, author_name[], first_publish_year, key (/works/OL...W, which gives https://openlibrary.org<key>), edition_count, isbn[], subject[], ia[] (Internet Archive IDs), ebook_access ('public' | 'borrowable' | 'printdisabled' | 'no_ebook'). numFound gives the total. No abstract (fetch /works/<id>.json for 'description'), no DOI, no citation counts.",
+     "rate_limit": "1 req/s for unidentified clients. 3 req/s if the UA names the app AND includes a contact email or phone, e.g. 'MyLibraryApp (contact@example.org)'. Do not put the user's email there by default. Use search.json for batches rather than many single-book calls.",
+     "ua_policy": "Contact email or phone in the UA is needed only for the 3x tier. The generic UA works at 1 req/s.",
+     "live_test": "HTTP 200, 0.35s, numFound=33. Results: Epictetus 'Art of Living' (1995, 5 editions), Lawrence C. Becker 'A New Stoicism' (1998, ISBN 9780691016603), ...",
+     "verdict": "DEFAULT (books lane). It is fast, keyless, and good at surfacing primary texts and monographs for quotes and ideas. One call per note at 1 req/s is ample."
+    },
+    {
+     "name": "Crossref REST API",
+     "base_url": "https://api.crossref.org",
+     "example": "https://api.crossref.org/works?query.bibliographic=stoicism+virtue&rows=5&select=DOI,title,author,issued,is-referenced-by-count,abstract,URL,container-title,type,score",
+     "auth": "None. Optional mailto= param (or 'agent' header) puts you in the polite pool. Metadata Plus is paid.",
+     "fields": "message.items[]: title[0]; author[].given/family; issued.date-parts[0][0] (year); abstract (JATS XML, often missing for humanities); DOI; URL (doi.org); container-title[0]; is-referenced-by-count (citations); type; score. message.total-results gives the total.",
+     "rate_limit": "Since 21 Jul 2026: public pool 1 req/s with concurrency 1 for queries/filters, 5 req/s for single-DOI lookups. Polite pool (mailto) 3 req/s with concurrency 3 for queries, 10 req/s for DOI lookups. Plus: 150 req/s. Limits are now applied per email address. rows can go up to 1000. Headers: x-rate-limit-limit, x-rate-limit-interval, x-concurrency-limit, x-api-pool.",
+     "ua_policy": "Crossref recommends a mailto param plus an identifying User-Agent. Using mailto would require the user's email; only do that if they opt in. The public pool worked with the generic UA.",
+     "live_test": "HTTP 200, 2.19s (1.24s with select=), total-results=29616. Top hits: '6. Virtue' in 'A New Stoicism' (Princeton UP / De Gruyter, DOI 10.1515/9781400822447-007, 0 cites), plus two other editions of the same chapter, which shows duplication. No abstracts in the sample. Headers: x-rate-limit-limit: 1, x-rate-limit-interval: 1s, x-concurrency-limit: 1, x-api-pool: public-array.",
+     "verdict": "ENRICHMENT, not a primary search source. Relevance is weak and it duplicates editions. Use it to verify or complete DOI metadata and to format citations (DOI lookups are cheaper: 5 req/s public). OpenAlex already covers Crossref's DOIs."
+    },
+    {
+     "name": "Semantic Scholar Academic Graph API",
+     "base_url": "https://api.semanticscholar.org/graph/v1",
+     "example": "Relevance: https://api.semanticscholar.org/graph/v1/paper/search?query=stoicism+virtue&limit=5&fields=title,authors,year,abstract,url,externalIds,citationCount,openAccessPdf,tldr  |  bulk: https://api.semanticscholar.org/graph/v1/paper/search/bulk?query=stoicism+virtue&fields=title,authors,year,abstract,externalIds,citationCount,url,openAccessPdf&sort=citationCount:desc",
+     "auth": "No key is needed for the shared unauthenticated pool, which all keyless users worldwide share. A free personal key comes via a request form (https://www.semanticscholar.org/product/api#api-key-form): you get it by email after review. Send it as the 'x-api-key' header.",
+     "fields": "data[].paperId, title, authors[].name, year, abstract (may be elided by the publisher, with a disclaimer in openAccessPdf), url, externalIds.DOI/ArXiv/MAG/CorpusId, citationCount, openAccessPdf.url/status, tldr.text (relevance search). total; the bulk endpoint paginates with 'token'.",
+     "rate_limit": "A key gives 1 RPS on all endpoints at the introductory tier; higher rates are possible after review. The keyless shared pool is officially '1000 req/s shared among all unauthenticated users', but in practice it is saturated. Bulk search is less resource-intensive and is recommended; relevance search returns richer data.",
+     "ua_policy": "None documented",
+     "live_test": "/paper/search (relevance), keyless: HTTP 429 'Too Many Requests... apply for a key' on all 4 attempts over about 5 minutes. /paper/search/bulk, keyless: 200, 0.54s, total=374. Sorted by citations, the top hit was 'Economic Sentiments: Adam Smith, Condorcet, and the Enlightenment' (2001, 398 cites), with the abstract elided by the publisher.",
+     "verdict": "OPTIONAL (opt-in with the user's own free key). Without a key the relevance endpoint is effectively unusable from a desktop client. The bulk endpoint works but has boolean syntax and no TLDRs. Recommendation-graph and TLDR features are nice-to-have."
+    },
+    {
+     "name": "CORE API v3 (open-access aggregator)",
+     "base_url": "https://api.core.ac.uk/v3/",
+     "example": "https://api.core.ac.uk/v3/search/works/?q=stoicism%20virtue&limit=5   (NOTE the trailing slash; without it the API returns a 301 HTML redirect)",
+     "auth": "Keyless use is allowed: 100 tokens/day, max 10/min, and no full text. A free self-service registration key (personal) gives 1,000 tokens/day, max 25/min; registered academics get 5,000/day. Send it as 'Authorization: Bearer KEY'.",
+     "fields": "results[].title, authors[].name, yearPublished, abstract, doi, downloadUrl (OA PDF), links[] (download/reader/display), citationCount (often 0), dataProviders[].name, documentType, fullText (key holders only). totalHits gives the total.",
+     "rate_limit": "Token-based: a simple query costs 1 token, complex/scroll/bulk 3-5. Headers: X-RateLimit-Limit, X-RateLimitRemaining, X-RateLimit-Retry-After. The keyless header showed x-ratelimit-limit: 10.",
+     "ua_policy": "None documented. The docs page and core.ac.uk/services/api returned 403 to the doc fetcher, but the API itself worked.",
+     "live_test": "Without the trailing slash: 301. With it: HTTP 200, 0.92s, totalHits=167917 (broad OR matching). Top hit: 'Virtue ethics and social psychology' (P. Lunt, Brunel University Research Archive, 2005, abstract present, downloadUrl https://core.ac.uk/download/334119.pdf).",
+     "verdict": "OPTIONAL. Its strength is free full-text PDFs of OA papers from repositories, but relevance is noisy and keyless quota is tiny (100/day). Add it later behind an optional key."
+    },
+    {
+     "name": "DOAJ (Directory of Open Access Journals) API v4",
+     "base_url": "https://doaj.org/api/",
+     "example": "https://doaj.org/api/search/articles/stoicism%20virtue?pageSize=5   (Elasticsearch query-string syntax; supports sort=field:direction)",
+     "auth": "None for search. API keys are mainly for publishers uploading data.",
+     "fields": "results[].bibjson.title, author[].name, year, month, abstract, identifier[] (type 'doi' / 'pissn' / 'eissn'), link[] (type 'fulltext', url), journal.title/publisher/language, keywords, subject. total gives the total. No citation counts.",
+     "rate_limit": "2 req/s on all routes; bursts of up to 5 are queued if the average stays at 2/s.",
+     "ua_policy": "None documented",
+     "live_test": "HTTP 200, 0.37s, total=25. Top hit: G. Salamon (2011), 'Seneque, le stoicisme et la monarchie absolue dans le De clementia', Aitia (ENS Editions), DOI 10.4000/aitia.161, with a full-text link and abstract.",
+     "verdict": "OPTIONAL. It is reliable and keyless, and every hit is free to read, but the corpus is small for most queries and has no citation signal. Mostly redundant with OpenAlex (which flags is_in_doaj)."
+    },
+    {
+     "name": "Wikidata (MediaWiki Action API)",
+     "base_url": "https://www.wikidata.org/w/api.php (also https://query.wikidata.org/sparql)",
+     "example": "https://www.wikidata.org/w/api.php?action=wbsearchentities&search=stoicism&language=en&limit=5&format=json   |  full-text: https://www.wikidata.org/w/api.php?action=query&list=search&srsearch=stoic%20philosopher&srlimit=5&format=json  |  entity: https://www.wikidata.org/wiki/Special:EntityData/Q48235.json",
+     "auth": "None",
+     "fields": "search[].id (Q-ID), label, description, concepturi, url, match. Entity JSON claims include P50 (author), P577 (publication date), P569/P570 (birth/death), P800 (notable work), P356 (DOI), and sitelinks to Wikipedia/Wikiquote.",
+     "rate_limit": "Wikimedia 2026 limits (200 req/min with a compliant UA, concurrency 3 or less). The SPARQL endpoint has its own 60s query timeout and a per-client time budget.",
+     "ua_policy": "Wikimedia UA policy applies: descriptive UA plus contact URL.",
+     "live_test": "wbsearchentities: 200, 0.25s. Q48235 'stoicism', described as a 'school of Hellenistic philosophy who held that the practice of virtue suffices to attain eudaimonia'. list=search 'stoic philosopher': 200, totalhits=74 (Q905818 ...).",
+     "verdict": "SUPPORT, not a resource list. Use it for entity linking, such as normalizing quote authors (dates, works, Wikipedia/Wikiquote/SEP links) and tagging notes with concepts. That improves sorting and browsing."
+    },
+    {
+     "name": "arXiv API",
+     "base_url": "https://export.arxiv.org/api/query",
+     "example": "https://export.arxiv.org/api/query?search_query=all:stoicism+AND+all:virtue&max_results=5&sortBy=relevance",
+     "auth": "None",
+     "fields": "Atom XML (not JSON): entry/title, author/name, published (year), summary (abstract), id (abs URL), link[@title='pdf'], arxiv:doi, arxiv:primary_category. opensearch:totalResults gives the total. No citation counts.",
+     "rate_limit": "At most 1 request every 3 seconds, across all your machines combined; 1 connection at a time.",
+     "ua_policy": "None documented. Do not imply arXiv endorsement.",
+     "live_test": "HTTP 200, 0.34s, totalResults=1: 'StoicLLM: Preference Optimization for Philosophical Alignment in Small Language Models' (2605.11483, May 2026).",
+     "verdict": "NOT DEFAULT. It is fast, but coverage is STEM preprints, so humanities queries return next to nothing. Possibly a toggle for technical or science notes, and OpenAlex already indexes arXiv."
+    },
+    {
+     "name": "Europe PMC REST API",
+     "base_url": "https://www.ebi.ac.uk/europepmc/webservices/rest/",
+     "example": "https://www.ebi.ac.uk/europepmc/webservices/rest/search?query=stoicism%20virtue&format=json&pageSize=5&resultType=core",
+     "auth": "None",
+     "fields": "resultList.result[].title, authorString / authorList.author[].fullName, pubYear, abstractText (resultType=core), doi, pmid/pmcid, citedByCount, isOpenAccess, fullTextUrlList.fullTextUrl[].url, journalInfo. hitCount gives the total; paginate with nextCursorMark.",
+     "rate_limit": "About 10 req/s (500/min) per IP, per Europe PMC staff on their developer forum. Not prominently documented; the official page returned 403 to the doc fetcher.",
+     "ua_policy": "None documented",
+     "live_test": "HTTP 200 every time, but slow: 9.5s, 33.2s, 17.8s and 33.4s across 4 calls. hitCount=237, mostly biomedical and bioethics (top hit: 'The Least of My Brethren: What Charity Demands', Huynh K., 2026, DOI 10.1177/00243639261456070, abstract present).",
+     "verdict": "NOT DEFAULT. It is life-sciences-focused, and latency during testing was poor. Fine as an opt-in for medical or psychology notes, with a short timeout."
+    },
+    {
+     "name": "PubMed E-utilities (NCBI)",
+     "base_url": "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/",
+     "example": "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi?db=pubmed&term=stoicism+virtue&retmax=5&retmode=json&tool=CommonBook  then  https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esummary.fcgi?db=pubmed&id=43116761&retmode=json&tool=CommonBook  (abstracts need efetch.fcgi?db=pubmed&id=...&retmode=xml)",
+     "auth": "None. Optional free api_key from an NCBI account raises the limit. NCBI asks clients to register 'tool' and 'email' params, and will only lift an IP block once they are registered. Send email only if the user opts in.",
+     "fields": "esearch: esearchresult.idlist, count, querytranslation. esummary: result[uid].title, authors[].name, pubdate, source (journal), articleids[] (doi, pmid). efetch XML: AbstractText. No citation counts.",
+     "rate_limit": "3 req/s per IP without a key (header X-Ratelimit-Limit: 3); 10 req/s with an api_key.",
+     "ua_policy": "Uses tool/email query params rather than the UA.",
+     "live_test": "esearch: 200, 0.33s, count=2878. The query got broadened by a MeSH mapping (stoicism became 'philosophy'), so results are noisy, e.g. 'The Clinical Hunch: Defending Intuitive Judgement in General Practice' (2026). esummary: 200. Needs 2-3 calls per query.",
+     "verdict": "NOT DEFAULT. Biomedical only, chatty (multiple calls), and Europe PMC/OpenAlex cover it."
+    },
+    {
+     "name": "Project Gutenberg via Gutendex (unofficial)",
+     "base_url": "https://gutendex.com/books/ (third party; Project Gutenberg has no official search API)",
+     "example": "https://gutendex.com/books/?search=seneca  (params: search, topic, languages=en, sort=popular, ids, mime_type)",
+     "auth": "None",
+     "fields": "results[].id, title, authors[].name/birth_year/death_year, summaries[] (auto-generated), subjects[], bookshelves[], languages[], copyright, formats{mime: url} (epub, html, txt), download_count. count/next give paging.",
+     "rate_limit": "None documented. The README says the public instance is mainly for testing and that you 'should run your own server'.",
+     "ua_policy": "None. robots.txt has a Content-Signal of search=yes, ai-train=no.",
+     "live_test": "Unreliable: 1 of 5 requests succeeded (search=seneca: 200, 0.23s, count=14; top hit 'L. Annaeus Seneca on Benefits', 4053 downloads). The other 4 (stoicism, marcus aurelius, epictetus x2) timed out after 30-60s.",
+     "verdict": "DO NOT call live. Instead, download Project Gutenberg's official offline catalog (https://www.gutenberg.org/cache/epub/feeds/pg_catalog.csv.gz, 5.6MB, last modified 2026-11-08, HTTP 200) once per month. Index it locally (SQLite FTS5 or tantivy) for instant public-domain primary-text matches and link to https://www.gutenberg.org/ebooks/<id>."
+    },
+    {
+     "name": "PhilPapers",
+     "base_url": "https://philpapers.org (API docs at https://philarchive.org/help/api)",
+     "example": "https://philpapers.org/s/stoicism%20virtue  (HTML search; usable only as a browser deep link)",
+     "auth": "The API needs a free API user ID and key obtained from PhilPapers. It mostly offers category feeds and record lookups, not a general keyword-search JSON endpoint. The terms severely restrict redistribution of PhilPapers data.",
+     "fields": "N/A programmatically (the JSON category feeds need an ID and key).",
+     "rate_limit": "Unknown. The site sits behind a Cloudflare bot challenge.",
+     "ua_policy": "robots.txt: Content-Signal search=yes, ai-train=no, use=reference.",
+     "live_test": "Search page: HTTP 403 with 'cf-mitigated: challenge' (Cloudflare 'Just a moment...' interstitial). The docs pages also returned 403 to the fetcher. Bypassing bot detection is not acceptable.",
+     "verdict": "EXCLUDE from automated retrieval. Offer an 'Open in PhilPapers' button that launches the user's browser with the query URL."
+    }
+   ],
+   "recommended_default_set": [
+    "OpenAlex: keyword search plus search.semantic, as the primary scholarly lane. Use an optional free key field to lift the budget from $0.10/day per IP to $1/day.",
+    "Stanford Encyclopedia of Philosophy: polite cached HTML search scrape, 1 request per 5s, title/snippet/link only.",
+    "Internet Encyclopedia of Philosophy: WordPress REST /wp/v2/search plus excerpts.",
+    "Wikipedia: Action API generator=search with extracts, with a policy-compliant UA that includes a project URL.",
+    "Wikiquote, plus Wikidata for author entity resolution. Only triggered when the note is classified as a quote.",
+    "Open Library search.json: books lane. Also an offline Project Gutenberg catalog index (pg_catalog.csv.gz) for public-domain primary texts, with no network cost.",
+    "Opt-in or enrichment only: Crossref (DOI metadata and citation formatting), Semantic Scholar (needs the user's own key), CORE (OA full-text PDFs; key recommended), DOAJ, Europe PMC / PubMed / arXiv (domain toggles). Excluded: PhilPapers (Cloudflare challenge and restrictive terms; deep link only) and live Gutendex (unreliable)."
+   ],
+   "merge_rank_strategy": "1) QUERY BUILDING with local Qwen via Ollama. From each note, produce (a) 2-3 short keyword queries (concepts and named entities, with stop-words removed), (b) a one-sentence natural-language restatement for OpenAlex search.semantic, and (c) a note type (quote / thought / question). If the note is a quote, also extract the verbatim phrase and any claimed author. Always run against the ORIGINAL text as well as the rephrased version, so the rewrite cannot drift.\n\n2) FAN-OUT. Use async tokio + reqwest with one shared Client: gzip on, HTTP/2, the descriptive UA 'CommonBook/<ver> (+<project URL>; desktop app) reqwest/<ver>', and no personal email unless the user opts in through settings. Give each source its own limiter (governor crate) and a hard timeout:\n- OpenAlex: 10 rps keyless, semantic 1 rps, about 4s timeout.\n- Crossref: 1 rps, concurrency 1.\n- SEP: 1 request per 5s.\n- Wikimedia: concurrency 3 or less, honor Retry-After.\n- Open Library: 1 rps.\n- arXiv: 1 request per 3s.\n- DOAJ: 2 rps.\n- Europe PMC: about 6s timeout, because it was slow in testing.\n\nStream results into the UI as each source returns (sources run concurrently, so one slow source never blocks the others). Treat 429/5xx or budget exhaustion as 'source unavailable', with exponential backoff and a circuit breaker. Read OpenAlex's X-RateLimit-Remaining-USD header and stop calling it before the budget hits zero.\n\n3) CACHE. Store responses in SQLite, keyed by (source, normalized query), with a 30-day TTL for search results and indefinite storage for entity metadata by DOI / Q-ID / SEP slug. Resources the user saves to a note are persisted permanently with their metadata, so browsing never needs the network.\n\n4) NORMALIZE everything into one Resource struct: {source, kind: Encyclopedia|Paper|Book|PrimaryText|QuoteProvenance, title, authors[], year, snippet_or_abstract, url, doi, oa_url, citations, venue, source_rank}. Rebuild OpenAlex abstracts from abstract_inverted_index, and strip HTML or JATS from snippets.\n\n5) DEDUP. First key is the normalized DOI (lowercase, without the https://doi.org/ prefix). Otherwise use the normalized title plus first-author surname plus year, with fuzzy title match (strsim Jaro-Winkler at least 0.93, or token-set ratio). This collapses Crossref edition duplicates and OpenAlex/Crossref/S2/CORE overlaps. When merging fields, prefer OpenAlex for citations, OA URL and abstract; Crossref for canonical bibliographic metadata; and the encyclopedia source for its own entries.\n\n6) SCORE. Start with Reciprocal Rank Fusion across sources: rrf = sum over sources of 1/(60 + rank_in_source). Then compute a semantic score: cosine similarity between local embeddings (an Ollama embedding model such as qwen3-embedding or nomic-embed-text) of the original note and title+snippet. Combine them:\nfinal = 0.50*semantic + 0.25*rrf_normalized + 0.10*authority + 0.10*impact + 0.05*access\n- authority priors: SEP 1.0, IEP 0.9, OpenAlex/Crossref peer-reviewed 0.8, Open Library/Gutenberg 0.7, Wikipedia 0.6, Wikiquote 0.6, and Wikiquote 'Misattributed' hits flagged rather than boosted.\n- impact: log1p(citations) normalized within the result set and capped, so classics do not swamp close matches.\n- access: a bonus when OA, full text or a public-domain text is available.\n\n7) DIVERSIFY AND PRESENT. Apply MMR (lambda about 0.7) on embeddings, with a cap of about 3 items per source in the top 8. Group the panel by kind ('Reference entries', 'Scholarship', 'Books & primary texts', 'Quote provenance'), each sortable by score, year or citations. Optionally have Qwen write one 'why this is relevant' line for each of the top 5 and a short relevance check. The LLM may only annotate items the APIs actually returned and must never invent citations. Store the original note text, the LLM rephrasing and the chosen resources together, so the commonplace book can be browsed or filtered by concept tags (Wikidata Q-IDs or OpenAlex topics), source, year and type.",
+   "sources": [
+    "https://help.openalex.org/llms.txt",
+    "https://help.openalex.org/api/authentication/",
+    "https://help.openalex.org/access/example-costs.md",
+    "https://help.openalex.org/api/semantic-search/",
+    "https://help.openalex.org/api/searching/",
+    "https://help.openalex.org/api-reference/authentication.md",
+    "https://www.crossref.org/documentation/retrieve-metadata/rest-api/access-and-authentication/",
+    "https://www.crossref.org/documentation/retrieve-metadata/rest-api/tips-for-using-the-crossref-rest-api/",
+    "https://community.crossref.org/t/refining-rest-api-limits-for-improved-stability-and-reliability/16137",
+    "https://www.semanticscholar.org/product/api",
+    "https://www.semanticscholar.org/product/api/tutorial",
+    "https://api.semanticscholar.org/api-docs/graph",
+    "https://info.arxiv.org/help/api/tou.html",
+    "https://www.mediawiki.org/wiki/Wikimedia_APIs/Rate_limits",
+    "https://foundation.wikimedia.org/wiki/Policy:Wikimedia_Foundation_User-Agent_Policy",
+    "https://openlibrary.org/developers/api",
+    "https://api.core.ac.uk/docs/v3",
+    "https://doaj.org/api/docs",
+    "https://github.com/garethbjohnson/gutendex",
+    "https://groups.google.com/a/ebi.ac.uk/g/epmc-webservices/c/x3PLL09mels",
+    "https://ncbiinsights.ncbi.nlm.nih.gov/2017/11/02/new-api-keys-for-the-e-utilities",
+    "https://www.ncbi.nlm.nih.gov/books/NBK25497/",
+    "https://philarchive.org/help/api",
+    "https://philarchive.org/help/api/json.html",
+    "https://writeonlycode.github.io/sep-api",
+    "https://leibniz.stanford.edu/friends/info/copyright/",
+    "https://plato.stanford.edu/robots.txt",
+    "https://iep.utm.edu/robots.txt",
+    "https://philpapers.org/robots.txt",
+    "https://www.gutenberg.org/cache/epub/feeds/pg_catalog.csv.gz",
+    "Live curl tests (2026-12-15) against api.openalex.org, api.crossref.org, api.semanticscholar.org, export.arxiv.org, en.wikipedia.org, www.wikidata.org, en.wikiquote.org, plato.stanford.edu, iep.utm.edu, philpapers.org, api.core.ac.uk, www.ebi.ac.uk/europepmc, eutils.ncbi.nlm.nih.gov, openlibrary.org, gutendex.com, doaj.org"
+   ]
+  },
+  "rust-crates": {
+   "crates": [
+    {
+     "name": "rusqlite",
+     "version": "0.44.0",
+     "features": "bundled (adds modern_sqlite). Optional extras: functions, hooks, backup, blob, serde_json, uuid, jiff|chrono|time, trace, window, collation, limits. bundled-full = modern-full + bundled (pulls csv/url/uuid/serde_json/time/jiff), which is more than we need. Avoid buildtime_bindgen / preupdate_hook / session because they need libclang.",
+     "notes": "MSRV 1.89. Bundles SQLite 3.55.0. I checked FTS5 two ways. libsqlite3-sys 0.41 build.rs passes -DSQLITE_ENABLE_FTS5, FTS3(+PARENTHESIS), JSON1, RTREE, STAT4, DBSTAT_VTAB, COLUMN_METADATA, LOAD_EXTENSION and API_ARMOR whenever 'bundled' is on, and there is no separate FTS feature flag. I also built it with MSVC 19.50 on this PC: PRAGMA compile_options lists ENABLE_FTS5, and an fts5(tokenize='porter unicode61') query with snippet() returned the expected hit. The trigram tokenizer is available too (SQLite \u22653.34). Default features are [cache, ffi-sqlite-wasm-rs]; the wasm part is target-gated and does nothing on Windows. Cold debug build of the C amalgamation takes about 20-30 s."
+    },
+    {
+     "name": "libsqlite3-sys",
+     "version": "0.41.0",
+     "features": "pulled in through rusqlite/bundled",
+     "notes": "MSRV 1.88. links=\"sqlite3\", so rusqlite and sqlx cannot both be dependencies unless they resolve to the same libsqlite3-sys. Pick one."
+    },
+    {
+     "name": "sqlx",
+     "version": "0.9.1",
+     "features": "default-features=false, features=[\"runtime-tokio\",\"sqlite\" (= sqlite-bundled+deserialize+load-extension+unlock-notify), \"macros\",\"migrate\"]; TLS is not needed for SQLite (tls-none)",
+     "notes": "MSRV 1.94. Async alternative to rusqlite. Its query! macros need DATABASE_URL or an offline .sqlx cache, it compiles noticeably heavier, and it conflicts with rusqlite over the links key. Not recommended here, since rusqlite on a dedicated DB thread is simpler and faster for a single-user desktop DB."
+    },
+    {
+     "name": "tantivy",
+     "version": "0.27.0",
+     "features": "default=[mmap, stopwords, lz4-compression, columnar-zstd-compression, stemmer]",
+     "notes": "MSRV 1.88. Pure Rust, so it builds on MSVC, but zstd-sys compiles C through cc. It would mean a second index to keep in sync. Overkill compared with SQLite FTS5 for personal notes and documents, so keep it only as a later option."
+    },
+    {
+     "name": "tokio",
+     "version": "1.54.2",
+     "features": "rt-multi-thread, macros, process, time, sync, fs, io-util (or 'full')",
+     "notes": "MSRV 1.85. Verified building on this machine. Use tokio::process with kill_on_drop plus a Job Object for child cleanup."
+    },
+    {
+     "name": "reqwest",
+     "version": "0.13.5",
+     "features": "default-features=false, features=[\"rustls\",\"http2\",\"charset\",\"json\",\"stream\",\"query\",\"form\",\"gzip\"]",
+     "notes": "MSRV 1.85. BREAKING CHANGE in 0.13: the 'rustls-tls' feature name is gone. TLS features are now 'rustls' (= aws-lc-rs provider + rustls-platform-verifier, which uses the Windows cert store; this is the default via default-tls), 'rustls-no-provider' (install your own provider, e.g. ring), 'native-tls', 'native-tls-vendored' (avoid: needs OpenSSL/perl/nasm). Also new in 0.13: RequestBuilder::query() and ::form() need the 'query' and 'form' features. Verified: built with the 'rustls' feature on this PC and fetched http://127.0.0.1:11434/api/version, which returned {\"version\":\"0.40.14\"}."
+    },
+    {
+     "name": "ureq",
+     "version": "3.6.0",
+     "features": "default=[rustls (aws-lc-rs + webpki-roots), gzip]; add json; platform-verifier optional",
+     "notes": "MSRV 1.85. Blocking alternative. ureq 3.x has a different API from 2.x (Agent::new_with_defaults, body_mut().read_json()). Not needed if tokio + reqwest is used."
+    },
+    {
+     "name": "rustls",
+     "version": "0.23.49 (0.24.0-dev.3 is a pre-release; do not use)",
+     "features": "default=[aws_lc_rs (with aws-lc-rs/prebuilt-nasm), logging, prefer-post-quantum, std, tls12]; 'ring' optional",
+     "notes": "The ring provider is now deprecated: rustls::crypto::ring::default_provider() warns 'no support for post-quantum algorithms'. Use the default aws-lc-rs provider. It builds here without NASM or CMake (see aws-lc-sys)."
+    },
+    {
+     "name": "aws-lc-rs / aws-lc-sys",
+     "version": "1.20.0 / 0.48.0",
+     "features": "prebuilt-nasm (enabled by rustls)",
+     "notes": "Built on this PC with no cmake and no nasm, using the cc builder and prebuilt NASM objects. The build prints the harmless warning 'NASM command not found or failed to execute'. Cold build adds about 20-30 s."
+    },
+    {
+     "name": "ring",
+     "version": "0.17.14",
+     "features": "via rustls 'ring' + reqwest 'rustls-no-provider'",
+     "notes": "Also builds fine on MSVC (verified), but it is deprecated as a rustls provider, so it is not needed."
+    },
+    {
+     "name": "serde / serde_json",
+     "version": "1.0.230 / 1.0.157",
+     "features": "serde: derive",
+     "notes": "Standard choice. No concerns."
+    },
+    {
+     "name": "ropey",
+     "version": "1.6.1 (crates.io 'latest' is 2.0.0-beta.1)",
+     "features": "default=[unicode_lines, simd]",
+     "notes": "GOTCHA: `cargo search ropey` returns 2.0.0-beta.1. Pin ropey = \"1.6\". The 2.0 beta changes to byte-indexed APIs with new metric_* features. Verified that 1.6 builds. Only needed if a custom editor widget is built. egui's TextEdit works on a String/TextBuffer."
+    },
+    {
+     "name": "pulldown-cmark",
+     "version": "0.13.6",
+     "features": "default-features=false, features=[\"html\",\"simd\"]",
+     "notes": "MSRV 1.71.1. Default includes getopts (CLI only). Fast pull parser, good for live preview, word counts and outline extraction. Verified build with html only."
+    },
+    {
+     "name": "comrak",
+     "version": "1.4.0",
+     "features": "default-features=false (add 'shortcodes' or 'syntect' only if needed)",
+     "notes": "MSRV 1.89. Now at 1.x. Defaults include 'cli' (clap etc.) and 'syntect-onig', which compiles the Oniguruma C library, so always disable defaults. Use it for GFM tables, footnotes and round-trip formatting/AST. Verified build with no default features."
+    },
+    {
+     "name": "cosmic-text",
+     "version": "0.19.0",
+     "features": "default=[std, swash, fontconfig]",
+     "notes": "MSRV 1.89. Only needed if a custom text renderer is built (iced uses it internally). The 'fontconfig' default is a no-op on Windows. Not needed with egui."
+    },
+    {
+     "name": "directories",
+     "version": "6.0.0",
+     "features": "none",
+     "notes": "Verified: ProjectDirs::from(\"\",\"\",\"CommonBook\").data_dir() resolves to C:\\Users\\evanp\\AppData\\Roaming\\CommonBook\\data on this PC. Use data_local_dir() for caches and logs, which keeps them out of the roaming profile."
+    },
+    {
+     "name": "dirs",
+     "version": "7.0.0",
+     "features": "none",
+     "notes": "Lower-level alternative. Pick one of dirs or directories."
+    },
+    {
+     "name": "tracing / tracing-subscriber / tracing-appender",
+     "version": "0.1.45 / 0.3.24 / 0.2.6",
+     "features": "tracing-subscriber: fmt, env-filter, ansi off for file; tracing-appender default",
+     "notes": "MSRV \u22641.71. Keep the tracing_appender::non_blocking WorkerGuard alive for the life of main(), otherwise logs are lost on exit. Use rolling::daily into data_local_dir/logs."
+    },
+    {
+     "name": "anyhow / thiserror",
+     "version": "1.0.105 / 2.0.21",
+     "features": "defaults",
+     "notes": "thiserror is now 2.x (MSRV 1.77). win32job still depends on thiserror 1.0, which is a harmless duplicate."
+    },
+    {
+     "name": "jiff",
+     "version": "1.1.1",
+     "features": "default + serde",
+     "notes": "MSRV 1.85. Recommended datetime crate, and rusqlite has a 'jiff' feature. API GOTCHA in 1.x: `jiff::Zoned` was renamed to `jiff::ZonedDateTime`. Older (0.2) examples fail with E0433, which I hit and confirmed. ZonedDateTime::now() returned America/Chicago on this PC, so the system tz works on Windows."
+    },
+    {
+     "name": "chrono",
+     "version": "0.4.46",
+     "features": "default-features=false, features=[clock, std, serde]",
+     "notes": "MSRV 1.62. Still fine if preferred, but don't combine it with jiff."
+    },
+    {
+     "name": "time",
+     "version": "0.3.55",
+     "features": "",
+     "notes": "Third alternative. Not recommended (local-offset is awkward)."
+    },
+    {
+     "name": "uuid",
+     "version": "1.29.3",
+     "features": "v7, serde",
+     "notes": "MSRV 1.89. Use v7 (time-ordered) IDs so they sort well as SQLite TEXT/BLOB primary keys. Verified Uuid::now_v7()."
+    },
+    {
+     "name": "win32job",
+     "version": "2.1.0",
+     "features": "none",
+     "notes": "Verified on this PC: Job::create(), query_extended_limit_info(), limit_kill_on_job_close(), set_extended_limit_info() all succeed. Assign the spawned `ollama serve` with job.assign_process(handle). Children of that process (the llama runner subprocesses) inherit the job and die when the app exits, even on a crash. Depends on windows 0.62, so it duplicates newer windows crates."
+    },
+    {
+     "name": "windows / windows-sys",
+     "version": "0.101.0 / 0.101.0",
+     "features": "windows-sys: Win32_Foundation, Win32_System_JobObjects, Win32_System_Threading, Win32_Security",
+     "notes": "MSRV 1.85. Version numbers jumped from 0.6x to 0.101. Many ecosystem crates still pin 0.52/0.59/0.61/0.62, and the lockfile already carries 4 windows-sys versions, which costs compile time but works. Calling CreateJobObjectW, SetInformationJobObject(JOBOBJECT_EXTENDED_LIMIT_INFORMATION with JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE) and AssignProcessToJobObject directly through windows-sys is an alternative to win32job."
+    },
+    {
+     "name": "sysinfo",
+     "version": "0.40.5",
+     "features": "default-features=false, features=[\"system\"]",
+     "notes": "MSRV 1.95. Defaults include component (WMI/COM), disk, gpu, network and user, which are heavy, so disable them. Use it to detect existing ollama.exe / 'ollama app.exe' processes. Verified build with system only."
+    },
+    {
+     "name": "rfd",
+     "version": "0.18.0",
+     "features": "default-features=false (defaults are Linux xdg-portal/wayland); optional common-controls-v6",
+     "notes": "MSRV 1.92. Sync FileDialog blocks the calling thread, so call it off the UI thread or use AsyncFileDialog. Verified build."
+    },
+    {
+     "name": "arboard",
+     "version": "3.7.0",
+     "features": "default-features=false unless clipboard images are wanted",
+     "notes": "MSRV 1.71. eframe already provides clipboard through its 'clipboard' feature, so arboard is only needed for extra formats."
+    },
+    {
+     "name": "notify",
+     "version": "9.0.0",
+     "features": "default-features=false",
+     "notes": "MSRV 1.91. Major version 9. The default 'macos_fsevent' is irrelevant on Windows. Optional, for watching an external vault or folder."
+    },
+    {
+     "name": "once_cell",
+     "version": "1.21.4",
+     "features": "",
+     "notes": "Not needed: std::sync::LazyLock and OnceLock are stable (Rust \u22651.80)."
+    },
+    {
+     "name": "parking_lot",
+     "version": "0.13.0",
+     "features": "",
+     "notes": "MSRV 1.95. nucleo 0.5 still pulls parking_lot 0.12, so both versions end up in the tree. std Mutex/RwLock are fine for most uses."
+    },
+    {
+     "name": "crossbeam-channel",
+     "version": "0.5.17",
+     "features": "",
+     "notes": "Sync MPMC. Good for UI-to-worker messages."
+    },
+    {
+     "name": "flume",
+     "version": "0.12.0",
+     "features": "default=[async, select, eventual-fairness]",
+     "notes": "Has both sync and async ends, which is convenient for bridging the egui UI thread (try_recv) and tokio tasks (recv_async). Alternatively use tokio::sync::mpsc with try_recv and blocking_send."
+    },
+    {
+     "name": "futures",
+     "version": "0.3.34",
+     "features": "",
+     "notes": "For StreamExt over reqwest bytes_stream (NDJSON streaming from Ollama /api/chat)."
+    },
+    {
+     "name": "tokio-util",
+     "version": "0.7.20",
+     "features": "io, codec (optional)",
+     "notes": "MSRV 1.85. CancellationToken in tokio_util::sync needs no feature. Use it to cancel in-flight LLM generations."
+    },
+    {
+     "name": "html2text",
+     "version": "0.17.4",
+     "features": "defaults (none)",
+     "notes": "MSRV 1.85. Converts HTML abstracts/entries (SEP, Wikipedia) to plain text."
+    },
+    {
+     "name": "scraper",
+     "version": "0.29.0",
+     "features": "default-features=false",
+     "notes": "Default 'main' pulls getopts for the CLI. CSS selectors for parsing SEP search-result pages. Verified build."
+    },
+    {
+     "name": "unicode-segmentation",
+     "version": "1.14.0",
+     "features": "",
+     "notes": "MSRV 1.85. Word and sentence counts, and grapheme-safe cursor movement."
+    },
+    {
+     "name": "docx-rs",
+     "version": "0.4.22",
+     "features": "default-features=false (default 'image' pulls the image crate)",
+     "notes": "Pure Rust .docx writer. Verified build without defaults."
+    },
+    {
+     "name": "printpdf",
+     "version": "0.13.2",
+     "features": "default=[html] (azul-layout, heavy); default-features=false + text_layout for manual layout",
+     "notes": "MSRV 1.88. 0.13 is a major API rewrite with an HTML-to-PDF path. Heavy dependency tree."
+    },
+    {
+     "name": "typst",
+     "version": "0.15.1",
+     "features": "",
+     "notes": "MSRV 1.92. Best PDF typesetting quality, but very large dependency tree, and embedding it needs a World impl, font loading and typst-pdf. Use it only for a later 'publish' export. A lighter path is markdown to HTML to printpdf, or .docx export."
+    },
+    {
+     "name": "nucleo / nucleo-matcher",
+     "version": "0.5.0 / 0.3.1",
+     "features": "nucleo-matcher defaults [unicode-normalization, unicode-casefold, unicode-segmentation]",
+     "notes": "nucleo-matcher alone is enough for a command palette or quick-open over note titles. nucleo adds a rayon-threaded worker (and parking_lot 0.12)."
+    },
+    {
+     "name": "fuzzy-matcher",
+     "version": "0.3.7",
+     "features": "",
+     "notes": "Older skim-algorithm matcher. Prefer nucleo-matcher."
+    },
+    {
+     "name": "strsim",
+     "version": "0.11.1",
+     "features": "",
+     "notes": "MSRV 1.56. For duplicate-note detection or tag similarity."
+    },
+    {
+     "name": "eframe / egui (GUI, extra)",
+     "version": "0.38.1 / 0.38.1",
+     "features": "eframe default-features=false, features=[\"default_fonts\",\"glow\",\"accesskit\",\"clipboard\",\"persistence\"] (or keep wgpu)",
+     "notes": "MSRV 1.95. Verified: the glow backend built on this PC in about 73 s cold, together with the other utility crates. Add-ons: egui_extras 0.38.1 (tables, syntax highlighting), egui_commonmark 0.27.0 (markdown viewer), egui-phosphor 0.15.0 (icons)."
+    },
+    {
+     "name": "iced / slint (GUI alternatives)",
+     "version": "0.14.0 / 1.19.1",
+     "features": "",
+     "notes": "iced MSRV 1.88 (uses cosmic-text). slint has GPL/royalty licensing considerations. Not tested here."
+    },
+    {
+     "name": "ollama-rs (optional)",
+     "version": "0.3.7",
+     "features": "default=[reqwest/default-tls]; 'stream' for streaming",
+     "notes": "Depends on reqwest 0.13, so it does not duplicate reqwest. A hand-rolled reqwest + serde client for /api/chat, /api/generate, /api/tags and /api/ps gives more control (think:false, format JSON-schema, keep_alive) and is roughly 200 lines."
+    },
+    {
+     "name": "misc (current versions)",
+     "version": "see notes",
+     "features": "",
+     "notes": "regex 1.13.2, aho-corasick 1.1.5, memchr 2.8.4, rayon 1.12.0, similar 3.3.0 (diff of original vs rephrased thought), quick-xml 0.42.0 (arXiv Atom feeds), zip 9.9.0, lru 0.19.2, moka 0.12.16, url 2.5.9, spellbook 0.4.2 (Hunspell-compatible spellcheck), harper-core 3.2.0 (grammar checking), dashmap stable is 6.x (7.0.0-rc2 is a pre-release)."
+    }
+   ],
+   "edition_default": "Yes. With cargo 1.99.1 / rustc 1.99.1 (stable, x86_64-pc-windows-msvc), `cargo new` writes edition = \"2024\" (verified). Things in edition 2024 that trip people up: std::env::set_var/remove_var are unsafe, extern blocks must be `unsafe extern`, the attribute form is #[unsafe(no_mangle)], `gen` is a reserved keyword, if-let temporaries are dropped earlier, and RPIT captures all in-scope lifetimes by default. All of the MSRVs above (highest are 1.95 for eframe/egui/sysinfo/parking_lot) are satisfied by 1.99.1.",
+   "build_tools_present": "Present: Visual Studio Build Tools 2026 (v18.4.11605.240, MSVC compiler 19.50 / 'msvc-1950') at C:\\Program Files (x86)\\Microsoft Visual Studio\\18\\BuildTools, Windows SDK 10.0.26100.0, rustup stable-x86_64-pc-windows-msvc only, git (C:\\Program Files\\Git). cl.exe is NOT on PATH, but the cc crate and rustc find MSVC through vswhere/registry, and builds work (verified). ABSENT: cmake, nasm, clang/libclang. perl exists only as Git's MSYS perl (C:\\Program Files\\Git\\usr\\bin\\perl.exe), which is not suitable for OpenSSL vendored builds. Also on the Git-Bash PATH: C:\\Program Files\\Git\\usr\\bin\\link.exe (GNU coreutils 'link'), which shadows the MSVC linker name; rustc ignores it because it locates MSVC link.exe through the registry. Verified end-to-end on this PC: rusqlite bundled (FTS5 confirmed) + reqwest 0.13 rustls/aws-lc-rs + tokio + win32job built in about 51 s cold debug and ran correctly. eframe(glow)+rfd+arboard+notify+sysinfo+docx-rs+comrak+pulldown-cmark+jiff+uuid+scraper+ropey+directories built in about 73 s. Building from a path that contains a space (the project folder is 'C:\\Users\\evanp\\Common Book') also worked. Ollama 0.40.14 is ALREADY RUNNING and answering at http://127.0.0.1:11434 (GET /api/version returned {\"version\":\"0.40.14\"}).",
+   "windows_gotchas": [
+    "Avoid features that need tools this PC lacks. libclang is missing, so avoid bindgen (rusqlite buildtime_bindgen, preupdate_hook, session). OpenSSL/perl/nasm builds are out, so avoid native-tls-vendored, bundled-sqlcipher-vendored-openssl and openssl-sys. aws-lc-rs is FINE: rustls enables aws-lc-rs/prebuilt-nasm and it built here without cmake or nasm, printing only the warning 'NASM command not found or failed to execute'. Do not set AWS_LC_SYS_CMAKE_BUILDER=1.",
+    "reqwest 0.13 renamed its TLS features: 'rustls-tls' no longer exists. Use 'rustls' (aws-lc-rs + platform verifier through the Windows cert store) or 'rustls-no-provider'. .query()/.form() now need the 'query'/'form' features. Plain http://127.0.0.1:11434 needs no TLS. HTTPS is needed only for scholarly sources (Crossref, OpenAlex, arXiv, Semantic Scholar, SEP, Wikipedia).",
+    "rustls 0.23.49 deprecates the ring provider ('no support for post-quantum algorithms'). Keep the default aws-lc-rs provider; do not switch to ring.",
+    "rusqlite and sqlx both link libsqlite3-sys (links=\"sqlite3\"), so use only one. FTS5 needs no extra flag: 'bundled' always compiles with SQLITE_ENABLE_FTS5 (verified with PRAGMA compile_options and a real MATCH query on SQLite 3.55.0).",
+    "`cargo search ropey` returns 2.0.0-beta.1. Pin ropey = \"1.6\" for the stable API. Likewise skip rustls 0.24.0-dev.3 and dashmap 7.0.0-rc2.",
+    "jiff 1.x renamed Zoned to ZonedDateTime, so code written for jiff 0.2 fails to compile (hit and fixed during probing).",
+    "Disable defaults on: comrak (otherwise the clap CLI and Oniguruma C build come in), pulldown-cmark (getopts), scraper (getopts), sysinfo (WMI/COM component+gpu+network+user, keep 'system'), docx-rs (image), rfd and notify (Linux/macOS backends), eframe (wgpu+wayland+x11; use glow for faster builds or keep wgpu).",
+    "GUI release builds should use #![windows_subsystem = \"windows\"] to suppress the console. Then spawn `ollama serve` with std::os::windows::process::CommandExt::creation_flags(CREATE_NO_WINDOW = 0x08000000) so no console window flashes. Use the full path C:\\Users\\evanp\\AppData\\Local\\Programs\\Ollama\\ollama.exe as a fallback if it is not on PATH. The GUI process may not inherit the shell PATH that Git-Bash has.",
+    "Process ownership: Ollama is already running on this PC (likely 'ollama app.exe' tray autostart). Before spawning, probe GET /api/version. If it answers, do NOT launch and do NOT kill it on exit, but you may unload models the app loaded by sending keep_alive: 0. Only when the app spawned `ollama serve` itself should it put that process in a Job Object with JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE (verified working via win32job 2.1.0). The runner subprocesses inherit the job and die even if the app crashes. Also do a graceful shutdown on window close (unload with keep_alive 0, then drop the job handle). There is a race: if the tray app starts Ollama after our check, we get a port conflict, so check for 'ollama app.exe' with sysinfo (features=[system]) as well.",
+    "Duplicate windows/windows-sys versions (0.52, 0.59, 0.61, 0.62, 0.101) end up in the lockfile because win32job pins windows 0.62 and egui/winit/tokio pin others. It is harmless but adds compile time. windows-sys 0.101 can be used directly for Job Objects to drop the win32job dependency.",
+    "MSVC linker: cl.exe/link.exe are not on PATH, and Git-Bash PATH has GNU coreutils link.exe. rustc finds VS Build Tools 2026 through vswhere, so this works now. If a build ever fails with 'link: extra operand', run from a 'Developer PowerShell for VS' or fix the PATH order.",
+    "The project path 'C:\\Users\\evanp\\Common Book' contains a space. cargo, cc, libsqlite3-sys and aws-lc-sys all built fine there (verified). Still quote paths in any scripts or launch.json.",
+    "Cold debug builds take about 1-2 min per dependency set. Windows Defender real-time scanning of target/ can slow builds noticeably, and excluding the folder is a security setting change the user would have to make themselves. Use [profile.dev.package.\"*\"] opt-level = 2 so sqlite, aws-lc and egui run fast in debug. Use lto = \"thin\" / codegen-units = 1 for release.",
+    "rfd's synchronous FileDialog blocks the calling thread. Run it off the egui UI thread or use AsyncFileDialog through tokio.",
+    "tracing-appender's non_blocking WorkerGuard must live until process exit, or the final log lines are dropped. Write logs to ProjectDirs::data_local_dir() (Local, not Roaming).",
+    "ProjectDirs::data_dir() resolves to Roaming (%APPDATA%\\CommonBook\\data). Keep the SQLite DB there, or in Local if the user's profile roams. Enable WAL mode and set busy_timeout, and run SQLite on a dedicated thread (rusqlite Connection is Send but not Sync)."
+   ],
+   "recommended_stack": "Rust 1.99.1, edition 2024, single workspace. GUI: eframe/egui 0.38.1 (glow or wgpu) + egui_extras 0.38.1 + egui_commonmark 0.27 + egui-phosphor 0.15. Async/LLM: tokio 1.54 (rt-multi-thread, macros, process, time, sync, fs) + tokio-util 0.7.20 (CancellationToken) + futures 0.3.34 + reqwest 0.13.5 (default-features=false, features=[rustls, http2, charset, json, stream, query, gzip]) with a hand-rolled Ollama client over /api/chat streaming NDJSON (think control, JSON-schema 'format', keep_alive). ollama-rs 0.3.7 is optional. UI to backend messaging uses flume 0.12 (or crossbeam-channel 0.5.17), with ctx.request_repaint() on each streamed token. Persistence: rusqlite 0.44 features=[bundled, functions, hooks, backup, serde_json, uuid, jiff] on a dedicated DB thread, with WAL, FTS5 virtual tables (porter unicode61 for prose, optionally trigram for substring search) and external-content triggers. Do not add sqlx or tantivy. IDs and time: uuid 1.29 (v7, serde) + jiff 1.1.1 (serde; note ZonedDateTime). Serde: serde 1.0.230 + serde_json 1.0.157. Markdown: pulldown-cmark 0.13.6 (default-features=false, html, simd) for preview, counts and outline; comrak 1.4 (default-features=false) for GFM round-trip and export. Text utilities: unicode-segmentation 1.14, nucleo-matcher 0.3.1 (quick-open and command palette), strsim 0.11.1, similar 3.3 (original-vs-rephrased diff), spellbook 0.4.2 (spellcheck), regex 1.13. Scholarly lookup: scraper 0.29 (default-features=false) + html2text 0.17.4 for SEP/Wikipedia HTML, quick-xml 0.42 for arXiv Atom, and JSON APIs (OpenAlex, Crossref, Semantic Scholar) through reqwest. Export: docx-rs 0.4.22 (default-features=false), HTML via comrak, PDF via printpdf 0.13 (typst 0.15 only as a later 'publish' option). OS integration: directories 6.0, rfd 0.18 (default-features=false, off the UI thread), arboard 3.7 only if eframe's clipboard is insufficient, notify 9 optional, sysinfo 0.40.5 (default-features=false, system) to detect an existing Ollama, and win32job 2.1.0 (or windows-sys 0.101 Win32_System_JobObjects) so a spawned `ollama serve` is in a KILL_ON_JOB_CLOSE job. Spawn only if GET 127.0.0.1:11434/api/version fails; Ollama 0.40.14 is currently already running here, so the app must not kill it. Errors and logging: anyhow 1.0.105 + thiserror 2.0.21 + tracing 0.1.45 + tracing-subscriber 0.3.24 (env-filter) + tracing-appender 0.2.6. Use std LazyLock/OnceLock instead of once_cell and std Mutex unless contention shows up (parking_lot 0.13 needs MSRV 1.95, which is fine). Profiles: dev deps at opt-level 2; release with lto=thin, codegen-units=1, panic=abort is optional (avoid it if the Job Object cleanup relies on Drop; KILL_ON_JOB_CLOSE works regardless because the kernel closes the handle). The probe crates I compiled are at C:\\Users\\evanp\\AppData\\Local\\Temp\\claude\\s\\868164101209\\scratchpad\\probe and C:\\Users\\evanp\\AppData\\Local\\Temp\\claude\\s\\868164101209\\scratchpad\\probe2."
+  }
+ },
+ "modelVerdict": {
+  "primary_tag": "qwen3.5:9b",
+  "primary_size_gb": 6.6,
+  "primary_why": "qwen3.5:9b is the best Qwen that runs well on this PC: an RTX 4060 Ti with 8 GB VRAM and 31.8 GB RAM, of which I measured 18.3 GB free and 7,165 MiB of VRAM free.\n- The ollama.com tag page shows a runnable layer of Q4_K_M, 8.95B dense parameters, arch qwen35, and a 922 MB vision projector. The total is 6.6 GB, digest 56671c2ab938.\n- It is the same quant as qwen3.5:9b-q4_K_M; the app can confirm this with `ollama show`. qwen3.5:latest also points to the 9B.\n- The whole model fits in VRAM. ModelFit measured 45.5 tok/s decode and 2,552 tok/s prefill on an RTX 4060 Ti with Ollama 0.40.14 at 4K context.\n- It runs on the installed Ollama 0.40.14, and it supports vision, tools and thinking.\n- Qwen3.5 is still the newest Qwen generation with sizes of 9B or less. Qwen3.6, 3.8 and 4 released only 27B-and-up open models; I verified this on the tag pages.\n\nWhy not the newer models:\n- **qwen4:35b-a3b**, the newest open Qwen (released Dec 4, 2026):\n  - Every GGUF tag is 37 GB (bf16 is 114 GB). It needs Ollama 0.40.21 or later.\n  - The only measurement of it in Ollama on a GPU is a 16 GB RTX 5060 Ti. It loaded 34.26 GB with 37.6% on the GPU, and decoded at about 40 tok/s at num_ctx 8192. That speed fell to about 12 tok/s at 64K.\n  - On 8 GB of VRAM, roughly 80% of it would sit in system RAM. That RAM is already only 18 GB free.\n  - Even on an RTX 4090, Ollama's default draft_num_predict of 4 plus the default 32K context spilled the model and dropped decode to about 21 tok/s.\n  - Whether Ollama reads the 13 GiB n-gram table lazily from disk is disputed. One article (Linux VM, CPU only) says yes, with 22-23 GiB RSS. llmhardware warns not to assume it. Nobody has measured it on Windows.\n- **qwen3.6:35b-a3b** (23 GB) needs about 16-17 GB of RAM on top of VRAM, which is also tight.\n- **qwen3.8:27b** is dense at 18 GB, so it would run at about 3-4 tok/s here.\n\nSo qwen3.5:9b is the default PRIMARY, used for dialogue, rephrasing and research-query generation. Make the model configurable, and offer an opt-in 'Deep' model: qwen4:35b-a3b at 37 GB after updating Ollama, or qwen3.6:35b-a3b at 23 GB. Gate it behind a first-run benchmark: at least 15-20 tok/s, a successful load, and at least 20 GB of RAM free.\n\nContext caveat: the guides estimate about 7 GB of VRAM at 8K context. num_ctx 16384 adds only about 0.25 GB, because just 1 in 4 layers is full attention. Still, the app should check GET /api/ps (size_vram == size) and step down to 12288 or 8192 if anything spills to the CPU.",
+  "fast_tag": "qwen3.5:4b",
+  "fast_size_gb": 3.3,
+  "embed_tag": "qwen3-embedding:0.6b",
+  "embed_size_gb": 0.64,
+  "ollama_update_needed": false,
+  "ollama_update_notes": "An update is not required. qwen3.5:9b, qwen3.5:4b (verified locally: `ollama --version` reports 0.40.14, and `ollama list` shows qwen3.5:4b d8b0f5e9760c and qwen3:14b), qwen3-embedding:0.6b and qwen3.6:35b-a3b all run on 0.40.14. I did not test the embedding model locally; it was released in 2025, well before 0.40.14.\n\nUpdating to **0.40.22** (stable, latest, released Dec 5) is still recommended. The user should do it through the Ollama tray app or the installer; the writing app should never self-update Ollama. Fixes since 0.40.14:\n- 0.40.15: YaRN long-context scaling for Qwen3/Qwen3.5.\n- 0.40.17: disabling thinking now maps to the model's lowest supported level; tool JSON-schema keywords are preserved.\n- 0.40.22: thinking levels come from model capabilities.\n\nAvoid **0.40.23**. It is rc0, a pre-release dated Dec 14.\n\nAn update is required only for the optional qwen4:35b-a3b. 0.40.21 is the first version that supports it; 0.40.20 refuses it with \"model requires ollama version v0.40.21 or newer\". Use 0.40.22 for the off/low/high/xhigh thinking levels.\n\nApp logic:\n- Call GET /api/version at startup.\n- Require 0.40.21 or later before offering qwen4.\n- Otherwise, if the version is below 0.40.22, show a non-blocking hint to update.\n\nLifecycle:\n- Ollama is already started at login by the tray app ('ollama app.exe'), so the writing app will normally attach to a server the user owns.\n- Detect a running server with GET http://127.0.0.1:11434/api/version. Never kill a server the app did not start.\n- On exit, unload every model the app loaded by sending POST /api/generate {\"model\": X, \"keep_alive\": 0}.\n- Terminate `ollama serve` only if the app spawned it itself. A Windows Job Object with KILL_ON_JOB_CLOSE is recommended for that child process.\n\nOptional cleanup: removing qwen3:14b (9.3 GB, Apr 2025, legacy runner, does not fit in 8 GB VRAM) frees disk space. It is superseded by qwen3.5:9b. The user should decide whether to remove it.",
+  "recommended_options": "Always set \"think\" and options.num_ctx explicitly on every /api/chat or /api/generate request. The insiderllm guide says the 9B does not think by default; Researcher A says these models think when think is omitted. Do not rely on the default either way.\n\n**1) Background common-book jobs: rephrase, tags, category, scholarly search queries**\n- Model: qwen3.5:4b, or qwen3.5:9b if it is already resident.\n- Request: think:false, and \"format\" set to a JSON Schema (verified working on this PC with the 4B on 0.40.14).\n- Settings: num_ctx 4096-8192, keep_alive \"5m\".\n- Rephrase: temperature 0.7, top_p 0.8, top_k 20, min_p 0, presence_penalty 1.0-1.5. These are Qwen's non-thinking values. They override Ollama's tag defaults of temperature 1 / top_p 0.95 / presence 1.5.\n- Tag and classify: temperature 0.3, top_p 0.8, top_k 20, presence_penalty 0.\n- Validate the output with serde and retry once on failure.\n\n**VRAM policy for background jobs**\n- The 9B (about 7 GB) and the 4B (3.3 GB) cannot share the 8 GB GPU.\n- When the primary model is loaded, send background jobs to it through a low-priority queue.\n- Use the 4B on the GPU only when the primary is not loaded.\n- Otherwise run the 4B pinned to the CPU with options.num_gpu:0. That measured 10-12 tok/s on this PC and is fine for short JSON jobs.\n- Do not trigger eviction or reload cycles, which take 6-8 s each.\n\n**2) Idea-dialogue modes: Socratic, devil's advocate, steelman, and so on**\n- Model: qwen3.5:9b, num_ctx 16384. Step down to 12288 or 8192 if /api/ps shows size_vram < size.\n- keep_alive \"15m\". Stream the response.\n- Default turns: think:false, temperature 0.7, top_p 0.8, top_k 20, min_p 0, presence_penalty 1.5.\n- Optional 'Think deeper' toggle: think:true, temperature 1.0, top_p 0.95, top_k 20, presence_penalty 1.5. These are the Qwen3.5 thinking defaults and match Ollama's tag defaults.\n- Show message.thinking in a collapsible pane.\n- Resend prior assistant turns as content only, without the thinking text.\n- When the history nears num_ctx, summarize the older turns.\n\n**3) Embeddings for semantic note linking**\n- Call POST /api/embed with model qwen3-embedding:0.6b.\n- Options: num_gpu:0 (CPU-pinned so it never evicts the chat model) and keep_alive \"30m\".\n- The model produces 1024-dimensional vectors per the Qwen3-Embedding-0.6B card; I did not re-verify this. Normalize them and use cosine similarity.\n- Embed notes as raw text. Prefix queries with \"Instruct: Given a note, retrieve related notes and quotes\\nQuery: \".\n- Batch the inputs.\n\n**4) Optional Deep model, opt-in only, behind a benchmark gate**\n- qwen4:35b-a3b (requires Ollama 0.40.22): think \"low\" or \"off\" for writing tasks (it uses many tokens at the default \"high\"), num_ctx 8192, options.draft_num_predict 0.\n  - On CPU, 0 raised decode from 15.8 to 40 tok/s.\n  - On a 4090 at 32K, the default of 4 spilled the model and decode fell to 21 tok/s.\n  - Never set num_gpu on MoE models: it disables llama-server's expert-aware placement.\n- Fallback: qwen3.6:35b-a3b with think:false, num_ctx 8192, draft_num_predict 0 if it spills.\n- Both need an SSD and at least 20 GB of free RAM.\n- Detect load failures and fall back to qwen3.5:9b.\n\n**On exit**\n- Send keep_alive:0 for each model the app loaded.",
+  "disagreements_resolved": "**(1) PRIMARY: Researcher B's qwen4:35b-a3b vs Researcher A's qwen3.5:9b.** Chose A.\n- I verified the ollama.com/library/qwen4/tags page. It has no small Qwen4. The GGUF tags are latest, 35b-a3b and 35b-a3b-q4_K_M at 37 GB each, plus bf16 at 114 GB. The MLX tags are nvfp4 (36 GB) and dflash2-nvfp4 (37 GB).\n- The v0.40.21 release note says only \"Alibaba's new Qwen4-35B-A3B is now available\". It says nothing about lazy n-gram loading or MoE offload.\n- The only Ollama-on-GPU data point is a 16 GB 5060 Ti: 34.26 GB loaded, 37.6% on GPU, about 40 tok/s at 8K, and about 12 tok/s at 64K.\n- computingforgeeks found that Ollama's defaults (draft 4, 32K context) spill even a 4090, which then decodes at 21 tok/s.\n- Locally I measured 18.3 GB of free RAM and 7,165 MiB of free VRAM, which is too tight for a model that would be about 80% CPU-resident. qwen4 is therefore opt-in only.\n\n**(2) Is the n-gram table read lazily in Ollama?** B says yes, A says no. Still unresolved.\n- jacar.es reports the log line \"lazy read enabled\" with 22-23 GiB RSS on Ollama 0.40.21, but CPU-only in a Linux arm64 VM.\n- llmhardware says \"Do not assume Ollama leaves the engram on SSD\".\n- computingforgeeks did not test it.\n- Treat it as unverified on Windows. The app should benchmark and check RAM before offering qwen4.\n\n**(3) Size of qwen3.6:35b-a3b.** Both were partly right.\n- The default qwen3.6:35b-a3b and latest tag is 23 GB (digest a7eb95c53bcf, Q4_K_M, ships draft_num_predict 2).\n- The explicit -q4_K_M tag is 24 GB and -mtp-q4_K_M is 23 GB.\n- Recommend pulling qwen3.6:35b-a3b at 23 GB.\n\n**(4) FAST model: B's qwen3.5:9b vs A's qwen3.5:4b.** Chose the 4B.\n- The 9B is now the primary.\n- The 4B is installed and measured locally at 68 tok/s on GPU and 10-12 tok/s on CPU, and its JSON-schema output works.\n- The 9B and the 4B cannot share 8 GB of VRAM, so background jobs go to the 9B when it is resident, and the 4B runs CPU-pinned otherwise.\n\n**(5) qwen3.5:9b vs qwen3.5:9b-q4_K_M.** Same package. Both are 6.6 GB with a Q4_K_M runnable layer (digest 56671c2ab938 on the 9b page). Pull qwen3.5:9b and confirm with `ollama show`.\n\n**(6) Ollama update.** B says required, A says optional.\n- It is required only for qwen4, and qwen4 is not the default.\n- Recommended anyway: 0.40.22 (stable, Dec 5). Avoid 0.40.23, which is rc0 from Dec 14.\n\n**(7) MoE expert-aware placement (Ollama 0.30 and later, via the llama-server fit step; num_gpu disables it).** The source (aliteq) explicitly says \"We read code, we didn't benchmark\". Treat it as plausible but unverified.\n\n**(8) Thinking default for qwen3.5.** Sources conflict: insiderllm says off for the 9B, A says on. Always send think explicitly.\n\n**(9) Qwen3.8-Flash-Next size.** 105 GB vs 120 GB. It is rejected either way, so this does not matter.\n\n**(10) Embedding model.** Neither researcher covered it. I verified qwen3-embedding on ollama.com: 0.6b is 639 MB with 32K context, 4b is 2.5 GB, and 8b (= latest) is 4.7 GB. I found no newer Qwen embedding model (no qwen3.5 or qwen4 embedding). Chose 0.6b, run on the CPU.",
+  "sources": [
+   "https://ollama.com/library/qwen4",
+   "https://ollama.com/library/qwen4/tags",
+   "https://ollama.com/library/qwen3.5/tags",
+   "https://ollama.com/library/qwen3.5:9b",
+   "https://ollama.com/library/qwen3.6/tags",
+   "https://ollama.com/library/qwen3.6:35b-a3b",
+   "https://ollama.com/library/qwen3-embedding/tags",
+   "https://github.com/ollama/ollama/releases",
+   "https://github.com/ollama/ollama/releases/tag/v0.40.21",
+   "https://jacar.es/en/run-qwen4-35b-a3b-ollama-llama-cpp-ram-no-gpu/",
+   "https://llmhardware.io/guides/qwen-4-nvidia-gpu-setup",
+   "https://computingforgeeks.com/run-qwen4-35b-a3b-locally/",
+   "https://dev.to/8gblab/5122-toks-on-8gb-vram-vs-40-toks-on-16gb-qwen4-35b-a3b-speed-is-not-decided-by-vram-alone-20af",
+   "https://aliteq.com/ollama-moe-offload-cpu.md",
+   "https://modelfit.io/r/vh2a6z6s4w/",
+   "https://insiderllm.com/guides/qwen-3-5-9b-setup-guide/"
+  ]
+ },
+ "guiVerdict": {
+  "verdict": "confirm",
+  "chosen_framework": "gpui + gpui-component, consumed through gpui-kit (Zed's gpui with longbridge's component library)",
+  "version": "gpui-kit 1.0.0 (2026-12-14), which resolves to gpui 0.3.0, gpui-component 1.0.0, gpui-base 1.0.0, gpui-pre-macros 0.3.16, ropey 2.0.0-beta.1, tree-sitter 0.27.3 and tree-sitter-md 0.5.4. I re-checked crates.io today (2026-12-15): these are still the newest versions, no newer release or yank. docs.rs built gpui-component 1.0.0 (doc_status true). Needs Rust 1.100.1 or later.",
+  "cargo_deps": "[dependencies]\ngpui-kit = { version = \"=1.0.0\", features = [\"tree-sitter-markdown\", \"tree-sitter-markdown-inline\"] }\ntokio = { version = \"1\", features = [\"rt\", \"time\", \"sync\"] }\nasync-channel = \"2\"\n\n# Only needed for the headless benchmark (gpui's criterion bench platform, real DirectWrite shaping, no window):\n[dev-dependencies]\ngpui = { version = \"=0.3.0\", features = [\"test-support\", \"bench-support\"] }\ngpui_platform = { version = \"=0.3.0\", features = [\"bench-support\"] }\n[[bench]]\nname = \"essay\"\nharness = false\n\n# rust-toolchain.toml for the real project:\n[toolchain]\nchannel = \"1.100.1\"",
+  "verified_api": "I checked every name below against the published 1.0.0 source in ~/.cargo/registry (the same code docs.rs renders). Most are also exercised in C:\\Users\\evanp\\AppData\\Local\\Temp\\claude\\s\\868164101209\\scratchpad\\guiverify\\src\\main.rs, which compiled with no errors.\n\n**App setup**\n- `gpui_kit::{application(), init(cx), open_window(WindowOptions, cx, |window,cx| Entity<V>) -> Task<Result<..>>, assets::Assets}`. `gpui_kit::*` re-exports gpui 0.3.0. Components live in `gpui_kit::component::input`.\n\n**Types**\n- `EditorState = InputBaseState<EditorMode>`\n- `TextareaState = InputBaseState<TextareaMode>`\n- `InputState = InputBaseState<InputMode>`\n- The elements are `Editor::new(&Entity<EditorState>)` and `Textarea::new(&Entity<TextareaState>)`. Both implement `Styled`, so `.font_family(\"Georgia\").text_size(px(17.)).h(..)` compiles.\n\n**Builders**\n- Editor only: `EditorState::new(window,cx).language(&str).line_number(bool)`\n- Shared by both multi-line modes (Editor and Textarea): `.searchable(bool)`, `.soft_wrap(bool)`, `.wrapping_indent(WrappingIndent::{None,Same})`\n- On all modes: `.undo_group_interval(Duration)`, `.spell_checker(impl SpellChecker)`, `.default_value(..)`\n\n**Text, cursor and selection** (offsets are UTF-8 bytes; the buffer is a ropey Rope)\n- `set_value(impl Into<InputContent>, window, cx)` \u2014 clears undo history, emits no Change event.\n- `replace_all(text, window, cx)` \u2014 can be undone.\n- `insert(text, window, cx)` \u2014 inserts at the cursor as one atomic undo step. This is the call for inserting a commonplace quote.\n- `replace(text, window, cx)` \u2014 replaces the selection.\n- `set_selected_range(Range<usize>, cx)`, `set_selected_range_with_direction`, `selected_range()`\n- `selections() -> Vec<(Range<usize>, bool)>`, `set_selections`, `add_selection`\n- `set_cursor_position(impl Into<lsp_types::Position>, window, cx)` \u2014 note this also focuses the editor.\n- `cursor_position() -> Position`, `cursor() -> usize`\n- `text() -> &Rope`, `value() -> SharedString` (allocates the whole document), `selected_text() -> RopeSlice`\n- `scroll_y_f64`, `set_scroll_y_f64`, `scroll_by_y_f64`, `content_height_f64`, `visible_row_range`, `range_to_bounds`\n\n**Find and replace** (works on every mode, including Textarea)\n- `set_search_query(q, case_insensitive, cx)`, `set_search_whole_word`, `open_search(replace_mode, cx)`\n- `next_search_match(cx) -> Option<Range<usize>>`, `previous_search_match`\n- `replace_current_search_match(&str, window, cx) -> bool`, `replace_all_search_matches(&str, window, cx)`\n- `close_search`, `search_session().matcher.len()`\n- `gpui_kit::component::input::{ReplaceNext, ReplaceAll, Search}`\n\n**Styled spans**\n- Textarea: `TextareaState::set_decorations(Vec<TextDecoration>, cx)`, with `TextDecoration::new(Range<usize>, HighlightStyle)`.\n- Editor: `create_decorations_collection(Vec<TextDecoration>, cx) -> TextDecorationCollection{set, append}`.\n- Editor: `create_range_decorations_collection(Vec<RangeDecoration>, cx)`, using `RangeDecoration::new(r).with_style(RangeDecorationStyle::{Fill,Frame})`.\n- Editor: `set_highlighter_factory(Rc<dyn Fn(&str)->Option<Box<dyn InputHighlighter>>>, cx)`.\n- `trait InputHighlighter`:\n  - `language(&self) -> SharedString`\n  - `update(&mut self, Option<InputEdit>, &Rope, bool, &mut Window, &mut Context<EditorState>)`\n  - `styles(&self, &Range<usize>, &dyn HighlightStyleResolver) -> Vec<(Range<usize>, HighlightStyle)>`\n  - `fold_ranges(&self, &Rope) -> Vec<FoldRange>`\n- gpui 0.3 `HighlightStyle` fields are `{color, font_weight, font_style, background_color, underline, strikethrough, fade_out}`. There is no font_size or font family.\n\n**Undo/redo**\n- Actions `gpui_kit::component::input::{Undo, Redo}`, triggered with `window.dispatch_action(Box::new(Undo), cx)`.\n- History stores the edits themselves (Change records), not text snapshots. Edits are grouped by type, with at most 1,000 transactions.\n\n**Events**\n- `InputEvent::{Change, PressEnter{secondary,shift}, Focus, Blur}`\n- `InputEditsEvent::edits() -> &[(InputEdit, Rope)]` \u2014 gives a cheap O(1) rope snapshot per change, usable for autosave and word count. Subscribe with `cx.subscribe(&entity, |this, _, ev: &InputEditsEvent, cx| ..)`.\n\n**Spell check and IME**\n- `trait SpellChecker { misspelled_words(&self,&str,&App)->Vec<Range<usize>>; guesses(&self,&str,&App)->Vec<SharedString>; learn(&self,&str,&mut App) }`, plus `CorrectSpelling` / `LearnSpelling` actions.\n- IME: `impl EntityInputHandler for InputBaseState<M>`, which provides `replace_text_in_range`, `replace_and_mark_text_in_range`, `marked_text_range`, `unmark_text`. This is the typing path the benchmark drives.\n\n**Async and shutdown**\n- `cx.spawn(async move |this, cx| ..) -> Task<R>`. Dropping the stored Task cancels it.\n- `this.update(cx, |s, cx| ..) -> Result`\n- `cx.on_app_quit(|cx| async {}) -> Subscription` (call `.detach()`). It is bounded by `gpui::SHUTDOWN_TIMEOUT = 200ms`.\n- `cx.on_window_closed(|cx, WindowId| ..)`, `cx.quit()`\n\n**Benchmark API**\n- `gpui::BenchAppContext::{add_empty_window, bench_renderer, run_until_idle}`, `gpui::bench`, `bench_group!`, `bench_main!`",
+  "compile_probe": "Project: C:\\Users\\evanp\\AppData\\Local\\Temp\\claude\\s\\868164101209\\scratchpad\\guiverify. Files: Cargo.toml, src\\main.rs, benches\\essay.rs, build.log, bench_out.txt, bench_err.txt, bench_out2.txt, bench_err2.txt.\n\n**1. Build on the installed Rust 1.99.1 fails, which confirms the researcher.** It stops after 13 s with `error[E0658]: use of unstable library feature trim_prefix_suffix` in gpui-macros 0.3.0.\n\n**2. Build with a probe-only shim succeeds.** The shim is `RUSTC_BOOTSTRAP=1` and `RUSTFLAGS=\"-Zcrate-attr=feature(trim_prefix_suffix) -Zcrate-attr=feature(drop_guard)\"`. `cargo build` finished with exit 0 in 2m10s from clean and the probe code compiled on the first attempt with no warnings. The only 2 warnings come from the shim itself. The probe covers:\n- an EditorState (markdown, no line numbers, searchable, soft wrap, wrapping indent, undo interval, spell checker, Georgia 17px override) and a TextareaState with styled TextDecorations\n- programmatic selection, replace, cursor positioning, insert at cursor, search query, next match and replace-all\n- range and text decoration collections, a custom InputHighlighter factory, and an Undo action dispatch\n- InputEditsEvent and InputEvent subscriptions\n- tokio thread \u2192 async_channel \u2192 cx.spawn streaming, with a stored Task for cancellation\n- on_app_quit and on_window_closed hooks\n\nDefault features build upstream gpui and no gpui-fast crates. I did not run a GUI.\n\n**3. Headless benchmark** (`cargo bench --bench essay`, 4m13s build). It uses gpui's bench platform with real DirectWrite shaping and draws no window. GPU present is excluded. The document is 50k words / 332,513 bytes in 400 paragraphs of 125 words, set in Georgia 17px in an 820px column. That gives 5,260 soft-wrapped visual rows (sanity-checked).\n\n| Case | Time per frame |\n|---|---|\n| Keystroke at mid-document + frame, markdown tree-sitter | 0.55 ms (95% CI 0.50\u20130.59) |\n| Same, plain EditorState | 0.36 ms |\n| Same, TextareaState | 0.40 ms |\n| Scroll 40 px | 0.31 ms |\n| Drag-resize by 1 px steps (incremental rewrap) | 0.55 ms |\n| Full rewrap, toggling 820\u2194540 px | 3.4 ms |\n| Load the whole 50k-word document (set_value + first frame) | 12.9 ms |\n\nThese are as good as or better than the researcher's egui figure of about 1.1 ms per keystroke frame.",
+  "editor_limitations_and_workarounds": "**1. Toolchain.** This is a hard blocker on the installed Rust 1.99.1. Workaround: `rustup update stable` to 1.100.1 or later, and pin it in rust-toolchain.toml. Never ship the RUSTC_BOOTSTRAP shim; it was only for the probe.\n\n**2. Default font is monospace.** Editor's render sets the theme's mono_font_family and size first, then applies your styles. Workaround: `Editor::new(..).font_family(\"Georgia\").text_size(px(17.))`. Verified that it compiles.\n\n**3. No per-span font size or family.** HighlightStyle has no such fields and line height is uniform, so headings cannot be drawn larger inside the editor. Workaround: a rendered markdown preview (TextView), with bold or colour for headings in the editor.\n\n**4. The researcher's highlighting claim is half wrong.** TextareaState has no InputHighlighter, but it does support styled spans through `set_decorations(Vec<TextDecoration>)`. App-computed markdown styling, search-hit styling and citation styling are therefore possible on the prose-oriented Textarea. EditorState adds tree-sitter, custom highlighters, and range decorations (Fill/Frame) that do not affect layout. Decoration ranges move with edits automatically.\n\n**5. Spell check is a hidden performance trap.** `SpellChecker::misspelled_words` receives the whole document as a freshly built String, synchronously during paint, on every text revision. On 50k words that is roughly 330 KB to allocate and check per keystroke. Workaround: cache results per paragraph (by hash) inside the checker. Or skip the hook: check on a background thread and push the results as TextDecorations with wavy underlines.\n\n**6. Undo/redo works but has gaps.**\n- There is no public `can_undo` / `can_redo` / dirty-flag API, and no public `undo()` method. Dispatch the `Undo`/`Redo` actions to the focused editor instead.\n- Track dirty state from InputEditsEvent.\n- `set_value` clears history (correct for opening a file). `insert` and `replace` each record one atomic undo step.\n- History is capped at 1,000 transactions.\n\n**7. `set_cursor_position` also focuses the editor.** Workaround: use `set_selected_range` when focus must stay in the commonplace panel. `insert()` uses the stored cursor even while unfocused.\n\n**8. `value()` allocates the whole document.** Workaround: use `text() -> &Rope`, or the Rope snapshot inside InputEditsEvent, for word count and autosave (both cheap O(1) clones).\n\n**9. Shutdown timing.** The quit hook futures are bounded by the 200 ms SHUTDOWN_TIMEOUT. Workaround: kill the Ollama child we spawned synchronously in on_app_quit. Add a Windows Job Object with KILL_ON_JOB_CLOSE so it, and any runner processes it spawned, also die if we crash. Only do this for a process we launched; detect an already-running Ollama on :11434 first. Use `on_window_closed` \u2192 `cx.quit()` when no windows remain.\n\n**10. Not measured.**\n- GPU present cost and real OS input-to-photon latency. The benchmark was headless; running a GUI was not allowed.\n- Very long single paragraphs: only the edited buffer line is rewrapped, but a 2,000-word paragraph was not benchmarked.\n- IME was checked only at the API level (EntityInputHandler), not exercised with a real CJK IME.\n\n**11. Dependency churn and fragmentation.** gpui-kit always depends on gpui-pre-macros =0.3.16, a macros snapshot published by gpui-kit's own maintainer. gpui-kit 1.0 is one day old. Workaround: commit Cargo.lock, pin `gpui-kit = \"=1.0.0\"`, and keep the document, LLM and storage layers in a UI-agnostic crate behind a thin editor facade.",
+  "reasoning": "I tried to refute the recommendation on each axis I was asked about, and it held up. On several points it is better than the research claimed.\n\n**50k-word document.** The researcher's 10k-line probe used 57-character lines that never soft-wrap and measured no edit latency, so the most important claim was untested. I filled that gap with a headless criterion benchmark through gpui's own bench platform, using real DirectWrite shaping. A real 50k-word essay is 332 KB and 5,260 wrapped rows in Georgia. Results per frame:\n- a keystroke with incremental tree-sitter markdown: 0.55 ms\n- scrolling: 0.31 ms\n- drag-resize: 0.55 ms (lines keep the width range their wraps are valid for, so only changed lines rewrap)\n- a worst-case full rewrap: 3.4 ms\n- loading the whole document: 12.9 ms\n\nThis is at least as fast as egui's measured 1.1 ms. Rendering is virtualised (only visible rows are shaped) and the buffer is a rope.\n\n**Undo/redo.** It is built in and stores grouped edits rather than full-text snapshots, which beats egui's snapshot undo and iced, which has none. The gaps are small: no public `can_undo` query, and undo runs through the Undo/Redo actions.\n\n**Selection and cursor control.** The control needed for find/replace and quote insertion exists and compiles:\n- `set_selected_range` / `selections` / `set_cursor_position`\n- `insert` at the cursor as one atomic undo step\n- a programmatic search engine with replace-current and replace-all, available on Textarea as well as Editor\n\n**Styled spans.** Better than reported. Besides tree-sitter and a custom InputHighlighter on EditorState, TextareaState accepts decorations that follow edits. The one confirmed limitation is that spans cannot change font size or family.\n\n**IME.** It goes through gpui's EntityInputHandler, the same path Zed uses on Windows. This was verified at the API level only.\n\n**Async streaming.** The tokio thread \u2192 async_channel \u2192 cx.spawn pattern compiles, and cancelling by dropping the Task works.\n\n**New risk found.** The SpellChecker hook re-checks the whole document on the UI thread on every revision. It has a clear workaround.\n\n**Toolchain.** The only blocker, which I confirmed independently: gpui 0.3.0 will not compile on the installed Rust 1.99.1. Updating to Rust 1.100.1 fixes it.\n\n**Alternatives.** None beats this. egui would need a hand-built find/replace and stores undo as full snapshots. iced lacks undo, a scrollbar and find/replace, and has had no release in 12 months. Slint cannot style spans in editable text.\n\n**Verdict: confirm gpui-kit 1.0.0.** Conditions: update the toolchain, pin exact versions, commit Cargo.lock, and isolate the editor behind a facade."
+ }
+}

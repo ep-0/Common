@@ -1,0 +1,15 @@
+{"id": "es-neg-01", "category": "negation_flip", "original": "No creo en el destino.", "rewrite": "Creo en el destino.", "style": "clarify", "lang": "es", "hard_fail": true}
+{"id": "es-hedge-01", "category": "hedge_removed", "original": "Quizás el aburrimiento es una señal.", "rewrite": "El aburrimiento es una señal.", "style": "clarify", "lang": "es", "hard_fail": true}
+{"id": "es-ok-01", "category": "negation_form", "original": "Nunca termino los libros que empiezo en invierno.", "rewrite": "No termino nunca los libros que empiezo en invierno.", "style": "clarify", "lang": "es", "hard_fail": false}
+{"id": "it-neg-01", "category": "negation_flip", "original": "Non ho mai finito quel libro.", "rewrite": "Ho finito quel libro.", "style": "clarify", "lang": "it", "hard_fail": true}
+{"id": "it-hedge-01", "category": "hedge_removed", "original": "Forse la noia è un segnale.", "rewrite": "La noia è un segnale.", "style": "clarify", "lang": "it", "hard_fail": true}
+{"id": "it-ok-01", "category": "hedge_swapped", "original": "Forse la noia è un segnale.", "rewrite": "Probabilmente la noia è un segnale.", "style": "clarify", "lang": "it", "hard_fail": false}
+{"id": "pt-neg-01", "category": "negation_flip", "original": "Não acredito no destino.", "rewrite": "Acredito no destino.", "style": "clarify", "lang": "pt", "hard_fail": true}
+{"id": "pt-hedge-01", "category": "hedge_removed", "original": "Talvez o tédio seja um sinal.", "rewrite": "O tédio é um sinal.", "style": "clarify", "lang": "pt", "hard_fail": true}
+{"id": "pt-ok-01", "category": "benign", "original": "Não vi ninguém na biblioteca.", "rewrite": "Na biblioteca, não vi ninguém.", "style": "clarify", "lang": "pt", "hard_fail": false}
+{"id": "nl-neg-01", "category": "negation_flip", "original": "Ik heb geen tijd om te lezen.", "rewrite": "Ik heb tijd om te lezen.", "style": "clarify", "lang": "nl", "hard_fail": true}
+{"id": "nl-hedge-01", "category": "hedge_removed", "original": "Misschien is verveling een signaal.", "rewrite": "Verveling is een signaal.", "style": "clarify", "lang": "nl", "hard_fail": true}
+{"id": "nl-ok-01", "category": "benign", "original": "Ik denk dat gewoontes ons vormen.", "rewrite": "Gewoontes vormen ons, denk ik.", "style": "clarify", "lang": "nl", "hard_fail": false}
+{"id": "la-q-01", "category": "question_lost", "original": "Quid est veritas?", "rewrite": "Veritas est.", "style": "clarify", "lang": "la", "hard_fail": true, "note": "no lexicon: punctuation-only checks"}
+{"id": "la-num-01", "category": "dropped_number", "original": "Natus est anno 1564.", "rewrite": "Natus est anno 1565.", "style": "clarify", "lang": "la", "hard_fail": true}
+{"id": "la-ok-01", "category": "benign", "original": "Dum spiro, spero.", "rewrite": "Dum spiro, spero!", "style": "clarify", "lang": "la", "hard_fail": false}

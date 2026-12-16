@@ -1,0 +1,16 @@
+# Build output (Cargo.lock is committed)
+target/
+/dist/
+**/*.rs.bk
+*.pdb
+
+# Local tool and editor state
+.vs/
+.vscode/
+.idea/
+*.swp
+.claude/settings.local.json
+
+# Secrets and local environment files
+.env
+.env.*

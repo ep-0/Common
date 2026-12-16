@@ -1,0 +1,33 @@
+[package]
+name = "cb-api"
+description = "Runtime-neutral UI contract: CoreApi, Pending, StreamHandle, RecoveryRegistry, panic guard; feature `fake` = FakeCore"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+# In-memory FakeCore (cb_api::fake).
+fake = []
+# Protocol conformance suite run against FakeCore and the real core (cb_api::conformance).
+conformance = []
+
+[dependencies]
+cb-types = { workspace = true }
+cb-text = { workspace = true }
+futures = { workspace = true }
+async-channel = { workspace = true }
+arc-swap = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+uuid = { workspace = true }
+jiff = { workspace = true }
+
+[dev-dependencies]
+# Self dev-dependency: `cargo test -p cb-api` and `cargo clippy -p cb-api --all-targets` build, lint and run FakeCore
+# and the conformance suite (src/fake, src/conformance, tests/) without `--features`. Otherwise these features are only
+# switched on by cb-core's dev-dependencies, i.e. in workspace-wide builds.
+cb-api = { workspace = true, features = ["fake", "conformance"] }

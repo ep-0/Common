@@ -1,0 +1,269 @@
+# Response headers per request (2026-12-16 UTC). Client-identifying headers removed: x-client-ip, set-cookie (GeoIP, WMF-Uniq),
+# report-to/nel, request/search ids, server-timing, cf-ray. Request UA: "CommonBook/0.1 (desktop app; development)".
+
+### openalex_works_search_procrastination.json
+# openalex_works_search  status=200  time=0.334473s  bytes=10614  ctype=application/json  url=https://api.openalex.org/works?search=procrastination&per-page=8&select=id,doi,display_name,publication_year,cited_by_count,authorships,primary_location,open_access,abstract_inverted_index,relevance_score,type
+HTTP/1.1 200 OK
+Date: Wed, 16 Dec 2026 06:26:36 GMT
+Content-Type: application/json
+Transfer-Encoding: chunked
+Connection: keep-alive
+CF-Cache-Status: DYNAMIC
+Access-Control-Allow-Origin: *
+Server: cloudflare
+Via: 2.0 heroku-router
+X-RateLimit-Cost-USD: 0.001
+X-RateLimit-Credits-Used: 10
+X-RateLimit-Limit: 1000
+X-RateLimit-Limit-USD: 0.1
+X-RateLimit-Onetime-Remaining: 0
+X-RateLimit-Prepaid-Remaining-USD: 0
+X-RateLimit-Remaining: 960
+X-RateLimit-Remaining-USD: 0.096
+X-RateLimit-Reset: 63204
+access-control-allow-headers: Accept, Accept-Language, Accept-Encoding, Authorization, Content-Type, X-OpenAlex-UI, X-Impersonate-User
+access-control-allow-methods: GET, HEAD, POST, PATCH, DELETE, OPTIONS
+access-control-expose-headers: Cache-Control, X-RateLimit-Limit, X-RateLimit-Remaining, X-RateLimit-Onetime-Remaining, X-RateLimit-Credits-Used, X-RateLimit-Credits-Required, X-RateLimit-Reset, X-RateLimit-Limit-USD, X-RateLimit-Remaining-USD, X-RateLimit-Prepaid-Remaining-USD, X-RateLimit-Cost-USD, X-RateLimit-Cost-Required-USD, Retry-After, Location, Content-Disposition, X-OpenAlex-UI-Token
+Content-Encoding: br
+
+### openalex_works_search_semantic.json
+# openalex_works_semantic  status=200  time=0.941128s  bytes=931  ctype=application/json  url=https://api.openalex.org/works?search.semantic=putting%20off%20important%20work%20until%20tomorrow&per-page=8&select=id,doi,display_name,publication_year,cited_by_count,relevance_score
+HTTP/1.1 200 OK
+Date: Wed, 16 Dec 2026 06:26:39 GMT
+Content-Type: application/json
+Transfer-Encoding: chunked
+Connection: keep-alive
+CF-Cache-Status: DYNAMIC
+Access-Control-Allow-Origin: *
+Server: cloudflare
+Via: 2.0 heroku-router
+X-RateLimit-Cost-USD: 0.001
+X-RateLimit-Credits-Used: 10
+X-RateLimit-Limit: 1000
+X-RateLimit-Limit-USD: 0.1
+X-RateLimit-Onetime-Remaining: 0
+X-RateLimit-Prepaid-Remaining-USD: 0
+X-RateLimit-Remaining: 950
+X-RateLimit-Remaining-USD: 0.095
+X-RateLimit-Reset: 63201
+access-control-allow-headers: Accept, Accept-Language, Accept-Encoding, Authorization, Content-Type, X-OpenAlex-UI, X-Impersonate-User
+access-control-allow-methods: GET, HEAD, POST, PATCH, DELETE, OPTIONS
+access-control-expose-headers: Cache-Control, X-RateLimit-Limit, X-RateLimit-Remaining, X-RateLimit-Onetime-Remaining, X-RateLimit-Credits-Used, X-RateLimit-Credits-Required, X-RateLimit-Reset, X-RateLimit-Limit-USD, X-RateLimit-Remaining-USD, X-RateLimit-Prepaid-Remaining-USD, X-RateLimit-Cost-USD, X-RateLimit-Cost-Required-USD, Retry-After, Location, Content-Disposition, X-OpenAlex-UI-Token
+Content-Encoding: br
+
+### wikipedia_generator_search_extracts_procrastination.json
+# wikipedia_gensearch_extracts  status=200  time=0.240893s  bytes=1615  ctype=application/json; charset=utf-8  url=https://en.wikipedia.org/w/api.php?action=query&generator=search&gsrsearch=procrastination&gsrlimit=5&prop=extracts%7Cinfo%7Cdescription&exintro=1&explaintext=1&exsentences=2&exlimit=5&inprop=url&format=json&formatversion=2
+HTTP/1.1 200 OK
+date: Wed, 16 Dec 2026 06:26:40 GMT
+server: mw-api-ext.eqiad.main-7fd45bd5b5-f8gj7
+x-content-type-options: nosniff
+content-security-policy: default-src 'self'; script-src 'none'; object-src 'none'
+x-frame-options: DENY
+content-disposition: inline; filename=api-result.json
+cache-control: private, must-revalidate, max-age=0
+content-type: application/json; charset=utf-8
+content-encoding: gzip
+age: 0
+accept-ranges: bytes
+x-cache: cp1108 miss, cp1108 pass
+x-cache-status: pass
+strict-transport-security: max-age=106384710; includeSubDomains; preload
+vary: Accept-Encoding,X-Subdomain,Treat-as-Untrusted,X-Forwarded-Proto,Cookie,Authorization,User-Agent
+transfer-encoding: chunked
+
+### wikiquote_search_phrase_seneca_imagination.json
+# wikiquote_search_phrase  status=200  time=0.200338s  bytes=314  ctype=application/json; charset=utf-8  url=https://en.wikiquote.org/w/api.php?action=query&list=search&srsearch=%22suffer%20more%20often%20in%20imagination%20than%20in%20reality%22&srwhat=text&srlimit=5&format=json&formatversion=2
+HTTP/1.1 200 OK
+date: Wed, 16 Dec 2026 06:26:41 GMT
+server: mw-api-ext.eqiad.migration-6d5b5b4b89-f8tpj
+x-content-type-options: nosniff
+content-security-policy: default-src 'self'; script-src 'none'; object-src 'none'
+x-frame-options: DENY
+content-disposition: inline; filename=api-result.json
+cache-control: private, must-revalidate, max-age=0
+content-type: application/json; charset=utf-8
+content-encoding: gzip
+age: 0
+accept-ranges: bytes
+x-cache: cp1108 miss, cp1108 pass
+x-cache-status: pass
+strict-transport-security: max-age=106384710; includeSubDomains; preload
+vary: Accept-Encoding,X-Subdomain,Treat-as-Untrusted,X-Forwarded-Proto,Cookie,Authorization,User-Agent
+content-length: 314
+
+### wikiquote_search_seneca.json
+# wikiquote_search_seneca  status=200  time=0.177495s  bytes=804  ctype=application/json; charset=utf-8  url=https://en.wikiquote.org/w/api.php?action=query&list=search&srsearch=Seneca&srlimit=5&format=json&formatversion=2
+HTTP/1.1 200 OK
+date: Wed, 16 Dec 2026 06:26:42 GMT
+server: mw-api-ext.eqiad.main-7fd45bd5b5-555tr
+x-content-type-options: nosniff
+content-security-policy: default-src 'self'; script-src 'none'; object-src 'none'
+x-frame-options: DENY
+content-disposition: inline; filename=api-result.json
+cache-control: private, must-revalidate, max-age=0
+content-type: application/json; charset=utf-8
+content-encoding: gzip
+age: 0
+accept-ranges: bytes
+x-cache: cp1108 miss, cp1108 pass
+x-cache-status: pass
+strict-transport-security: max-age=106384710; includeSubDomains; preload
+vary: Accept-Encoding,X-Subdomain,Treat-as-Untrusted,X-Forwarded-Proto,Cookie,Authorization,User-Agent
+content-length: 804
+
+### wikiquote_parse_sections_wikitext_seneca_the_younger.json
+# wikiquote_parse_seneca  status=200  time=0.201048s  bytes=47074  ctype=application/json; charset=utf-8  url=https://en.wikiquote.org/w/api.php?action=parse&page=Seneca%20the%20Younger&prop=sections%7Cwikitext&redirects=1&format=json&formatversion=2
+HTTP/1.1 200 OK
+date: Wed, 16 Dec 2026 06:26:44 GMT
+server: mw-api-ext.eqiad.main-7fd45bd5b5-khkrr
+x-content-type-options: nosniff
+content-security-policy: default-src 'self'; script-src 'none'; object-src 'none'
+x-frame-options: DENY
+content-disposition: inline; filename=api-result.json
+cache-control: private, must-revalidate, max-age=0
+content-type: application/json; charset=utf-8
+content-encoding: gzip
+age: 0
+accept-ranges: bytes
+x-cache: cp1108 miss, cp1108 pass
+x-cache-status: pass
+strict-transport-security: max-age=106384710; includeSubDomains; preload
+vary: Accept-Encoding,X-Subdomain,Treat-as-Untrusted,X-Forwarded-Proto,Cookie,Authorization,User-Agent
+transfer-encoding: chunked
+
+### wikidata_wbsearchentities_seneca.json
+# wikidata_wbsearchentities_seneca  status=200  time=0.186201s  bytes=533  ctype=application/json; charset=utf-8  url=https://www.wikidata.org/w/api.php?action=wbsearchentities&search=Seneca&language=en&uselang=en&type=item&limit=5&format=json
+HTTP/1.1 200 OK
+date: Wed, 16 Dec 2026 06:26:45 GMT
+server: mw-api-ext.eqiad.main-7fd45bd5b5-ppf9w
+x-content-type-options: nosniff
+content-security-policy: default-src 'self'; script-src 'none'; object-src 'none'
+x-frame-options: DENY
+content-disposition: inline; filename=api-result.json
+cache-control: private, must-revalidate, max-age=0
+content-type: application/json; charset=utf-8
+content-encoding: gzip
+age: 0
+accept-ranges: bytes
+x-cache: cp1108 miss, cp1108 pass
+x-cache-status: pass
+strict-transport-security: max-age=106384710; includeSubDomains; preload
+vary: Accept-Encoding,X-Subdomain,Treat-as-Untrusted,X-Forwarded-Proto,Cookie,Authorization,User-Agent
+content-length: 533
+
+### wikidata_wbgetentities_Q2054.json
+# wikidata_wbgetentities_Q2054  status=200  time=0.242272s  bytes=35295  ctype=application/json; charset=utf-8  url=https://www.wikidata.org/w/api.php?action=wbgetentities&ids=Q2054&props=labels%7Cdescriptions%7Cclaims%7Csitelinks&languages=en&sitefilter=enwiki%7Cenwikiquote&format=json
+HTTP/1.1 200 OK
+date: Wed, 16 Dec 2026 06:26:46 GMT
+server: mw-api-ext.eqiad.migration-6d5b5b4b89-8q2tn
+x-content-type-options: nosniff
+content-security-policy: default-src 'self'; script-src 'none'; object-src 'none'
+x-frame-options: DENY
+content-disposition: inline; filename=api-result.json
+cache-control: private, must-revalidate, max-age=0
+content-type: application/json; charset=utf-8
+content-encoding: gzip
+age: 0
+accept-ranges: bytes
+x-cache: cp1108 miss, cp1108 pass
+x-cache-status: pass
+strict-transport-security: max-age=106384710; includeSubDomains; preload
+vary: Accept-Encoding,X-Subdomain,Treat-as-Untrusted,X-Forwarded-Proto,Cookie,Authorization,User-Agent
+transfer-encoding: chunked
+
+### iep_wp_search_weakness_of_will.json
+# iep_wp_search  status=200  time=1.103747s  bytes=2106  ctype=application/json; charset=UTF-8  url=https://iep.utm.edu/wp-json/wp/v2/search?search=weakness%20of%20will&per_page=5
+HTTP/1.1 200 OK
+Date: Wed, 16 Dec 2026 06:26:48 GMT
+Server: Apache/2.4.72 (Debian)
+X-Robots-Tag: noindex
+Link: <https://iep.utm.edu/wp-json/wp/v2/search?search=weakness+of+will&per_page=5&page=2>; rel="next"
+X-Content-Type-Options: nosniff
+Access-Control-Expose-Headers: X-WP-Total, X-WP-TotalPages, Link
+Access-Control-Allow-Headers: Authorization, X-WP-Nonce, Content-Disposition, Content-MD5, Content-Type
+X-WP-Total: 164
+X-WP-TotalPages: 33
+Allow: GET
+Vary: Origin
+Content-Length: 2106
+Content-Type: application/json; charset=UTF-8
+
+### iep_wp_search_procrastination.json
+# iep_wp_search_procrastination  status=200  time=0.894688s  bytes=1199  ctype=application/json; charset=UTF-8  url=https://iep.utm.edu/wp-json/wp/v2/search?search=procrastination&per_page=5
+HTTP/1.1 200 OK
+Date: Wed, 16 Dec 2026 06:28:09 GMT
+Server: Apache/2.4.72 (Debian)
+X-Robots-Tag: noindex
+Link: <https://iep.utm.edu/wp-json/>; rel="https://api.w.org/"
+X-Content-Type-Options: nosniff
+Access-Control-Expose-Headers: X-WP-Total, X-WP-TotalPages, Link
+Access-Control-Allow-Headers: Authorization, X-WP-Nonce, Content-Disposition, Content-MD5, Content-Type
+X-WP-Total: 3
+X-WP-TotalPages: 1
+Allow: GET
+Vary: Origin
+Content-Length: 1199
+Content-Type: application/json; charset=UTF-8
+
+### iep_wp_posts_include_excerpts.json
+# iep_wp_posts_include  status=200  time=0.394626s  bytes=3997  ctype=application/json; charset=UTF-8  url=https://iep.utm.edu/wp-json/wp/v2/posts?include=36870,35492,34576,34456,25093&_fields=id,title,link,excerpt,modified
+HTTP/1.1 200 OK
+Date: Wed, 16 Dec 2026 06:28:07 GMT
+Server: Apache/2.4.72 (Debian)
+X-Robots-Tag: noindex
+Link: <https://iep.utm.edu/wp-json/>; rel="https://api.w.org/"
+X-Content-Type-Options: nosniff
+Access-Control-Expose-Headers: X-WP-Total, X-WP-TotalPages, Link
+Access-Control-Allow-Headers: Authorization, X-WP-Nonce, Content-Disposition, Content-MD5, Content-Type
+X-WP-Total: 5
+X-WP-TotalPages: 1
+Allow: GET
+Vary: Origin
+Content-Length: 3997
+Content-Type: application/json; charset=UTF-8
+
+### openlibrary_search_procrastination.json
+# openlibrary_search  status=200  time=0.444214s  bytes=1949  ctype=application/json  url=https://openlibrary.org/search.json?q=procrastination&limit=5&fields=key,title,author_name,first_publish_year,edition_count,isbn,subject,ia,ebook_access
+HTTP/1.1 200 OK
+Server: nginx/1.30.9
+Date: Wed, 16 Dec 2026 06:26:50 GMT
+Content-Type: application/json
+Transfer-Encoding: chunked
+Connection: keep-alive
+vary: Origin, Accept-Encoding
+x-served-by: FastAPI
+content-security-policy-report-only: script-src 'self' https://*.archive.org https://www.recaptcha.net https://www.gstatic.com; object-src 'none'; base-uri 'self'
+content-encoding: br
+Referrer-Policy: no-referrer-when-downgrade
+
+### sep_search_procrastination.html
+# sep_search  status=200  time=0.290105s  bytes=21583  ctype=text/html; charset=utf-8  url=https://plato.stanford.edu/search/searcher.py?query=procrastination
+HTTP/1.1 200 OK
+Server: nginx
+Date: Wed, 16 Dec 2026 06:26:56 GMT
+Content-Type: text/html; charset=utf-8
+Content-Length: 21583
+Connection: keep-alive
+X-Frame-Options: SAMEORIGIN
+Strict-Transport-Security: max-age=31536000; includeSubDomains; preload
+
+### wikiquote_parse_properties_seneca_the_younger.json
+# wikiquote_parse_properties_seneca  status=200  time=0.140631s  bytes=182  ctype=application/json; charset=utf-8  url=https://en.wikiquote.org/w/api.php?action=parse&page=Seneca%20the%20Younger&prop=properties&format=json&formatversion=2
+HTTP/1.1 200 OK
+date: Wed, 16 Dec 2026 06:29:26 GMT
+server: mw-api-ext.eqiad.migration-6d5b5b4b89-hx75n
+x-content-type-options: nosniff
+content-security-policy: default-src 'self'; script-src 'none'; object-src 'none'
+x-frame-options: DENY
+content-disposition: inline; filename=api-result.json
+cache-control: private, must-revalidate, max-age=0
+content-type: application/json; charset=utf-8
+content-encoding: gzip
+age: 0
+accept-ranges: bytes
+x-cache: cp1108 miss, cp1108 pass
+x-cache-status: pass
+strict-transport-security: max-age=106384710; includeSubDomains; preload
+vary: Accept-Encoding,X-Subdomain,Treat-as-Untrusted,X-Forwarded-Proto,Cookie,Authorization,User-Agent
+content-length: 182
+

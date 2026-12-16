@@ -1,0 +1,71 @@
+   Compiling richtext-probe v0.1.0 (C:\Users\evanp\AppData\Local\Temp\claude\s\868164101209\scratchpad\richtext-probe)
+    Finished `release` profile [optimized] target(s) in 5.58s
+     Running tests\perf_review.rs (target\release\build\richtext-probe/004407fca39c1fe3\out\perf_review-004407fca39c1fe3.exe)
+
+running 2 tests
+test perf_long_paragraphs ... 
+=== long paragraphs: 23985 words ===  open+first frame 4.0181ms
+keystroke->frame in 500-word paragraph (start ) median 0.521 ms  p95 0.644 ms  max 0.908 ms  (n=40)  rows=Some(41)
+keystroke->frame in 500-word paragraph (middle) median 0.535 ms  p95 0.606 ms  max 0.664 ms  (n=40)  rows=Some(41)
+keystroke->frame in 500-word paragraph (end   ) median 0.467 ms  p95 0.574 ms  max 1.345 ms  (n=40)  rows=Some(41)
+enter split / backspace merge at end of 500-word: 321µs / 297.5µs
+idle frame with caret in 500-word paragraph          median 0.202 ms  p95 0.286 ms  max 0.356 ms  (n=30)
+keystroke->frame in 1,000-word paragraph (start ) median 0.555 ms  p95 0.749 ms  max 1.224 ms  (n=40)  rows=Some(83)
+keystroke->frame in 1,000-word paragraph (middle) median 0.583 ms  p95 0.774 ms  max 1.326 ms  (n=40)  rows=Some(83)
+keystroke->frame in 1,000-word paragraph (end   ) median 0.515 ms  p95 0.566 ms  max 0.648 ms  (n=40)  rows=Some(83)
+enter split / backspace merge at end of 1,000-word: 400.3µs / 327.5µs
+idle frame with caret in 1,000-word paragraph          median 0.202 ms  p95 0.244 ms  max 0.326 ms  (n=30)
+keystroke->frame in 2,000-word paragraph (start ) median 0.620 ms  p95 0.758 ms  max 0.772 ms  (n=40)  rows=Some(160)
+keystroke->frame in 2,000-word paragraph (middle) median 0.632 ms  p95 0.707 ms  max 0.847 ms  (n=40)  rows=Some(160)
+keystroke->frame in 2,000-word paragraph (end   ) median 0.677 ms  p95 0.822 ms  max 0.825 ms  (n=40)  rows=Some(160)
+enter split / backspace merge at end of 2,000-word: 356µs / 327.3µs
+idle frame with caret in 2,000-word paragraph          median 0.176 ms  p95 0.182 ms  max 0.194 ms  (n=30)
+keystroke->frame in 5,000-word paragraph (start ) median 0.847 ms  p95 1.271 ms  max 1.429 ms  (n=40)  rows=Some(404)
+keystroke->frame in 5,000-word paragraph (middle) median 0.794 ms  p95 0.974 ms  max 0.976 ms  (n=40)  rows=Some(404)
+keystroke->frame in 5,000-word paragraph (end   ) median 0.874 ms  p95 1.184 ms  max 1.199 ms  (n=40)  rows=Some(404)
+enter split / backspace merge at end of 5,000-word: 997µs / 505.5µs
+idle frame with caret in 5,000-word paragraph          median 0.186 ms  p95 0.193 ms  max 0.208 ms  (n=30)
+keystroke->frame in 300-line poem paragraph (start ) median 0.266 ms  p95 0.388 ms  max 0.401 ms  (n=40)  rows=Some(300)
+keystroke->frame in 300-line poem paragraph (middle) median 0.239 ms  p95 0.276 ms  max 0.342 ms  (n=40)  rows=Some(300)
+keystroke->frame in 300-line poem paragraph (end   ) median 0.258 ms  p95 0.308 ms  max 0.446 ms  (n=40)  rows=Some(300)
+enter split / backspace merge at end of 300-line poem: 2.1329ms / 906.6µs
+idle frame with caret in 300-line poem paragraph          median 0.138 ms  p95 0.167 ms  max 0.212 ms  (n=30)
+keystroke->frame in 1,500-line code paragraph (start ) median 0.548 ms  p95 0.707 ms  max 2.019 ms  (n=40)  rows=Some(1500)
+keystroke->frame in 1,500-line code paragraph (middle) median 0.572 ms  p95 0.745 ms  max 0.772 ms  (n=40)  rows=Some(1500)
+keystroke->frame in 1,500-line code paragraph (end   ) median 0.571 ms  p95 0.646 ms  max 0.863 ms  (n=40)  rows=Some(1500)
+enter split / backspace merge at end of 1,500-line code: 533.9µs / 678.6µs
+idle frame with caret in 1,500-line code paragraph          median 0.154 ms  p95 0.167 ms  max 0.183 ms  (n=30)
+ok
+test perf_realistic_50k_essay ... 
+=== realistic essay: 50205 words, 480 blocks, 347387 bytes ===
+parse 1.467ms  serialize(clean) 95.1µs  open+first frame 3.8863ms  shaped 6
+idle frame (cached layouts, top of doc)          median 0.148 ms  p95 0.155 ms  max 0.164 ms  (n=60)
+keystroke->frame, 170-word paragraph (mid doc) median 0.488 ms  p95 0.529 ms  max 0.679 ms  (n=120)
+keystroke->frame, end of that paragraph        median 0.500 ms  p95 0.660 ms  max 1.252 ms  (n=60)
+backspace->frame                                median 0.495 ms  p95 0.520 ms  max 0.737 ms  (n=60)
+enter(split)->frame                             median 0.181 ms  p95 0.209 ms  max 0.209 ms  (n=20)
+ctrl+b (pending style)->frame                   median 0.160 ms  p95 0.183 ms  max 0.183 ms  (n=20)
+arrow down/up->frame                            median 0.175 ms  p95 0.181 ms  max 0.311 ms  (n=60)
+resize (new column width every frame)          median 0.319 ms  p95 0.383 ms  max 0.604 ms  (n=40)
+zoom in/out->frame (incl. glyph raster)        median 1.375 ms  p95 1.857 ms  max 1.857 ms  (n=10)
+wheel scroll 78 px/frame (cold blocks)         median 0.195 ms  p95 0.534 ms  max 0.775 ms  (n=300)  shaped 95
+page scroll 880 px/frame (cold blocks)         median 0.874 ms  p95 1.105 ms  max 1.139 ms  (n=60)  shaped 218  last visible Some(325)
+page scroll back (cached layouts)              median 0.192 ms  p95 0.225 ms  max 0.349 ms  (n=60)
+after scrolling 5000 px past the last block: anchor offset 38px, last block placed 1
+cold jump by 80,000 px, no estimates: ONE frame 1.7972ms, shaped 9 blocks, landed at block 311
+cold jump to block 360 (estimate-based):    ONE frame 1.6022ms, shaped 4 blocks
+shape ALL 480 blocks, cache-cold: 85.1414ms = 1.70 us/word; slowest block 589.3µs (240 words)
+     50 words: DirectWrite layout_line  33.800µs (0.68 us/word)  + wrap   8.600µs
+    150 words: DirectWrite layout_line  96.700µs (0.64 us/word)  + wrap  25.900µs
+    300 words: DirectWrite layout_line 186.600µs (0.62 us/word)  + wrap  51.500µs
+   1000 words: DirectWrite layout_line 600.100µs (0.60 us/word)  + wrap 175.900µs
+   2000 words: DirectWrite layout_line   1.170ms (0.59 us/word)  + wrap 337.200µs
+   5000 words: DirectWrite layout_line   2.899ms (0.58 us/word)  + wrap 945.900µs
+idle frame, ~30 layouts held                    median 0.159 ms  p95 0.182 ms  max 0.660 ms  (n=40)
+idle frame, 500 layouts held                  median 0.160 ms  p95 0.261 ms  max 0.361 ms  (n=40)
+snapshot (clone Vec<Block>) 119.4µs; serialize after edits 270.2µs
+ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.27s
+
+exit=0

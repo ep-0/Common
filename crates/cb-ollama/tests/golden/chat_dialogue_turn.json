@@ -1,0 +1,36 @@
+{
+  "model": "qwen3.5:9b",
+  "messages": [
+    {
+      "role": "system",
+      "content": "You are a thinking partner for a writer's commonplace book."
+    },
+    {
+      "role": "user",
+      "content": "Montaigne asks “Que sais-je?”. What is he doubting?"
+    },
+    {
+      "role": "assistant",
+      "content": "Mostly the certainty of his own judgement."
+    },
+    {
+      "role": "user",
+      "content": "Push back on that."
+    }
+  ],
+  "stream": true,
+  "think": false,
+  "options": {
+    "num_ctx": 16384,
+    "num_thread": 8,
+    "temperature": 0.7,
+    "top_p": 0.8,
+    "top_k": 20,
+    "presence_penalty": 1.0,
+    "repeat_last_n": 64,
+    "num_predict": 600
+  },
+  "keep_alive": "15m",
+  "truncate": false,
+  "shift": false
+}

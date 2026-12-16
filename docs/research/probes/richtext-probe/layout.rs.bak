@@ -1,0 +1,292 @@
+//! Per-block text layout on gpui's text system: one `shape_text` call per block at the block's
+//! own font size, wrapped to the column width. Results are cached by (block id, rev, width, zoom).
+
+use std::ops::Range;
+
+use gpui_kit::{
+    Font, FontStyle, FontWeight, Hsla, Pixels, Point, SharedString, StrikethroughStyle, TextRun, UnderlineStyle,
+    Window, WrappedLine, font, hsla, point, px,
+};
+
+use crate::doc::{Affinity, Block, BlockKind, Container, Marks};
+
+#[derive(Clone, Debug)]
+pub struct Palette {
+    pub text: Hsla,
+    pub muted: Hsla,
+    pub link: Hsla,
+    pub selection: Hsla,
+    pub caret: Hsla,
+    pub quote_bar: Hsla,
+    pub code_bg: Hsla,
+    pub rule: Hsla,
+    pub squiggle: Hsla,
+}
+
+impl Default for Palette {
+    fn default() -> Self {
+        // Probe colours; the app reads these from the active theme (Paper/Ink/Sepia/Contrast).
+        Palette {
+            text: hsla(0.08, 0.25, 0.15, 1.),
+            muted: hsla(0.08, 0.1, 0.4, 1.),
+            link: hsla(0.6, 0.6, 0.4, 1.),
+            selection: hsla(0.6, 0.7, 0.8, 0.6),
+            caret: hsla(0.08, 0.3, 0.1, 1.),
+            quote_bar: hsla(0.08, 0.15, 0.75, 1.),
+            code_bg: hsla(0.08, 0.15, 0.93, 1.),
+            rule: hsla(0.08, 0.1, 0.8, 1.),
+            squiggle: hsla(0.0, 0.8, 0.5, 1.),
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Typography {
+    pub body: SharedString,
+    pub mono: SharedString,
+    /// Document zoom (Ctrl+= / Ctrl+-); multiplies every size, so paragraph styles stay in proportion.
+    pub zoom: f32,
+    /// Column width at zoom 1 (about 72 characters of Georgia 17 px).
+    pub measure: f32,
+}
+
+impl Default for Typography {
+    fn default() -> Self {
+        Typography { body: "Georgia".into(), mono: "Cascadia Mono".into(), zoom: 1.0, measure: 680.0 }
+    }
+}
+
+/// Paragraph-style metrics. Sizes are the spec's: Title 32, Heading 1/2/3 = 28/24/20, Normal 17.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Metrics {
+    pub font_size: Pixels,
+    pub line_height: Pixels,
+    pub bold: bool,
+    pub mono: bool,
+    pub space_before: Pixels,
+    pub space_after: Pixels,
+    pub indent: Pixels,
+}
+
+pub const QUOTE_INDENT: f32 = 22.0;
+pub const ITEM_INDENT: f32 = 28.0;
+
+pub fn font_size_for(kind: &BlockKind) -> f32 {
+    match kind {
+        BlockKind::Title => 32.0,
+        BlockKind::Heading(1) => 28.0,
+        BlockKind::Heading(2) => 24.0,
+        BlockKind::Heading(3) => 20.0,
+        BlockKind::Heading(_) => 17.0,
+        BlockKind::Paragraph | BlockKind::Rule => 17.0,
+        BlockKind::Code { .. } => 15.0,
+        BlockKind::Raw => 14.0,
+    }
+}
+
+pub fn metrics(b: &Block, t: &Typography) -> Metrics {
+    let z = t.zoom;
+    let size = font_size_for(&b.kind);
+    let (lh, bold, mono, before, after) = match b.kind {
+        BlockKind::Title => (1.25, true, false, 8.0, 18.0),
+        BlockKind::Heading(1) => (1.3, true, false, 22.0, 8.0),
+        BlockKind::Heading(2) => (1.3, true, false, 18.0, 6.0),
+        BlockKind::Heading(_) => (1.35, true, false, 14.0, 4.0),
+        BlockKind::Paragraph => (1.5, false, false, 0.0, 10.0),
+        BlockKind::Code { .. } | BlockKind::Raw => (1.45, false, true, 4.0, 10.0),
+        BlockKind::Rule => (1.0, false, false, 8.0, 8.0),
+    };
+    let tight_item = b.list_item().is_some_and(|i| i.tight);
+    let after = if tight_item { 3.0 } else { after };
+    let indent: f32 = b
+        .path
+        .iter()
+        .map(|c| match c {
+            Container::Quote { .. } => QUOTE_INDENT,
+            Container::Item(_) => ITEM_INDENT,
+        })
+        .sum();
+    Metrics {
+        font_size: px(size * z),
+        line_height: px((size * lh * z).round()),
+        bold,
+        mono,
+        space_before: px(before * z),
+        space_after: px(after * z),
+        indent: px(indent * z),
+    }
+}
+
+/// Block height without shaping: wrapped-line count from an average advance of 0.5 em. Used to
+/// place unshaped blocks (scroll anchoring across them, the scrollbar); replaced by the real
+/// height once the block is laid out.
+pub fn estimate_height(b: &Block, width: Pixels, t: &Typography) -> Pixels {
+    let m = metrics(b, t);
+    let avail = (width - m.indent).max(px(40.));
+    let per_line = ((avail / (m.font_size * 0.5)).floor() as usize).max(1);
+    let lines: usize = if b.kind == BlockKind::Rule {
+        1
+    } else {
+        b.inline.text.split('\n').map(|l| l.chars().count().div_ceil(per_line).max(1)).sum()
+    };
+    m.space_before + m.line_height * lines + m.space_after
+}
+
+/// One visual row: block-local byte range and its y relative to the text origin.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Row {
+    pub line: usize,
+    pub start: usize,
+    pub end: usize,
+    pub y: Pixels,
+    /// Last row of its hard line (no soft wrap after it).
+    pub last_in_line: bool,
+}
+
+pub struct BlockLayout {
+    pub rev: u64,
+    pub width: Pixels,
+    pub zoom: f32,
+    pub m: Metrics,
+    pub lines: Vec<WrappedLine>,
+    pub line_starts: Vec<usize>,
+    pub rows: Vec<Row>,
+    pub text_height: Pixels,
+    pub height: Pixels,
+    /// Relative to the block's top-left corner in the column.
+    pub text_origin: Point<Pixels>,
+}
+
+pub fn text_runs(b: &Block, m: &Metrics, t: &Typography, p: &Palette) -> Vec<TextRun> {
+    let base_family = if m.mono { t.mono.clone() } else { t.body.clone() };
+    let color = if b.quote_depth() > 0 { p.muted } else { p.text };
+    let mut runs = Vec::new();
+    for (range, style) in b.inline.spans() {
+        let code = style.marks.contains(Marks::CODE);
+        let mut f: Font = font(if code { t.mono.clone() } else { base_family.clone() });
+        if m.bold || style.marks.contains(Marks::BOLD) {
+            f.weight = FontWeight::BOLD;
+        }
+        if style.marks.contains(Marks::ITALIC) {
+            f.style = FontStyle::Italic;
+        }
+        let underline = (style.marks.contains(Marks::UNDERLINE) || style.link.is_some())
+            .then(|| UnderlineStyle { thickness: px(1.), color: None, wavy: false });
+        let strikethrough = style.marks.contains(Marks::STRIKE).then(|| StrikethroughStyle { thickness: px(1.), color: None });
+        runs.push(TextRun {
+            len: range.len(),
+            font: f,
+            color: if style.link.is_some() { p.link } else { color },
+            background_color: if code { Some(p.code_bg) } else { None },
+            underline,
+            strikethrough,
+        });
+    }
+    runs
+}
+
+pub fn layout_block(b: &Block, width: Pixels, t: &Typography, p: &Palette, window: &Window) -> BlockLayout {
+    let m = metrics(b, t);
+    let wrap = (width - m.indent).max(px(40.));
+    let text: SharedString = if b.kind == BlockKind::Rule { SharedString::default() } else { b.inline.text.clone().into() };
+    let runs = text_runs(b, &m, t, p);
+    let lines: Vec<WrappedLine> = window
+        .text_system()
+        .shape_text(text, m.font_size, &runs, Some(wrap), None)
+        .map(|v| v.into_iter().collect())
+        .unwrap_or_default();
+    let lh = m.line_height;
+    let mut line_starts = Vec::with_capacity(lines.len());
+    let mut rows = Vec::new();
+    let mut start = 0;
+    for (li, wl) in lines.iter().enumerate() {
+        line_starts.push(start);
+        let layout = &wl.unwrapped_layout;
+        let mut row_starts = vec![0usize];
+        for wb in wl.wrap_boundaries() {
+            row_starts.push(layout.runs[wb.run_ix].glyphs[wb.glyph_ix].index);
+        }
+        for (k, rs) in row_starts.iter().enumerate() {
+            let re = row_starts.get(k + 1).copied().unwrap_or(wl.len());
+            rows.push(Row { line: li, start: start + rs, end: start + re, y: lh * rows.len(), last_in_line: k + 1 == row_starts.len() });
+        }
+        start += wl.len() + 1;
+    }
+    if rows.is_empty() {
+        rows.push(Row { line: 0, start: 0, end: 0, y: px(0.), last_in_line: true });
+    }
+    let text_height = lh * rows.len();
+    let height = m.space_before + text_height + m.space_after;
+    BlockLayout {
+        rev: b.rev,
+        width,
+        zoom: t.zoom,
+        m,
+        lines,
+        line_starts,
+        rows,
+        text_height,
+        height,
+        text_origin: point(m.indent, m.space_before),
+    }
+}
+
+impl BlockLayout {
+    pub fn matches(&self, b: &Block, width: Pixels, zoom: f32) -> bool {
+        self.rev == b.rev && self.width == width && self.zoom == zoom
+    }
+
+    /// The row a caret at `offset` is drawn on.
+    pub fn row_for(&self, offset: usize, affinity: Affinity) -> usize {
+        for (i, r) in self.rows.iter().enumerate() {
+            if offset >= r.start && offset <= r.end {
+                let next_same_line = self.rows.get(i + 1).is_some_and(|n| n.line == r.line && n.start == offset);
+                if offset == r.end && next_same_line && affinity == Affinity::Downstream {
+                    continue;
+                }
+                return i;
+            }
+        }
+        self.rows.len() - 1
+    }
+
+    /// x of `offset` within `row`, relative to the text origin.
+    pub fn x_for(&self, row: usize, offset: usize) -> Pixels {
+        let r = &self.rows[row];
+        let Some(wl) = self.lines.get(r.line) else { return px(0.) };
+        let ls = self.line_starts[r.line];
+        let ul = &wl.unwrapped_layout;
+        ul.x_for_index(offset.clamp(r.start, r.end) - ls) - ul.x_for_index(r.start - ls)
+    }
+
+    /// Caret position (top of its row) relative to the text origin.
+    pub fn position(&self, offset: usize, affinity: Affinity) -> Point<Pixels> {
+        let row = self.row_for(offset, affinity);
+        point(self.x_for(row, offset), self.rows[row].y)
+    }
+
+    /// Offset nearest to `x` on `row` (x relative to the text origin).
+    pub fn offset_at(&self, row: usize, x: Pixels) -> (usize, Affinity) {
+        let r = &self.rows[row];
+        let Some(wl) = self.lines.get(r.line) else { return (0, Affinity::Downstream) };
+        let ls = self.line_starts[r.line];
+        let ul = &wl.unwrapped_layout;
+        let base = ul.x_for_index(r.start - ls);
+        let local = ul.closest_index_for_x(base + x.max(px(0.))) + ls;
+        let off = local.clamp(r.start, r.end);
+        // At a soft wrap the end of this row is the start of the next one; keep the caret here.
+        let aff = if off == r.end && !r.last_in_line { Affinity::Upstream } else { Affinity::Downstream };
+        (off, aff)
+    }
+
+    /// Hit-test a point relative to the text origin.
+    pub fn hit(&self, p: Point<Pixels>) -> (usize, Affinity) {
+        let lh = self.m.line_height;
+        let row = if p.y < px(0.) { 0 } else { ((p.y / lh) as usize).min(self.rows.len() - 1) };
+        self.offset_at(row, p.x)
+    }
+
+    pub fn row_range(&self, row: usize) -> Range<usize> {
+        self.rows[row].start..self.rows[row].end
+    }
+}

@@ -1,0 +1,20 @@
+[package]
+name = "cb-spell"
+description = "Spell checker (spellbook) with a paragraph cache"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+spellbook = { workspace = true }
+thiserror = { workspace = true }
+regex = { workspace = true }
+unicode-segmentation = { workspace = true }
+xxhash-rust = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }

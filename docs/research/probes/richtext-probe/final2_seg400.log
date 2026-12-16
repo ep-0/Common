@@ -1,0 +1,4 @@
+thread 'segmented_layout_matches_whole_line_layout' (23676) panicked at tests\view.rs:506:9:
+assertion `left == right` failed: round 159: fresh segmented rows differ from whole-line rows
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 9 filtered out; finished in 25.65s
+exit=0

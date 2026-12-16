@@ -1,0 +1,22 @@
+[package]
+name = "cb-text"
+description = "Pure text logic shared by core and UI: capture grammar, query language, citation keys, Markdown helpers, tokenization"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+cb-types = { workspace = true }
+jiff = { workspace = true }
+uuid = { workspace = true }
+regex = { workspace = true }
+pulldown-cmark = { workspace = true }
+unicode-segmentation = { workspace = true }
+unicode-normalization = { workspace = true }
+
+[dev-dependencies]
+proptest = { workspace = true }

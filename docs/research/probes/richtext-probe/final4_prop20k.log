@@ -1,0 +1,9 @@
+    Finished `release` profile [optimized] target(s) in 6.20s
+
+running 2 tests
+test inline_round_trip ... ok
+test block_sequence_round_trip ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.05s
+
+exit=0

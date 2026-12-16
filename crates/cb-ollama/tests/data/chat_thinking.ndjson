@@ -1,0 +1,9 @@
+{"model":"qwen3.5:9b","created_at":"2026-12-16T01:41:55.6635978Z","message":{"role":"assistant","content":"","thinking":"The user quotes"},"done":false}
+{"model":"qwen3.5:9b","created_at":"2026-12-16T01:41:55.6935978Z","message":{"role":"assistant","content":"","thinking":" Montaigne — “Que sais-je?”"},"done":false}
+{"model":"qwen3.5:9b","created_at":"2026-12-16T01:41:55.7235978Z","message":{"role":"assistant","content":"","thinking":" café, naïve, 日本語, 🙂."},"done":false}
+{"model":"qwen3.5:9b","created_at":"2026-12-16T01:41:55.7535978Z","message":{"role":"assistant","content":"","thinking":"\nEscaped: \"quoted\", é, 😀, tab\tend."},"done":false}
+{"model":"qwen3.5:9b","created_at":"2026-12-16T01:41:55.7835978Z","message":{"role":"assistant","content":"Montaigne’s"},"done":false}
+{"model":"qwen3.5:9b","created_at":"2026-12-16T01:41:55.8135978Z","message":{"role":"assistant","content":" question—"},"done":false}
+{"model":"qwen3.5:9b","created_at":"2026-12-16T01:41:55.8435978Z","message":{"role":"assistant","content":" “What do I know?” 🤔"},"done":false}
+{"model":"qwen3.5:9b","created_at":"2026-12-16T01:41:55.8735978Z","message":{"role":"assistant","content":"\n\nΣοφία."},"done":false}
+{"model":"qwen3.5:9b","created_at":"2026-12-16T01:41:57.7590378Z","message":{"role":"assistant","content":""},"done":true,"done_reason":"stop","total_duration":2095440800,"load_duration":5708100,"prompt_eval_count":16,"prompt_eval_cached_count":12,"prompt_eval_duration":334165000,"eval_count":120,"eval_duration":1701373000}

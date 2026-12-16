@@ -1,0 +1,9 @@
+[package]
+name = "cfhtml"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+publish = false
+description = "Pure encode/decode of the Windows CF_HTML (\"HTML Format\") clipboard payload. No Win32 calls."
+
+[dependencies]

@@ -1,0 +1,4 @@
+# Embedded verbatim with include_str!: never convert line endings.
+*.aff -text
+*.dic -text
+LICENSE -text

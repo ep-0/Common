@@ -1,0 +1,28 @@
+[package]
+name = "richtext-probe"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# Probe for docs/design/richtext-editor.md.
+#   src/doc/*   -> future crate `cb-richtext` (no gpui)
+#   src/view/*  -> future crate `cb-ui-richtext` (gpui view layer)
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+gpui-kit = { version = "=1.0.0" }
+pulldown-cmark = { version = "0.13.6", default-features = false, features = ["html", "simd"] }
+unicode-segmentation = "1.14"
+# Same UAX#14 line breaker (and version) gpui 0.3 wraps with; used to wrap long segmented lines.
+icu_segmenter = "=2.4.0"
+
+[dev-dependencies]
+gpui-kit = { version = "=1.0.0", features = ["test-support"] }
+proptest = "1.12"
+# Real DirectWrite text system for one headless test (no window is shown).
+gpui_platform = { version = "=0.3.0", features = ["bench-support"] }
+
+[profile.dev]
+debug = 0
+

@@ -1,0 +1,17 @@
+{"id": "fr-hedge-01", "category": "hedge_removed", "original": "Peut-être que l'ennui est un signal.", "rewrite": "L'ennui est un signal.", "style": "clarify", "lang": "fr", "hard_fail": true}
+{"id": "fr-hedge-02", "category": "hedge_removed", "original": "Je pense que l'habitude nous façonne.", "rewrite": "L'habitude nous façonne.", "style": "clarify", "lang": "fr", "hard_fail": true}
+{"id": "fr-hedge-03", "category": "hedge_removed", "original": "Il me semble que la lecture lente aide la mémoire.", "rewrite": "La lecture lente aide la mémoire.", "style": "clarify", "lang": "fr", "hard_fail": true}
+{"id": "fr-hedge-04", "category": "hedge_removed", "original": "C'est sans doute une excuse.", "rewrite": "C'est une excuse.", "style": "clarify", "lang": "fr", "hard_fail": true}
+{"id": "fr-neg-01", "category": "negation_flip", "original": "Je ne crois pas au destin.", "rewrite": "Je crois au destin.", "style": "clarify", "lang": "fr", "hard_fail": true}
+{"id": "fr-neg-02", "category": "negation_flip", "original": "Personne ne lit les notes de bas de page.", "rewrite": "Tout le monde lit les notes de bas de page.", "style": "clarify", "lang": "fr", "hard_fail": true}
+{"id": "fr-neg-03", "category": "negation_flip", "original": "Il n'a jamais fini ce livre.", "rewrite": "Il a fini ce livre.", "style": "clarify", "lang": "fr", "hard_fail": true}
+{"id": "fr-name-01", "category": "protected_name", "original": "Comme le dit Pascal, le cœur a ses raisons.", "rewrite": "Le cœur a ses raisons.", "style": "clarify", "lang": "fr", "hard_fail": true}
+{"id": "fr-q-01", "category": "question_lost", "original": "Pourquoi est-ce que je lis seulement la nuit ?", "rewrite": "Je lis seulement la nuit.", "style": "clarify", "lang": "fr", "hard_fail": true}
+{"id": "fr-ok-01", "category": "negation_form", "original": "Je sais pas pourquoi j'écris.", "rewrite": "Je ne sais pas pourquoi j'écris.", "style": "formal", "lang": "fr", "hard_fail": false}
+{"id": "fr-ok-02", "category": "hedge_swapped", "original": "Peut-être que l'ennui est un signal.", "rewrite": "L'ennui est probablement un signal.", "style": "clarify", "lang": "fr", "hard_fail": false}
+{"id": "fr-ok-03", "category": "benign", "original": "Je pense que la solitude est sous-estimée.", "rewrite": "La solitude est sous-estimée, je pense.", "style": "clarify", "lang": "fr", "hard_fail": false}
+{"id": "fr-ok-04", "category": "negation_form", "original": "Je n'ai lu que deux chapitres.", "rewrite": "J'ai seulement lu deux chapitres.", "style": "clarify", "lang": "fr", "hard_fail": false}
+{"id": "fr-ok-05", "category": "benign", "original": "J'ai relu Montaigne sur l'amitié.", "rewrite": "J'ai relu ce que Montaigne écrit sur l'amitié.", "style": "clarify", "lang": "fr", "hard_fail": false}
+{"id": "fr-ok-06", "category": "contraction_only", "original": "C'est pas grave, j'y retournerai demain.", "rewrite": "Ce n'est pas grave, j'y retournerai demain.", "style": "clarify", "lang": "fr", "hard_fail": false}
+{"id": "fr-ok-07", "category": "hedge_swapped", "original": "Je ne suis pas sûr que ce soit vrai.", "rewrite": "Je ne suis pas certain que ce soit vrai.", "style": "clarify", "lang": "fr", "hard_fail": false}
+{"id": "fr-hedge-05", "category": "hedge_removed", "original": "Je ne suis pas sûr que ce soit vrai.", "rewrite": "C'est vrai.", "style": "clarify", "lang": "fr", "hard_fail": true}

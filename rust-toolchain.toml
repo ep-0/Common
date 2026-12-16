@@ -1,0 +1,6 @@
+[toolchain]
+# 1.99.1 fails to build gpui-kit (DESIGN §3.3); the whole workspace uses one toolchain.
+channel = "1.100.1"
+components = ["rustfmt", "clippy"]
+targets = ["x86_64-pc-windows-msvc"]
+profile = "minimal"

@@ -1,0 +1,5 @@
+{"timestamp":"2026-12-16T00:00:00Z","page":1,"pageSize":5,"query":"stoicism virtue","total":25,"results":[
+{"id":"0a1b2c3d4e5f60718293a4b5c6d7e8f9","created_date":"2016-01-01T00:00:00Z","bibjson":{"title":"S&eacute;n&egrave;que, le sto&iuml;cisme et la monarchie absolue dans le De clementia","author":[{"name":"G. Salamon","affiliation":"Synthetic affiliation"}],"year":"2011","month":"1","abstract":"A synthetic abstract in place of the recorded one.","identifier":[{"type":"doi","id":"10.4000/aitia.161"},{"type":"eissn","id":"0000-0000"}],"link":[{"type":"fulltext","url":"https://journals.openedition.org/aitia/161","content_type":"HTML"}],"journal":{"title":"Aitia","publisher":"ENS Editions","language":["FR"]},"keywords":["Seneca","Stoicism"]}},
+{"id":"ffeeddccbbaa99887766554433221100","bibjson":{"title":"Synthetic: Virtue in Late Stoicism","author":[{"name":"B. Example"}],"year":2018,"identifier":[{"type":"pissn","id":"0000-0000"}],"link":[],"journal":{"title":"Synthetic Studies"}}},
+{"id":"no-bibjson"}
+]}

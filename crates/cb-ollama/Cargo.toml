@@ -1,0 +1,27 @@
+[package]
+name = "cb-ollama"
+description = "Ollama HTTP client: wire types, NDJSON streaming, pull progress, embeddings"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+reqwest = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+futures = { workspace = true }
+tokio = { workspace = true }
+tokio-util = { workspace = true }
+thiserror = { workspace = true }
+tracing = { workspace = true }
+jiff = { workspace = true }
+arc-swap = { workspace = true }
+bytes = { workspace = true }
+
+[dev-dependencies]
+cb-testkit = { workspace = true }
+tokio = { workspace = true, features = ["test-util"] }

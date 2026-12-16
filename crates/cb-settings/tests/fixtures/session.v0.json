@@ -1,0 +1,12 @@
+{
+  "tabs": [
+    { "kind": "essay", "target": "C:\\Users\\me\\Documents\\Common Book\\draft.md", "caret": 120, "scroll_y": 300.5 },
+    { "kind": "settings", "target": "", "caret": 0, "scroll_y": 0.0 }
+  ],
+  "active": 1,
+  "closed_stack": [],
+  "panel_sizes": [240.0, 720.0, 320.0],
+  "library_visible": true,
+  "margin_visible": false,
+  "margin_segment": "book"
+}

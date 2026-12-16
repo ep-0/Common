@@ -1,0 +1,12 @@
+    Finished `test` profile [unoptimized] target(s) in 1.50s
+     Running tests\edit_sequences.rs (target\debug\build\richtext-probe/62669f517046fcc5\out\edit_sequences-62669f517046fcc5.exe)
+
+running 2 tests
+test citation_atoms_match_the_apps_citation_scanner ... ok
+test random_edit_sequences_keep_model_file_and_history_consistent has been running for over 60 seconds
+120000 commands over 3000 seeds in 66.5515485s
+test random_edit_sequences_keep_model_file_and_history_consistent ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 66.55s
+
+exit=0

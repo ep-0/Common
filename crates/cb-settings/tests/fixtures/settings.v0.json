@@ -1,0 +1,89 @@
+{
+  "version": 0,
+  "library_dir": "C:\\Users\\me\\Documents\\Common Book",
+  "models": {
+    "ollama_url": null,
+    "ollama_exe": null,
+    "allow_spawn": true,
+    "primary": {
+      "name": "qwen3.5:9b",
+      "lane": "gpu",
+      "num_ctx": 12288,
+      "num_gpu": null,
+      "num_thread": 8,
+      "keep_alive": "15m",
+      "family": "qwen35"
+    },
+    "fast": {
+      "name": "qwen3.5:4b",
+      "lane": "cpu",
+      "num_ctx": 8192,
+      "num_gpu": 0,
+      "num_thread": 8,
+      "keep_alive": "10m",
+      "family": "qwen35"
+    },
+    "embedding": {
+      "name": "qwen3-embedding:0.6b",
+      "dims": 512,
+      "num_ctx": 2048,
+      "num_thread": 4,
+      "keep_alive": "30m"
+    },
+    "deep": null,
+    "primary_calibration": {
+      "model": "qwen3.5:9b",
+      "num_ctx": 16384,
+      "decode_tok_s": 33.5,
+      "on_gpu_ratio": 0.837,
+      "measured_at": "2026-12-01T10:00:00Z"
+    },
+    "single_gpu_lane": true,
+    "pause_cpu_lane_during_dialogue": true,
+    "gpu_for_background": "auto",
+    "gpu_reservation_secs": 120,
+    "analyze_strategy": "auto",
+    "primary_min_decode_tok_s": 25.0,
+    "dialogue_on_fast": false
+  },
+  "network": {
+    "offline": false,
+    "sources": {
+      "open_alex": { "enabled": true },
+      "sep": { "enabled": false }
+    },
+    "semantic_query_policy": "generated_only",
+    "max_requests_per_entry": 8,
+    "openalex_reserve_frac": 0.2,
+    "instant_wikipedia": false,
+    "polite_email": null
+  },
+  "enrichment": {
+    "auto_enrich": true,
+    "verify": "borderline",
+    "annotate": "off",
+    "default_style": "clarify",
+    "headline_refined_when_ok": true,
+    "suggestions_while_writing": true,
+    "max_llm_calls_per_entry": 6,
+    "paused": false
+  },
+  "editor": {
+    "font_family": "Georgia",
+    "font_size": 19.0,
+    "measure_chars": 72,
+    "autosave": true,
+    "autosave_idle_ms": 1500,
+    "autosave_max_ms": 10000,
+    "spellcheck": true,
+    "language": "en_US"
+  },
+  "ui": {
+    "theme": "sepia",
+    "ui_scale": 1.0,
+    "reduce_motion": false,
+    "caret_blink": true
+  },
+  "first_run_done": true,
+  "consent_version": 1
+}

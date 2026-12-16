@@ -1,0 +1,26 @@
+[package]
+name = "cb-docs"
+description = "Library files, recovery journal, citations and export"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+cb-types = { workspace = true }
+cb-text = { workspace = true }
+cb-settings = { workspace = true }
+thiserror = { workspace = true }
+tracing = { workspace = true }
+jiff = { workspace = true }
+pulldown-cmark = { workspace = true }
+comrak = { workspace = true }
+docx-rs = { workspace = true }
+xxhash-rust = { workspace = true }
+windows-sys = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }

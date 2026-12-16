@@ -1,0 +1,5 @@
+{"totalHits":167917,"limit":5,"offset":0,"scrollId":null,"results":[
+{"id":334119,"title":"Virtue ethics and social psychology","authors":[{"name":"Lunt, P."}],"yearPublished":2005,"abstract":"<p>A synthetic abstract standing in for the recorded one; it is about virtue ethics and social psychology.</p>","doi":null,"downloadUrl":"https://core.ac.uk/download/334119.pdf","links":[{"type":"download","url":"https://core.ac.uk/download/334119.pdf"},{"type":"display","url":"https://core.ac.uk/works/334119"}],"citationCount":0,"publisher":"Brunel University Research Archive","journals":[],"dataProviders":[{"id":1,"name":"Brunel University Research Archive","url":"https://api.core.ac.uk/v3/data-providers/1"}],"documentType":"research"},
+{"id":"2","title":"Synthetic: The Stoic sage","authors":[{"name":"Example, A."},{"name":"Example, A."}],"yearPublished":"2019","abstract":null,"doi":"https://doi.org/10.5555/core.0002","downloadUrl":"","links":[],"citationCount":3,"journals":[{"title":"Synthetic Journal","identifiers":["issn:0000-0000"]}]},
+{"id":3,"title":"   ","authors":[]}
+]}

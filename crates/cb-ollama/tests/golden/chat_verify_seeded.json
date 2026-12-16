@@ -1,0 +1,33 @@
+{
+  "model": "qwen3.5:4b",
+  "messages": [
+    {
+      "role": "system",
+      "content": "Classify the note and suggest at most 5 tags. Answer with JSON only."
+    },
+    {
+      "role": "user",
+      "content": "“The unexamined life is not worth living.”"
+    }
+  ],
+  "stream": true,
+  "think": false,
+  "format": "json",
+  "options": {
+    "num_ctx": 8192,
+    "num_gpu": 0,
+    "num_thread": 8,
+    "temperature": 0.0,
+    "top_p": 1.0,
+    "top_k": 1,
+    "presence_penalty": 0.0,
+    "seed": 7,
+    "num_predict": 200,
+    "stop": [
+      "\n\n\n"
+    ]
+  },
+  "keep_alive": "10m",
+  "truncate": false,
+  "shift": false
+}

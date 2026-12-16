@@ -1,0 +1,22 @@
+[package]
+name = "cb-settings"
+description = "AppDirs, SettingsStore with versioned migrations, DPAPI secrets, user agent and fsx atomic writes"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+cb-types = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tracing = { workspace = true }
+directories = { workspace = true }
+windows-sys = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }

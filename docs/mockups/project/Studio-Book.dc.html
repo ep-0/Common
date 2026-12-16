@@ -1,0 +1,322 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Studio — Common Book</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&amp;family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;1,8..60,400&amp;display=swap">
+<style>
+body{margin:0;background:#0C0D10;-webkit-font-smoothing:antialiased}
+*{box-sizing:border-box}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:default}
+input::placeholder{color:#8C8C96;opacity:1}
+.i{flex:none;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+.i *{vector-effect:non-scaling-stroke}
+.kbd{font:500 11px/16px Inter,sans-serif;color:#8C8C96;border:1px solid #26272D;border-radius:4px;padding:0 5px;background:#141519;white-space:nowrap}
+.nav{display:flex;align-items:center;gap:10px;height:30px;padding:0 10px;border-radius:6px;color:#B4B4BD;text-decoration:none;font-size:13px}
+.sub{display:flex;align-items:center;gap:8px;height:28px;padding:0 10px 0 36px;border-radius:6px;color:#A6A6B0;text-decoration:none;font-size:13px;white-space:nowrap}
+.ib{width:28px;height:28px;display:inline-flex;align-items:center;justify-content:center;border-radius:6px;color:#9A9AA4}
+.tag{font-size:11.5px;line-height:20px;color:#A6A6B0;background:#1A1B20;border-radius:5px;padding:0 7px;white-space:nowrap}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.grp{padding:18px 20px 6px 20px;font-size:12px;line-height:16px;font-weight:500;color:#8C8C96}
+.row{display:flex;align-items:center;gap:12px;height:44px;margin:0 8px;padding:0 12px;border-radius:7px;color:#D4D4DA;text-decoration:none}
+.row .t{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:13.5px}
+.row .d{flex:none;font-size:12px;color:#8C8C96;font-variant-numeric:tabular-nums}
+.q{font-family:'Source Serif 4',Georgia,serif;font-style:italic;font-size:15px;color:#DCDCE1}
+.by{color:#8C8C96;font-size:12.5px}
+.lbl{font-size:12px;line-height:16px;font-weight:500;color:#9A9AA4}
+.src{display:block;text-decoration:none}
+.src .st{display:block;font-size:13px;line-height:19px;font-weight:500;color:#ECECEF;text-wrap:pretty}
+.src .sm{display:block;margin-top:2px;font-size:12px;line-height:18px;color:#8C8C96}
+.rel{display:flex;align-items:flex-start;gap:10px;padding:5px 0;text-decoration:none;color:#D4D4DA;font-size:12.5px;line-height:19px}
+.rel .i{margin-top:2.5px;color:#8C8C96}
+.rel span{text-wrap:pretty}
+</style>
+</helmet>
+<div style="min-height: 100vh; height: 100vh; display: flex; background: #0C0D10; color: #ECECEF; font-family: Inter, 'Segoe UI', sans-serif; font-size: 13px; overflow: hidden">
+
+  <!-- Sidebar (shared spec: identical on every screen; only the active destination expands) -->
+  <nav aria-label="Library" style="width: 240px; flex: none; display: flex; flex-direction: column; min-height: 0">
+    <div style="height: 40px; flex: none; display: flex; align-items: center; gap: 8px; padding: 0 8px 0 16px">
+      <div style="width: 20px; height: 20px; border-radius: 5px; background: #5E5CE6; display: flex; align-items: center; justify-content: center; color: #FFFFFF">
+        <svg class="i" width="12" height="12" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 4h6a4 4 0 0 1 4 4v13a3 3 0 0 0-3-3H2z"/><path d="M22 4h-6a4 4 0 0 0-4 4v13a3 3 0 0 1 3-3h7z"/></svg>
+      </div>
+      <span style="font-weight: 600; font-size: 13px; letter-spacing: -0.005em">Common Book</span>
+      <svg class="i" width="14" height="14" viewBox="0 0 24 24" aria-hidden="true" style="color: #8C8C96"><path d="m6 9 6 6 6-6"/></svg>
+      <button class="ib" aria-label="Collapse sidebar" style="margin-left: auto">
+        <svg class="i" width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/></svg>
+      </button>
+    </div>
+
+    <div style="padding: 6px 8px 0 8px">
+      <label for="cmd" class="sr">Search or run a command</label>
+      <div style="height: 32px; display: flex; align-items: center; gap: 6px; padding: 0 5px 0 9px; background: #131418; border: 1px solid #202127; border-radius: 7px">
+        <svg class="i" width="13" height="13" viewBox="0 0 24 24" aria-hidden="true" style="color: #8C8C96"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+        <input id="cmd" type="text" placeholder="Search or run a command…" style="flex: 1; min-width: 0; padding: 0; background: transparent; border: 0; outline: none; color: #ECECEF; font: 11.5px Inter, sans-serif; letter-spacing: -0.015em">
+        <span class="kbd" style="flex: none; font-size: 11px; padding: 0 4px">Ctrl P</span>
+      </div>
+    </div>
+
+    <div style="padding: 8px 8px 0 8px">
+      <a href="#" class="nav">
+        <svg class="i" width="16" height="16" viewBox="0 0 24 24" aria-hidden="true" style="color: #A5A3FF"><path d="M12 5v14"/><path d="M5 12h14"/></svg>
+        Capture a thought
+        <span class="kbd" style="margin-left: auto">Ctrl J</span>
+      </a>
+    </div>
+
+    <div style="flex: 1; min-height: 0; overflow: hidden; padding: 18px 8px 12px 8px; display: flex; flex-direction: column; gap: 2px">
+      <a href="#" class="nav">
+        <svg class="i" width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5Z"/><path d="M14 2v6h6"/><path d="M16 13H8"/><path d="M16 17H8"/></svg>
+        Essays
+      </a>
+      <a href="#" class="nav" style="color: #F2F2F4; font-weight: 500">
+        <svg class="i" width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 4h6a4 4 0 0 1 4 4v13a3 3 0 0 0-3-3H2z"/><path d="M22 4h-6a4 4 0 0 0-4 4v13a3 3 0 0 1 3-3h7z"/></svg>
+        Common Book
+      </a>
+      <div role="group" aria-label="Common Book views" style="display: flex; flex-direction: column; gap: 1px; margin: 0 0 6px 0">
+        <a href="#" class="sub" aria-current="page" style="background: #1A1B20; color: #F2F2F4">All notes</a>
+        <a href="#" class="sub">Inbox<span style="margin-left: auto; width: 6px; height: 6px; border-radius: 50%; background: #7B79FF"></span><span class="sr">(new items)</span></a>
+        <a href="#" class="sub">Quotes</a>
+        <a href="#" class="sub">Thoughts</a>
+        <a href="#" class="sub">Questions</a>
+        <a href="#" class="sub" aria-expanded="false">Folios<svg class="i" width="13" height="13" viewBox="0 0 24 24" aria-hidden="true" style="margin-left: auto; color: #8C8C96"><path d="m9 18 6-6-6-6"/></svg></a>
+      </div>
+      <a href="#" class="nav">
+        <svg class="i" width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 9a2 2 0 0 1-2 2H6l-4 4V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2z"/><path d="M18 9h2a2 2 0 0 1 2 2v11l-4-4h-6a2 2 0 0 1-2-2v-1"/></svg>
+        Dialogues
+      </a>
+    </div>
+
+    <div style="height: 28px; flex: none; display: flex; align-items: center; gap: 6px; padding: 0 8px">
+      <button aria-label="Model qwen3.5:9b, ready" style="height: 24px; display: flex; align-items: center; gap: 8px; padding: 0 8px 0 10px; border-radius: 6px; font-size: 12px; color: #B4B4BD">
+        <span style="width: 6px; height: 6px; border-radius: 50%; background: #3FB984"></span>
+        <span>qwen3.5:9b <span style="color: #8C8C96">· ready</span></span>
+      </button>
+      <button class="ib" aria-label="Settings" style="margin-left: auto; width: 26px; height: 26px">
+        <svg class="i" width="15" height="15" viewBox="0 0 24 24" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>
+      </button>
+    </div>
+  </nav>
+
+  <div style="flex: 1; min-width: 0; display: flex; flex-direction: column">
+
+    <!-- Title strip: open tabs (same set on every screen) + caption buttons -->
+    <div style="height: 40px; flex: none; display: flex; align-items: center; gap: 2px">
+      <div role="tablist" aria-label="Open tabs" style="display: flex; align-items: center; gap: 2px">
+        <button role="tab" aria-selected="false" style="height: 28px; display: flex; align-items: center; gap: 8px; padding: 0 10px; border-radius: 7px; color: #9A9AA4; font-size: 12.5px">
+          <svg class="i" width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5Z"/><path d="M14 2v6h6"/></svg>
+          On Idleness
+        </button>
+        <button role="tab" aria-selected="true" style="height: 28px; display: flex; align-items: center; gap: 8px; padding: 0 8px 0 10px; border-radius: 7px; background: #1A1B20; color: #ECECEF; font-size: 12.5px; font-weight: 500">
+          <svg class="i" width="14" height="14" viewBox="0 0 24 24" aria-hidden="true" style="color: #A6A6B0"><path d="M2 4h6a4 4 0 0 1 4 4v13a3 3 0 0 0-3-3H2z"/><path d="M22 4h-6a4 4 0 0 0-4 4v13a3 3 0 0 1 3-3h7z"/></svg>
+          Common Book
+          <svg class="i" width="12" height="12" viewBox="0 0 24 24" aria-hidden="true" style="color: #8C8C96; margin-left: 4px"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+        </button>
+        <button role="tab" aria-selected="false" style="height: 28px; display: flex; align-items: center; gap: 8px; padding: 0 10px; border-radius: 7px; color: #9A9AA4; font-size: 12.5px">
+          <svg class="i" width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 9a2 2 0 0 1-2 2H6l-4 4V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2z"/><path d="M18 9h2a2 2 0 0 1 2 2v11l-4-4h-6a2 2 0 0 1-2-2v-1"/></svg>
+          On boredom
+        </button>
+        <button class="ib" aria-label="New tab" style="width: 26px; height: 26px">
+          <svg class="i" width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14"/><path d="M5 12h14"/></svg>
+        </button>
+      </div>
+      <div style="margin-left: auto; display: flex; align-self: stretch">
+        <button aria-label="Minimize" style="width: 46px; display: flex; align-items: center; justify-content: center; color: #B4B4BD"><svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M0 5.5h10" stroke="currentColor" stroke-width="1"/></svg></button>
+        <button aria-label="Maximize" style="width: 46px; display: flex; align-items: center; justify-content: center; color: #B4B4BD"><svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><rect x="0.5" y="0.5" width="9" height="9" rx="1.5" fill="none" stroke="currentColor" stroke-width="1"/></svg></button>
+        <button aria-label="Close window" style="width: 46px; display: flex; align-items: center; justify-content: center; color: #B4B4BD"><svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M0.5 0.5l9 9M9.5 0.5l-9 9" stroke="currentColor" stroke-width="1"/></svg></button>
+      </div>
+    </div>
+
+    <!-- Content panel -->
+    <div style="flex: 1; min-height: 0; display: flex; margin-right: 8px; background: #131418; border: 1px solid #1F2026; border-radius: 10px; overflow: hidden">
+
+      <main style="flex: 1; min-width: 0; display: flex; flex-direction: column">
+        <header style="height: 44px; flex: none; display: flex; align-items: center; gap: 8px; padding: 0 10px 0 20px; border-bottom: 1px solid #1F2026">
+          <a href="#" style="color: #9A9AA4; text-decoration: none; font-size: 13px">Common Book</a>
+          <svg class="i" width="12" height="12" viewBox="0 0 24 24" aria-hidden="true" style="color: #6E6E78"><path d="m9 18 6-6-6-6"/></svg>
+          <span style="font-size: 13px; font-weight: 500; color: #ECECEF">All notes</span>
+          <div style="margin-left: auto; display: flex; align-items: center; gap: 2px">
+            <label for="q" class="sr">Search or filter notes</label>
+            <div style="width: 300px; height: 30px; margin-right: 6px; display: flex; align-items: center; gap: 8px; padding: 0 10px; background: #17181C; border: 1px solid #24252B; border-radius: 7px">
+              <svg class="i" width="14" height="14" viewBox="0 0 24 24" aria-hidden="true" style="color: #8C8C96"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+              <input id="q" type="text" placeholder="Search or filter notes…" style="flex: 1; min-width: 0; padding: 0; background: transparent; border: 0; outline: none; color: #ECECEF; font: 12.5px Inter, sans-serif">
+            </div>
+            <button aria-haspopup="menu" aria-label="View: List" style="height: 28px; display: flex; align-items: center; gap: 6px; padding: 0 8px; border-radius: 6px; color: #B4B4BD; font-size: 12.5px">
+              <svg class="i" width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6h13"/><path d="M8 12h13"/><path d="M8 18h13"/><path d="M3 6h.01"/><path d="M3 12h.01"/><path d="M3 18h.01"/></svg>
+              List
+              <svg class="i" width="12" height="12" viewBox="0 0 24 24" aria-hidden="true" style="color: #8C8C96"><path d="m6 9 6 6 6-6"/></svg>
+            </button>
+            <button aria-haspopup="menu" aria-label="Sort: Newest first" style="height: 28px; display: flex; align-items: center; gap: 6px; padding: 0 8px; border-radius: 6px; color: #B4B4BD; font-size: 12.5px">
+              <svg class="i" width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><path d="m21 16-4 4-4-4"/><path d="M17 20V4"/><path d="m3 8 4-4 4 4"/><path d="M7 4v16"/></svg>
+              Newest
+            </button>
+          </div>
+        </header>
+
+        <!-- List: one line per note; details appear in the panel on selection -->
+        <section aria-label="Notes" style="flex: 1; min-height: 0; overflow: hidden; padding: 2px 0 12px 0">
+          <div class="grp">Today</div>
+          <a href="#" class="row" aria-current="true" style="position: relative; background: #1D1D31">
+            <span aria-hidden="true" style="position: absolute; left: 0; top: 14px; width: 3px; height: 16px; border-radius: 2px; background: #7B79FF"></span>
+            <svg class="i" width="15" height="15" viewBox="0 0 24 24" aria-hidden="true" style="color: #A6A6B0"><path d="M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5"/><path d="M9 18h6"/><path d="M10 22h4"/></svg>
+            <span class="t" style="color: #F2F2F4">Perhaps we procrastinate not out of laziness but out of fear that the finished work won’t match the version in our heads.</span>
+            <span class="d" style="color: #9A9AA4">2m ago</span>
+          </a>
+          <a href="#" class="row">
+            <svg class="i" width="15" height="15" viewBox="0 0 24 24" aria-hidden="true" style="color: #8C8C96"><path d="M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5"/><path d="M9 18h6"/><path d="M10 22h4"/></svg>
+            <span class="t">Idleness isn’t the absence of work; it is attention that hasn’t been scheduled.</span>
+            <span class="d">3h ago</span>
+          </a>
+
+          <div class="grp">This week</div>
+          <a href="#" class="row">
+            <svg class="i" width="15" height="15" viewBox="0 0 24 24" aria-hidden="true" style="color: #8C8C96"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 0 1 4.9.7c0 1.7-2.4 2.2-2.4 3.6"/><path d="M12 17h.01"/></svg>
+            <span class="t">Is boredom a precondition for original thought?</span>
+            <span class="d">Yesterday</span>
+          </a>
+          <a href="#" class="row">
+            <svg class="i" width="15" height="15" viewBox="0 0 24 24" aria-hidden="true" style="color: #8C8C96"><path d="M10 11H6a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1v5c0 2.5-1.5 4-4 5"/><path d="M19 11h-4a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1v5c0 2.5-1.5 4-4 5"/></svg>
+            <span class="t"><span class="q">We suffer more often in imagination than in reality.</span><span class="by"> — Seneca</span></span>
+            <span class="d">Yesterday</span>
+          </a>
+          <a href="#" class="row">
+            <svg class="i" width="15" height="15" viewBox="0 0 24 24" aria-hidden="true" style="color: #8C8C96"><path d="M10 11H6a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1v5c0 2.5-1.5 4-4 5"/><path d="M19 11h-4a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1v5c0 2.5-1.5 4-4 5"/></svg>
+            <span class="t"><span class="q">Attention is the rarest and purest form of generosity.</span><span class="by"> — Simone Weil</span></span>
+            <span class="d">Sun</span>
+          </a>
+
+          <div class="grp">Earlier</div>
+          <a href="#" class="row">
+            <svg class="i" width="15" height="15" viewBox="0 0 24 24" aria-hidden="true" style="color: #8C8C96"><path d="M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5"/><path d="M9 18h6"/><path d="M10 22h4"/></svg>
+            <span class="t">Walking does for thinking what margins do for a page: it leaves room for something to be added.</span>
+            <span class="d">Dec 10</span>
+          </a>
+          <a href="#" class="row">
+            <svg class="i" width="15" height="15" viewBox="0 0 24 24" aria-hidden="true" style="color: #8C8C96"><path d="M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5"/><path d="M9 18h6"/><path d="M10 22h4"/></svg>
+            <span class="t">Solitude is not the absence of people but the absence of an audience.</span>
+            <span class="d">Dec 8</span>
+          </a>
+          <a href="#" class="row">
+            <svg class="i" width="15" height="15" viewBox="0 0 24 24" aria-hidden="true" style="color: #8C8C96"><path d="M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5"/><path d="M9 18h6"/><path d="M10 22h4"/></svg>
+            <span class="t">We remember what we have rewritten far better than what we have merely read.</span>
+            <span class="d">Dec 4</span>
+          </a>
+          <a href="#" class="row">
+            <svg class="i" width="15" height="15" viewBox="0 0 24 24" aria-hidden="true" style="color: #8C8C96"><path d="M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5"/><path d="M9 18h6"/><path d="M10 22h4"/></svg>
+            <span class="t">A first draft is a letter to yourself; the second is a letter to everyone else.</span>
+            <span class="d">Dec 2</span>
+          </a>
+          <a href="#" class="row">
+            <svg class="i" width="15" height="15" viewBox="0 0 24 24" aria-hidden="true" style="color: #8C8C96"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 0 1 4.9.7c0 1.7-2.4 2.2-2.4 3.6"/><path d="M12 17h.01"/></svg>
+            <span class="t">Does a commonplace book make thinking easier, or only remembering?</span>
+            <span class="d">Nov 30</span>
+          </a>
+          <a href="#" class="row">
+            <svg class="i" width="15" height="15" viewBox="0 0 24 24" aria-hidden="true" style="color: #8C8C96"><path d="M10 11H6a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1v5c0 2.5-1.5 4-4 5"/><path d="M19 11h-4a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1v5c0 2.5-1.5 4-4 5"/></svg>
+            <span class="t"><span class="q">It is not that we have a short time to live, but that we waste a lot of it.</span><span class="by"> — Seneca</span></span>
+            <span class="d">Nov 26</span>
+          </a>
+          <a href="#" class="row">
+            <svg class="i" width="15" height="15" viewBox="0 0 24 24" aria-hidden="true" style="color: #8C8C96"><path d="M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5"/><path d="M9 18h6"/><path d="M10 22h4"/></svg>
+            <span class="t">Boredom is what attention feels like when it has nowhere to go.</span>
+            <span class="d">Nov 25</span>
+          </a>
+          <a href="#" class="row">
+            <svg class="i" width="15" height="15" viewBox="0 0 24 24" aria-hidden="true" style="color: #8C8C96"><path d="M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5"/><path d="M9 18h6"/><path d="M10 22h4"/></svg>
+            <span class="t">Memory is less a vault than a workshop; every recollection is a small rewrite.</span>
+            <span class="d">Nov 21</span>
+          </a>
+        </section>
+      </main>
+
+      <!-- Detail panel: everything about the selected note lives here -->
+      <aside aria-label="Note details" style="width: 360px; flex: none; display: flex; flex-direction: column; background: #101115; border-left: 1px solid #1F2026">
+        <div style="height: 44px; flex: none; display: flex; align-items: center; gap: 8px; padding: 0 10px 0 20px">
+          <svg class="i" width="14" height="14" viewBox="0 0 24 24" aria-hidden="true" style="color: #9A9AA4"><path d="M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5"/><path d="M9 18h6"/><path d="M10 22h4"/></svg>
+          <span style="font-size: 12.5px; color: #B4B4BD">Thought</span>
+          <span style="font-size: 12.5px; color: #8C8C96">· Today, 10:42</span>
+          <div style="margin-left: auto; display: flex; gap: 2px">
+            <button class="ib" aria-label="Open as full page"><svg class="i" width="15" height="15" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 3h6v6"/><path d="M9 21H3v-6"/><path d="M21 3l-7 7"/><path d="M3 21l7-7"/></svg></button>
+            <button class="ib" aria-label="More actions" aria-haspopup="menu"><svg class="i" width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg></button>
+          </div>
+        </div>
+
+        <div style="flex: 1; min-height: 0; overflow: hidden; padding: 6px 20px 20px 20px; display: flex; flex-direction: column">
+          <p style="margin: 0; font-family: 'Source Serif 4', Georgia, serif; font-size: 19px; line-height: 28px; letter-spacing: -0.003em; color: #F2F2F4">Perhaps we procrastinate not out of laziness but out of fear that the finished work won’t match the version in our heads.</p>
+          <div style="display: flex; flex-wrap: wrap; gap: 6px; margin-top: 14px"><span class="tag">procrastination</span><span class="tag">fear</span><span class="tag">perfectionism</span></div>
+
+          <div style="display: flex; align-items: center; gap: 8px; margin-top: 20px">
+            <button aria-keyshortcuts="I" title="Insert in On Idleness (I)" style="height: 32px; display: flex; align-items: center; gap: 8px; padding: 0 14px 0 12px; border-radius: 7px; background: #5250D8; color: #FFFFFF; font-size: 12.5px; font-weight: 500">
+              <svg class="i" width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 10-5 5 5 5"/><path d="M20 4v7a4 4 0 0 1-4 4H4"/></svg>
+              Insert in essay
+            </button>
+            <button style="height: 32px; display: flex; align-items: center; gap: 7px; padding: 0 12px; border-radius: 7px; background: #1A1B20; border: 1px solid #2A2B31; color: #ECECEF; font-size: 12.5px">
+              <svg class="i" width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/></svg>
+              Discuss
+            </button>
+          </div>
+
+          <!-- Sources -->
+          <section aria-label="Sources" style="margin-top: 24px; padding-top: 18px; border-top: 1px solid #1F2026">
+            <div style="display: flex; align-items: center">
+              <span class="lbl">Sources</span>
+              <span style="margin-left: auto; display: flex; align-items: center; gap: 6px; font-size: 12px; color: #8C8C96"><svg width="11" height="11" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="#A5A3FF" stroke-width="3" stroke-linecap="round"><circle cx="12" cy="12" r="9" opacity="0.3"/><path d="M21 12a9 9 0 0 0-9-9"/></svg>Finding more</span>
+            </div>
+            <div style="margin-top: 12px; display: flex; flex-direction: column; gap: 14px">
+              <a href="#" class="src">
+                <span class="st">Weakness of Will</span>
+                <span class="sm">Stanford Encyclopedia of Philosophy</span>
+              </a>
+              <a href="#" class="src">
+                <span class="st">Procrastination and the Priority of Short-Term Mood Regulation</span>
+                <span class="sm">Sirois &amp; Pychyl · 2013 · Article</span>
+              </a>
+              <a href="#" class="src">
+                <span class="st">Procrastination: Why You Do It, What to Do About It Now</span>
+                <span class="sm">Burka &amp; Yuen · Book</span>
+              </a>
+            </div>
+          </section>
+
+          <!-- Related -->
+          <section aria-label="Related notes" style="margin-top: 22px; padding-top: 18px; border-top: 1px solid #1F2026">
+            <span class="lbl">Related</span>
+            <div style="margin-top: 8px; display: flex; flex-direction: column">
+              <a href="#" class="rel">
+                <svg class="i" width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 11H6a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1v5c0 2.5-1.5 4-4 5"/><path d="M19 11h-4a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1v5c0 2.5-1.5 4-4 5"/></svg>
+                <span>We suffer more often in imagination than in reality.</span>
+              </a>
+              <a href="#" class="rel">
+                <svg class="i" width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5"/><path d="M9 18h6"/><path d="M10 22h4"/></svg>
+                <span>A first draft is a letter to yourself; the second is a letter to everyone else.</span>
+              </a>
+              <a href="#" class="rel">
+                <svg class="i" width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 0 1 4.9.7c0 1.7-2.4 2.2-2.4 3.6"/><path d="M12 17h.01"/></svg>
+                <span>Is boredom a precondition for original thought?</span>
+              </a>
+            </div>
+          </section>
+        </div>
+      </aside>
+    </div>
+
+    <!-- Status bar -->
+    <footer style="height: 28px; flex: none; display: flex; align-items: center; gap: 8px; padding: 0 12px; font-size: 12px; color: #9A9AA4">
+      <span style="display: flex; align-items: center; gap: 6px">
+        <svg width="11" height="11" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="#A5A3FF" stroke-width="3" stroke-linecap="round"><circle cx="12" cy="12" r="9" opacity="0.3"/><path d="M21 12a9 9 0 0 0-9-9"/></svg>
+        Researching 1 note
+      </span>
+    </footer>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic { renderVals() { return {}; } }
+</script>
+</body>
+</html>

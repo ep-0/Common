@@ -1,0 +1,16 @@
+[package]
+name = "paste-probe"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+htmd = "0.8.0"
+html-to-markdown-rs = { version = "4.1.0", default-features = false }
+mdka = { version = "3.3.0", default-features = false }
+quick_html2md = "0.2.1"
+ammonia = "4.2.6"
+regex = "1"
+
+[profile.release]
+debug = false

@@ -1,0 +1,119 @@
+[workspace]
+resolver = "3"
+# Non-UI build: the ui/* crates and app/common-book are being redesigned ("Studio" UI with a custom WYSIWYG editor) and
+# are added to `members` (with their GUI pins) when that design lands. No crate listed here may depend on gpui.
+members = ["crates/*", "tools/cb-eval", "xtask"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100.1"
+publish = false
+
+[workspace.dependencies]
+# internal (path dependencies, one line each)
+cb-types = { path = "crates/cb-types" }
+cb-text = { path = "crates/cb-text" }
+cb-settings = { path = "crates/cb-settings" }
+cb-faithful = { path = "crates/cb-faithful" }
+cb-prompts = { path = "crates/cb-prompts" }
+cb-store = { path = "crates/cb-store" }
+cb-ollama = { path = "crates/cb-ollama" }
+cb-ollama-host = { path = "crates/cb-ollama-host" }
+cb-llm = { path = "crates/cb-llm" }
+cb-scholar = { path = "crates/cb-scholar" }
+cb-rank = { path = "crates/cb-rank" }
+cb-semantic = { path = "crates/cb-semantic" }
+cb-enrich = { path = "crates/cb-enrich" }
+cb-dialogue = { path = "crates/cb-dialogue" }
+cb-docs = { path = "crates/cb-docs" }
+cb-spell = { path = "crates/cb-spell" }
+cb-api = { path = "crates/cb-api" }
+cb-core = { path = "crates/cb-core" }
+cb-testkit = { path = "crates/cb-testkit" }
+
+# GUI: intentionally absent in the non-UI build (gpui-kit, gpui, gpui_platform, lsp-types, embed-resource are pinned
+# when the UI crates are created).
+
+# async and HTTP
+tokio = { version = "1.54", features = ["rt-multi-thread", "macros", "time", "sync", "net", "io-util", "fs"] }
+tokio-util = "0.7.20"
+futures = "0.3.34"
+async-channel = "2"
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "http2", "charset", "json", "stream", "query", "gzip"] }
+
+# data
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+uuid = { version = "1.29", features = ["v7", "serde"] }
+jiff = { version = "1.1.1", features = ["serde"] }
+rusqlite = { version = "0.44", features = ["bundled", "backup", "functions"] }
+
+# errors and logging
+thiserror = "2.0.21"
+anyhow = "1.0.105"
+tracing = "0.1.45"
+tracing-subscriber = { version = "0.3.24", features = ["env-filter", "fmt"] }
+tracing-appender = "0.2.6"
+
+# text
+pulldown-cmark = { version = "0.13.6", default-features = false, features = ["html", "simd"] }
+comrak = { version = "1.4", default-features = false }
+unicode-segmentation = "1.14"
+unicode-normalization = "0.1.26"
+nucleo-matcher = "0.3.1"
+similar = "2.7"                               # shared with gpui-component
+strsim = "0.11.1"
+regex = "1.13"
+xxhash-rust = { version = "0.8.21", features = ["xxh3"] }
+
+# scraping and catalogs
+scraper = { version = "0.29", default-features = false }
+html2text = "0.17.4"
+flate2 = "1.1.11"
+
+# documents and OS
+docx-rs = { version = "0.4.22", default-features = false }
+directories = "6.0"
+process-wrap = { version = "11.1", default-features = false, features = ["std", "creation-flags", "job-object", "kill-on-drop"] }
+sysinfo = { version = "0.40.5", default-features = false, features = ["system", "disk"] }
+windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Cryptography",
+  "Win32_System_Threading", "Win32_System_Registry", "Win32_Storage_FileSystem", "Win32_UI_Accessibility",
+  "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"] }
+arc-swap = "1.9.5"
+spellbook = "0.4.2"                           # not in the offline registry cache: fetched once by scaffold
+
+# testing
+hyper = { version = "1.13", features = ["server", "http1"] }
+hyper-util = { version = "0.1.22", features = ["tokio", "server", "http1"] }
+http-body-util = "0.1.5"
+bytes = "1.12"
+tempfile = "3.27"
+proptest = "1.12"
+# Dev-only FEATURES are declared in each crate's [dev-dependencies] (features are additive, so the workspace entries
+# above stay as they are), because optional dependencies they pull in must be in Cargo.lock:
+#   every crate with #[tokio::test(start_paused = true)]  tokio = { workspace = true, features = ["test-util"] }
+#   cb-enrich, cb-dialogue, cb-semantic, cb-core            cb-llm = { workspace = true, features = ["testing"] }  (FakeAsker)
+#   cb-semantic, cb-enrich, cb-dialogue, cb-core            cb-store = { workspace = true, features = ["test-util"] }
+#   cb-core                                                 cb-ollama-host = { workspace = true, features = ["test-util"] }
+#   cb-core                                                 cb-api = { workspace = true, features = ["fake", "conformance"] }
+
+[workspace.lints.rust]
+unsafe_code = "deny"            # allowed per module with #[allow] in cb-ollama-host, cb-settings (DPAPI, fsx)
+[workspace.lints.clippy]
+unwrap_used = "warn"
+dbg_macro = "deny"
+[workspace.lints.cargo]
+# Scaffold declares every crate's final dependency list up front so Cargo.lock is settled once (§13); stubs and
+# partially implemented crates therefore have unused dependencies by design. Re-enable after the integration wave.
+unused_dependencies = "allow"
+# cb-core is consumed only by app/common-book, which arrives with the UI redesign.
+unused_workspace_dependencies = "allow"
+
+[profile.dev.package."*"]
+opt-level = 2                   # SQLite (and later gpui) are unusably slow at opt-level 0
+[profile.release]
+lto = "thin"
+codegen-units = 1
+debug = "line-tables-only"
+panic = "unwind"                # Drop-based cleanup must run; recoverable panics are caught at task boundaries (§11)

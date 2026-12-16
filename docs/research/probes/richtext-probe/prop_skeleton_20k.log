@@ -1,0 +1,8 @@
+     Running tests\roundtrip.rs (target\release\build\richtext-probe/6f4ff4ef6d477ffc\out\roundtrip-6f4ff4ef6d477ffc.exe)
+
+running 2 tests
+test inline_round_trip ... ok
+test block_sequence_round_trip ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.68s
+

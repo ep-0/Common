@@ -1,0 +1,23 @@
+[package]
+name = "guiverify"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+gpui-kit = { version = "=1.0.0", features = ["tree-sitter-markdown", "tree-sitter-markdown-inline"] }
+tokio = { version = "1", features = ["rt", "time", "sync"] }
+async-channel = "2"
+
+[profile.dev]
+debug = 0
+
+# Headless benchmark only (no window is shown): gpui's criterion bench platform
+# with the real DirectWrite text system.
+[dev-dependencies]
+gpui = { version = "=0.3.0", features = ["test-support", "bench-support"] }
+gpui_platform = { version = "=0.3.0", features = ["bench-support"] }
+
+[[bench]]
+name = "essay"
+harness = false

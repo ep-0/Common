@@ -1,0 +1,342 @@
+{
+  "$comment": "Studio design tokens for Common Book. Extracted from the approved mockups docs/mockups/project/Studio-Write.dc.html, Studio-Book.dc.html and Studio-History.dc.html (style source of truth) plus the Capture, Command, Dialogue, Insert, Settings and Welcome mockups that reuse the same CSS. Values marked \"derived\": true do not appear in any mockup; they were chosen to fit the palette and must be checked on the first build. Pixel values are logical pixels at 100% scale. The runtime theme is studio-dark.theme.json (gpui-component ThemeSet schema); spacing, sizes, type and motion are code constants in cb-ui-kit (module `tokens`) generated from or checked against this file.",
+  "meta": {
+    "name": "Studio",
+    "mode": "dark",
+    "version": 2,
+    "updated": "2026-12-16",
+    "changes_v2": "After the UX and gpui-kit reviews (studio-ui.md §14): rem stays 16 (theme font.size), every size here is explicit px; kbd_compact removed (key-caps are 11 px everywhere); stream_fade_2 raised to the text floor; switch 36x20; selected-row indicator; warning dot; per-size icon stroke; status-line and flash durations; new dialog and bar sizes; mono font bundled.",
+    "mockup_frame": { "width": 1440, "height": 900 },
+    "spec": "docs/design/studio-ui.md",
+    "theme": "docs/design/studio-dark.theme.json"
+  },
+
+  "color": {
+    "surface": {
+      "app":            { "value": "#0C0D10", "role": "Window background. Sidebar, title strip and status bar sit directly on it; the gap around the content panel shows it." },
+      "panel":          { "value": "#131418", "role": "Content panel (the rounded card right of the sidebar): page, list, settings content. Also the sidebar search field fill." },
+      "inspector":      { "value": "#101115", "role": "Inspector (Write, Dialogue) and detail panel (Common Book) inside the content panel." },
+      "raised":         { "value": "#17181C", "role": "Dialogs, popovers, command palette, capture, composer, segmented-control track, page search field." },
+      "raised_side":    { "value": "#141519", "role": "Left list inside the Version history dialog; key-cap (kbd) fill." },
+      "card":           { "value": "#16171B", "role": "Settings cards, dialogue seed card." },
+      "card_inner":     { "value": "#1B1C21", "role": "Inner box inside the Welcome card (Ollama status, model download)." },
+      "segment_track_insert": { "value": "#121317", "role": "Track of the 'Insert as' segmented control in the Insert popover." },
+      "scrim":          { "value": "#040407B8", "css": "rgba(4,4,7,0.72)", "role": "Modal scrim behind Capture, Command palette, Version history and Welcome." }
+    },
+    "border": {
+      "panel":          { "value": "#1F2026", "role": "Content panel outline, header and toolbar bottom rules, inspector left rule, list dividers." },
+      "raised":         { "value": "#2A2B31", "role": "Dialog and popover outline; secondary button outline (toolbar dialogs)." },
+      "inner":          { "value": "#222329", "role": "Dividers inside dialogs, settings card outline, segmented track outline." },
+      "field_sidebar":  { "value": "#202127", "role": "Sidebar search field outline." },
+      "field_page":     { "value": "#24252B", "role": "Page search fields (Common Book filter, Settings search), Insert segmented track." },
+      "kbd":            { "value": "#26272D", "role": "Key-cap outline; toolbar group separators (1x18 px)." },
+      "button_secondary": { "value": "#2C2D33", "role": "Secondary button outline in dialogs and settings (Copy text, Change model...)." },
+      "quote_rule":     { "value": "#3A3B45", "role": "2 px left rule of a block quote in the essay." },
+      "insert_preview_rule": { "value": "#44436E", "role": "2 px left rule of the quote preview in the Insert popover." }
+    },
+    "fill": {
+      "hover":          { "value": "#1A1B20", "role": "Neutral hover; current sidebar sub-row; active tab in the title strip; tag chip; user message bubble; ghost icon button hover." },
+      "selected_row":   { "value": "#1D1D31", "role": "Selected row in the Common Book list (indigo-tinted). Always paired with accent.selected_indicator, because the fill alone is 1.12:1 against the panel." },
+      "highlight_option": { "value": "#1F1F35", "role": "Keyboard-highlighted option in the command palette, Insert popover and Version history list." },
+      "pressed_toggle": { "value": "#25253F", "role": "Pressed formatting toggle (Bold on) in the toolbar." },
+      "segment_selected": { "value": "#2A2B31", "role": "Selected segment in a segmented control." },
+      "button_secondary": { "value": "#1E1F24", "role": "Secondary button fill in dialogs and settings." },
+      "chip_hover":     { "value": "#26272E", "role": "Hovered ghost chip (inspector Insert/Discuss), progress track." },
+      "chip_capture":   { "value": "#1F2025", "role": "Kind and context chips in Capture." },
+      "chip_move":      { "value": "#1D1E23", "role": "Move chips under the dialogue composer." },
+      "switch_off":     { "value": "#2A2B31", "role": "Switch track when off.", "derived": true }
+    },
+    "accent": {
+      "primary":        { "value": "#5250D8", "role": "Primary button, switch track on, slider." },
+      "primary_hover":  { "value": "#5D5BE0", "role": "Primary button hover.", "derived": true },
+      "primary_active": { "value": "#4846C6", "role": "Primary button pressed.", "derived": true },
+      "on_primary":     { "value": "#FFFFFF", "role": "Text and icons on primary; switch thumb." },
+      "brand":          { "value": "#5E5CE6", "role": "20x20 app tile in the sidebar header and the Welcome title strip." },
+      "text":           { "value": "#A5A3FF", "role": "Caret (2x21 px, radius 1), links in prose, accent text." },
+      "dot":            { "value": "#7B79FF", "role": "Inbox 'new' dot, progress fill, current-step dot, focus ring, dialogue phase dot." },
+      "selected_indicator": { "value": "#7B79FF", "size": { "width": 3, "height": 16 }, "radius": 2, "role": "Bar at the left edge of the selected note row, vertically centred (4.73:1 on selected_row, 5.28:1 on the panel)." },
+      "insert_flash":   { "value": "#5250D833", "role": "Flash behind a block inserted from outside the essay, after 'Show' (600 ms)." },
+      "icon_on_highlight": { "value": "#B9B8FF", "role": "Option icon on a highlighted option row." },
+      "highlight_text": { "value": "#C9C8FF", "role": "Search-match text (weight 500) and pressed-toggle icon." },
+      "selection":      { "value": "#5250D859", "role": "Text selection fill in prose and inputs.", "derived": true }
+    },
+    "text": {
+      "title":          { "value": "#F4F4F6", "role": "Essay Title style; bold runs in prose." },
+      "strong":         { "value": "#F2F2F4", "role": "Active destination, current sidebar sub-row, highlighted option text." },
+      "heading":        { "value": "#F0F0F2", "role": "Essay Heading 1-3." },
+      "primary":        { "value": "#ECECEF", "role": "Default UI text, current breadcrumb, dialog text, input text." },
+      "quote":          { "value": "#DCDCE1", "role": "Block quote text in prose; quotes and notes in the inspector." },
+      "prose":          { "value": "#D4D4DA", "role": "Essay body (Normal text); paragraph-style button label." },
+      "assistant":      { "value": "#C4C4CC", "role": "Dialogue assistant prose (serif)." },
+      "nav":            { "value": "#B4B4BD", "role": "Sidebar destination rows, caption-button glyphs, toolbar text buttons, model status." },
+      "sub":            { "value": "#A6A6B0", "role": "Sidebar sub-rows, toolbar icon buttons, tag text." },
+      "secondary":      { "value": "#9A9AA4", "role": "Breadcrumb parent, status bar, icon buttons, inactive tabs, quote attribution, bylines." },
+      "muted":          { "value": "#8C8C96", "role": "Placeholders, meta lines, list group headers, relative dates, key-cap text. Lowest contrast allowed for text (5.5:1 on panel)." },
+      "decorative":     { "value": "#6E6E78", "role": "Breadcrumb chevrons and middle dots only (aria-hidden; never for readable text: 3.65:1)." },
+      "stream_fade_1":  { "value": "#A6A6B0", "role": "Second-to-last streamed word while it fades in." },
+      "stream_fade_2":  { "value": "#8C8C96", "role": "Last streamed word while it fades in (raised from #82828B to the text floor)." }
+    },
+    "status": {
+      "success":        { "value": "#3FB984", "role": "'Ready' / 'running' dot (6 px), Saved check icon." },
+      "danger":         { "value": "#E5534B", "role": "Failed save in the status bar, destructive menu items, inline errors.", "derived": true },
+      "warning":        { "value": "#D9A441", "role": "Attribution warnings (Misattributed, Disputed), unknown citation key, Settings warnings, the sidebar footer dot for 'needs attention'.", "derived": true },
+      "info":           { "value": "#5B9BE6", "role": "Neutral information notices.", "derived": true }
+    },
+    "contrast_checks": {
+      "$comment": "WCAG 2.x ratios computed from the values above.",
+      "muted_on_panel": 5.53,
+      "secondary_on_panel": 6.60,
+      "prose_on_panel": 12.47,
+      "primary_on_raised": 15.05,
+      "muted_on_highlight_option": 4.83,
+      "white_on_primary": 6.0,
+      "decorative_on_panel": 3.65,
+      "danger_on_app": 5.25,
+      "warning_on_app": 8.64,
+      "secondary_on_app": 6.97,
+      "selected_indicator_on_selected_row": 4.73,
+      "selected_indicator_on_panel": 5.28,
+      "selected_row_vs_panel": 1.12,
+      "hover_vs_panel": 1.07,
+      "muted_on_selected_option": 4.83,
+      "strong_on_selected_row": 14.76
+    }
+  },
+
+  "typography": {
+    "family": {
+      "ui":    { "value": "Inter", "fallback": ["Segoe UI Variable Text", "Segoe UI"], "weights": [400, 500, 600], "note": "Bundled (SIL OFL) and registered with gpui TextSystem::add_fonts at start-up; Windows does not ship Inter." },
+      "prose": { "value": "Source Serif 4", "fallback": ["Georgia"], "weights": [400, 600], "italic": true, "optical_size": "8..60", "note": "Bundled (SIL OFL). Used for essay text, quotes, assistant replies, capture text and version text." },
+      "mono":  { "value": "Cascadia Mono", "fallback": ["Consolas"], "note": "Bundled (SIL OFL): it ships with Windows Terminal, not with Windows. Only inline code, code blocks and error details." }
+    },
+    "features": { "tabular_nums": "Word counts, zoom percentage, sizes and progress figures use tabular figures (font-variant-numeric: tabular-nums)." },
+    "ui": {
+      "$comment": "Minimum text is 12 px. Exceptions kept from the approved boards: kbd (11) and caption (11.5). The app root sets text_size 13 px; the rem stays 16 (studio-ui.md §3.4).",
+      "root_rem":      { "size": 16, "role": "Theme font.size (x Interface size). Not a text style: it keeps gpui-component's rem-based metrics as designed." },
+      "kbd":           { "size": 11, "line_height": 16, "weight": 500, "padding_x": 5, "padding_x_in_search_field": 4, "role": "Key-caps everywhere, including the sidebar search field." },
+      "caption":       { "size": 11.5, "line_height": 20, "weight": 400, "letter_spacing_em": -0.015, "role": "Sidebar search placeholder; tag chips (no letter spacing); Welcome step numbers (weight 600)." },
+      "meta":          { "size": 12, "line_height": 18, "weight": 400, "role": "Status bar, meta lines, bylines, list group headers (weight 500), settings hints." },
+      "small":         { "size": 12.5, "line_height": 20, "weight": 400, "role": "Buttons (weight 500 for primary), tabs (500 when active), zoom value, essay meta line, inspector links." },
+      "body":          { "size": 13, "line_height": 20, "weight": 400, "role": "Base UI size: sidebar rows, breadcrumbs (500 for the current item), inspector notes, menus." },
+      "row":           { "size": 13.5, "line_height": 20, "weight": 400, "role": "Common Book list rows, palette rows, settings item titles (500)." },
+      "large":         { "size": 14, "line_height": 22, "weight": 400, "role": "Dialogue user messages, composer, Welcome step text." },
+      "dialog_title":  { "size": 14, "line_height": 20, "weight": 600, "role": "Dialog titles (Version history)." },
+      "welcome_title": { "size": 15, "line_height": 22, "weight": 600, "role": "Welcome card heading." },
+      "palette_input": { "size": 16, "line_height": 24, "weight": 400, "role": "Command palette query." },
+      "page_title":    { "size": 22, "line_height": 28, "weight": 600, "letter_spacing_em": -0.012, "role": "Settings page title, Welcome step title." }
+    },
+    "prose": {
+      "$comment": "Paragraph styles of the WYSIWYG essay editor at 100% zoom; zoom multiplies size and line height together. Paragraph spacing is one Normal line (30 px) after body paragraphs.",
+      "title":         { "size": 36, "line_height": 44, "weight": 600, "letter_spacing_em": -0.015, "color": "text.title", "space_after": 6, "role": "Title (the first line of an essay)." },
+      "heading_1":     { "size": 24, "line_height": 32, "weight": 600, "letter_spacing_em": -0.01, "color": "text.heading", "space_before": 0, "space_after": 8, "role": "Heading 1 (mockup section heads 'I. The empty room')." },
+      "heading_2":     { "size": 20, "line_height": 28, "weight": 600, "letter_spacing_em": -0.008, "color": "text.heading", "space_after": 6, "role": "Heading 2.", "derived": true },
+      "heading_3":     { "size": 17, "line_height": 30, "weight": 600, "color": "text.heading", "space_after": 4, "role": "Heading 3 (body size, semibold).", "derived": true },
+      "normal":        { "size": 17, "line_height": 30, "weight": 400, "color": "text.prose", "space_after": 30, "role": "Normal text." },
+      "strong":        { "weight": 600, "color": "text.title", "role": "Bold runs." },
+      "quote":         { "size": 19, "line_height": 30, "weight": 400, "style": "italic", "color": "text.quote", "rule": "border.quote_rule", "rule_width": 2, "padding_left": 22, "space_after": 20, "role": "Quote paragraph style (block quote)." },
+      "quote_attribution": { "size": 14.5, "line_height": 24, "weight": 400, "color": "text.secondary", "role": "Attribution line under a quote ('- Seneca, *Moral Letters* 13')." },
+      "list":          { "indent": 26, "item_gap": 1, "marker_color": "text.muted", "space_after": 18, "role": "Bulleted, numbered and check lists." },
+      "essay_meta":    { "family": "ui", "size": 12.5, "line_height": 20, "color": "text.muted", "space_after": 30, "role": "'Draft - Edited 2 minutes ago' under the title (UI chrome, not document text)." },
+      "assistant":     { "size": 17, "line_height": 29, "weight": 400, "color": "text.assistant", "role": "Dialogue assistant reply; the question it ends with is weight 600 in text.primary." },
+      "note_quote":    { "size": 15, "line_height": 22, "style": "italic", "color": "text.quote", "role": "Quotes in the inspector, related lists and palette rows." },
+      "detail_headline": { "size": 19, "line_height": 28, "weight": 400, "color": "text.strong", "letter_spacing_em": -0.003, "role": "Note text at the top of the Common Book detail panel; also the in-place editor, with identical metrics." },
+      "insight_candidate": { "size": 15, "line_height": 24, "weight": 400, "color": "text.quote", "role": "Candidate rows in the Keep insights dialog." },
+      "thinking":      { "size": 15, "line_height": 24, "weight": 400, "color": "text.secondary", "role": "Expanded 'Thought for 12 s' reasoning in a dialogue." },
+      "capture":       { "size": 19, "line_height": 29, "weight": 400, "color": "text.primary", "role": "Capture text field." },
+      "version_text":  { "size": 20, "line_height": 31, "weight": 400, "color": "text.primary", "role": "Text of the selected version in Version history." }
+    }
+  },
+
+  "spacing": {
+    "$comment": "4 px grid with 2 px half-steps for tight chrome. Named steps are the ones the mockups use.",
+    "scale": { "0": 0, "0.5": 2, "1": 4, "1.5": 6, "2": 8, "2.5": 10, "3": 12, "4": 16, "5": 20, "6": 24, "7": 28, "8": 32, "10": 40, "12": 48 },
+    "content_panel_margin_right": 8,
+    "page_padding": { "top": 48, "x": 48, "top_insert": 40 },
+    "prose_measure": 640,
+    "settings_padding": { "y": 28, "x": 48 },
+    "settings_measure": 680,
+    "list_row_inset_x": 8,
+    "list_row_padding_x": 12,
+    "list_group_header_padding": { "top": 18, "x": 20, "bottom": 6 },
+    "sidebar": { "header_padding": "0 8 0 16", "search_padding": "6 8 0 8", "capture_padding": "8 8 0 8", "nav_padding": "18 8 12 8", "nav_gap": 2, "sub_gap": 1, "sub_indent": 36 },
+    "toolbar_separator_margin_x": 6,
+    "icon_text_gap": { "nav": 10, "sub": 8, "button": 8, "tab": 8 }
+  },
+
+  "size": {
+    "window_min": { "width": 960, "height": 600, "derived": true },
+    "sidebar_width": 240,
+    "sidebar_collapsed_width": 0,
+    "title_strip_height": 40,
+    "caption_button_width": 46,
+    "caption_glyph": 10,
+    "tab_height": 28,
+    "new_tab_button": 26,
+    "status_bar_height": 28,
+    "sidebar_footer_height": 28,
+    "page_header_height": 44,
+    "toolbar_height": 42,
+    "toolbar_button": 30,
+    "paragraph_style_button": { "width": 124, "height": 30 },
+    "icon_button": 28,
+    "icon_button_small": 26,
+    "nav_row_height": 30,
+    "sub_row_height": 28,
+    "search_field_height": 32,
+    "page_search_field_height": 30,
+    "book_row_height": 44,
+    "palette_row_height": 38,
+    "find_bar_height": 36,
+    "find_field_width": 240,
+    "title_strip_drag_reserve": 48,
+    "status_line_max_items": 1,
+    "insert_option_height": 36,
+    "button_height": 32,
+    "segmented_height": 28,
+    "switch": { "width": 36, "height": 20, "thumb": 16, "kit_size": "Size::Medium" },
+    "progress_height": 4,
+    "status_dot": 6,
+    "brand_tile": 20,
+    "inspector_width": 320,
+    "detail_panel_width": 360,
+    "panel_width_range": { "min": 320, "max": 360 },
+    "dialog": {
+      "version_history": { "width": 720, "header": 52, "list_width": 232, "footer": 60 },
+      "command_palette": { "width": 640, "top": 108, "input_row": 56, "footer": 40 },
+      "capture":         { "width": 688, "top": 164, "footer": 48, "kept_pill_height": 40 },
+      "insert_popover":  { "width": 664, "header": 48, "footer": 48 },
+      "welcome":         { "width": 880, "height": 440, "steps_width": 256 },
+      "keep_insights":   { "width": 640, "top": 108, "header": 52, "footer": 52, "body_max_height": 480 },
+      "recovered_text":  { "width": 560 },
+      "model_advisor":   { "width": 560 },
+      "tag_editor":      { "width": 280 },
+      "folio_picker":    { "width": 280 },
+      "link_popover":    { "width": 360 },
+      "completion_popover": { "width": 420, "max_rows": 6 }
+    },
+    "settings_nav_width": 216,
+    "page_search_width": { "book": 300, "settings": 260 },
+    "icon": { "nav": 16, "list": 15, "inspector": 14, "toolbar": 16, "small": 12, "max": 17, "stroke_width_on_screen": 1.5, "stroke_width_in_svg_by_size": { "12": 3.0, "13": 2.77, "14": 2.57, "15": 2.4, "16": 2.25, "17": 2.25 }, "stroke_note": "Lucide files are 24-unit boxes with stroke-width 2. gpui (usvg 0.49) scales the stroke with the icon and has no non-scaling-stroke, so cb-ui-kit build.rs writes stroke-width = 1.5 x 24 / size per size to draw 1.5 px on screen, like the mockups. 17 px uses the 16 px file." }
+  },
+
+  "radius": {
+    "kbd": 4,
+    "tag": 5,
+    "row": 6,
+    "button": 6,
+    "field": 7,
+    "tab": 7,
+    "list_row": 7,
+    "seed_card": 8,
+    "panel": 10,
+    "card": 10,
+    "composer": 10,
+    "bubble": 12,
+    "dialog": 12,
+    "switch": 10,
+    "progress": 2,
+    "caret": 1
+  },
+
+  "shadow": {
+    "dialog": {
+      "css": "0 1px 0 rgba(255,255,255,0.03) inset, 0 24px 72px rgba(0,0,0,0.55), 0 4px 16px rgba(0,0,0,0.35)",
+      "layers": [
+        { "inset": true, "x": 0, "y": 1, "blur": 0, "spread": 0, "color": "#FFFFFF08" },
+        { "x": 0, "y": 24, "blur": 72, "spread": 0, "color": "#0000008C" },
+        { "x": 0, "y": 4, "blur": 16, "spread": 0, "color": "#00000059" }
+      ],
+      "role": "Version history, Command palette, Capture, Welcome card.",
+      "gpui_note": "gpui BoxShadow has no inset flag: draw the inset highlight as a 1 px top border in #FFFFFF08 inside the surface."
+    },
+    "popover": {
+      "css": "0 1px 0 rgba(255,255,255,0.03) inset, 0 18px 56px rgba(0,0,0,0.55), 0 3px 12px rgba(0,0,0,0.35)",
+      "layers": [
+        { "inset": true, "x": 0, "y": 1, "blur": 0, "spread": 0, "color": "#FFFFFF08" },
+        { "x": 0, "y": 18, "blur": 56, "spread": 0, "color": "#0000008C" },
+        { "x": 0, "y": 3, "blur": 12, "spread": 0, "color": "#00000059" }
+      ],
+      "role": "Insert popover, menus, the Kept pill."
+    }
+  },
+
+  "motion": {
+    "$comment": "The mockups are static; durations follow gpui-component MotionTokens defaults (theme/motion.rs) plus the app-specific values below. Every animation is skipped when App::reduce_motion() is true (gpui-base reduce_motion.rs).",
+    "duration_ms": {
+      "fast": 120,
+      "normal": 180,
+      "slow": 280,
+      "hover": 0,
+      "sidebar_collapse": 200,
+      "kept_pill": 400,
+      "stream_fade": 300,
+      "stream_fade_stagger": 30,
+      "loading_delay": 150,
+      "tooltip_delay": 500,
+      "status_line": 6000,
+      "info_notice": 8000,
+      "insert_flash": 600,
+      "detail_height": 120,
+      "restarted_fade_out": 120,
+      "copied_label": 1500,
+      "prewarm_dwell": 300,
+      "attention_writing_debounce": 2000,
+      "attention_idle_after": 60000,
+      "insert_related_wait": 300
+    },
+    "easing": {
+      "enter": [0.16, 1, 0.3, 1],
+      "exit": [0.4, 0, 1, 1],
+      "move": [0.2, 0, 0, 1]
+    },
+    "usage": {
+      "dialog_open": "DialogEntrance::FadeSlide, normal (180 ms), easing enter",
+      "dialog_close": "reverse of entrance, fast (120 ms), easing exit",
+      "popover_menu": "fade, fast (120 ms)",
+      "panel_show_hide": "width animation, slow (280 ms), easing move; instant under reduced motion",
+      "sidebar_collapse": "LibrarySidebar width 240 to 0 over 200 ms with base::motion; instant under reduced motion",
+      "status_line": "undo and confirmation lines stay 6 s, Info notices 8 s; fade fast (120 ms)",
+      "detail_height": "detail headline height animates over 120 ms when a rewrite changes it",
+      "kept_pill": "shown 400 ms, then fades out over fast (120 ms) while the scrim lifts",
+      "stream_fade": "TextViewMotion::with_stream_fade(300 ms) + with_stream_fade_stagger(30 ms)",
+      "spinner": "continuous rotation, only after loading_delay"
+    }
+  },
+
+  "gpui_semantic_tokens": {
+    "$comment": "Optional: the same values in gpui-component's SemanticThemeConfigFile shape (src/theme/schema.rs), for Theme::apply_semantic_config_str. Shadows are omitted on purpose (gpui BoxShadow has no inset; cb-ui-kit draws dialog shadows itself). Semantic colors override the legacy theme colors when applied, so keep them in step with studio-dark.theme.json.",
+    "tokens": {
+      "colors": {
+        "background": "#131418",
+        "foreground": "#ECECEF",
+        "surface": "#17181C",
+        "surface_foreground": "#ECECEF",
+        "primary": "#5250D8",
+        "primary_foreground": "#FFFFFF",
+        "secondary": "#1E1F24",
+        "secondary_foreground": "#ECECEF",
+        "muted": "#1A1B20",
+        "muted_foreground": "#8C8C96",
+        "accent": "#1F1F35",
+        "accent_foreground": "#F2F2F4",
+        "destructive": "#E5534B",
+        "destructive_foreground": "#FFFFFF",
+        "border": "#1F2026",
+        "input": "#24252B",
+        "ring": "#7B79FF"
+      },
+      "radius": { "none": 0, "sm": 4, "md": 6, "lg": 10, "xl": 12, "full": 9999 },
+      "spacing": { "xxs": 2, "xs": 4, "sm": 8, "md": 12, "lg": 16, "xl": 24, "xxl": 32 },
+      "typography": {
+        "sans": "Inter",
+        "mono": "Cascadia Mono",
+        "xs": { "size": 11, "line_height": 16, "weight": 500 },
+        "sm": { "size": 12, "line_height": 18, "weight": 400 },
+        "md": { "size": 13, "line_height": 20, "weight": 400 },
+        "lg": { "size": 14, "line_height": 22, "weight": 400 },
+        "xl": { "size": 22, "line_height": 28, "weight": 600 },
+        "mono_md": { "size": 12.5, "line_height": 20, "weight": 400 }
+      }
+    }
+  }
+}

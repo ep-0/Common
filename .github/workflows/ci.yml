@@ -1,0 +1,80 @@
+# CI for Common Book (DESIGN §13 "Done means"). Everything here is also runnable locally:
+#   cargo xtask ci            fmt --check, clippy -D warnings, tests, check-dag, check-contracts
+#   cargo xtask bench-guard   §10 editor budgets and the 20% regression limit
+# Live tests stay off (CB_LIVE_OLLAMA and CB_LIVE_NET are not set), so no job needs Ollama or the network beyond
+# fetching crates.
+
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: "1"
+
+defaults:
+  run:
+    shell: pwsh
+
+jobs:
+  ci:
+    name: cargo xtask ci
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      # rust-toolchain.toml pins the toolchain (1.100.1, MSVC, rustfmt + clippy); with no argument rustup installs it.
+      - name: Install the pinned toolchain
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - name: cargo xtask ci
+        run: cargo xtask ci
+
+  # A hosted runner is not the reference machine: bench-guard keys baselines by machine (CPU and thread count), so the
+  # DESIGN §10 budgets and the GPU bench are judged only on the reference PC, against xtask/bench-baseline.json
+  # (`cargo xtask bench-guard` there before merging UI work). Here the 20% regression limit runs as an A/B on one
+  # runner: the base commit is measured into a scratch baseline first, then this commit is compared with it. Until the
+  # UI crates and their benches exist both report "nothing to measure" and the InputEditsEvent check still runs.
+  bench-guard:
+    name: cargo xtask bench-guard
+    runs-on: windows-latest
+    timeout-minutes: 120
+    needs: ci
+    env:
+      BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Install the pinned toolchain
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - name: Measure the base commit
+        if: env.BASE_SHA != '' && env.BASE_SHA != '0000000000000000000000000000000000000000'
+        env:
+          CB_BENCH_BASELINE: ${{ runner.temp }}\bench-ab-baseline.json
+          CARGO_TARGET_DIR: ${{ github.workspace }}\target
+        run: |
+          $base = Join-Path $env:RUNNER_TEMP 'bench-base'
+          git worktree add --detach $base $env:BASE_SHA
+          if ($LASTEXITCODE -ne 0) { Write-Warning 'could not check out the base commit; this run is not compared'; exit 0 }
+          Push-Location $base
+          cargo xtask bench-guard --update-baseline
+          if ($LASTEXITCODE -ne 0) { Write-Warning "the base commit's bench-guard failed; comparing with what it recorded" }
+          Pop-Location
+          exit 0
+      - name: cargo xtask bench-guard
+        env:
+          CB_BENCH_BASELINE: ${{ runner.temp }}\bench-ab-baseline.json
+        run: cargo xtask bench-guard

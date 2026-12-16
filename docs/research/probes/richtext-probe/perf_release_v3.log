@@ -1,0 +1,10 @@
+    Finished `release` profile [optimized] target(s) in 0.59s
+     Running tests\view.rs (target\release\build\richtext-probe/f6f83ecf462562aa\out\view-f6f83ecf462562aa.exe)
+
+running 1 test
+words=92520 blocks=3000 parse=1.7374ms save_clean=185.4µs open+first_frame=4.6822ms keystroke(input+2 frames) median=193.1µs p95=248µs enter=311.1µs backspace_merge=272.5µs save_after_edit=256.4µs blocks_shaped_total=83 saved_len=525150
+test perf_long_document_directwrite ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 8 filtered out; finished in 0.04s
+
+exit=0

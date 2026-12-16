@@ -1,0 +1,23 @@
+[package]
+name = "cb-faithful"
+description = "Faithfulness gate for model rewrites, verbatim alignment and diffs"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+cb-types = { workspace = true }
+cb-text = { workspace = true }
+regex = { workspace = true }
+similar = { workspace = true }
+strsim = { workspace = true }
+unicode-segmentation = { workspace = true }
+unicode-normalization = { workspace = true }
+
+[dev-dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }

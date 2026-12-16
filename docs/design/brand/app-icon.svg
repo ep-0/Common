@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <!-- Common Book app icon (master). Brand tile = accent.brand #5E5CE6 (docs/design/studio-tokens.json).
+       Glyph = the sidebar mark's open book (Lucide book-open), redrawn on an 8-unit grid so every
+       stroke edge lands on a whole pixel at 32/64/128/256 px. 16/20/24 px are hand-tuned bitmaps. -->
+  <rect x="8" y="8" width="240" height="240" rx="56" fill="#5E5CE6"/>
+  <g fill="none" stroke="#FFFFFF" stroke-width="16" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M64 72H104A24 24 0 0 1 128 96V184A24 24 0 0 0 104 160H64Z"/>
+    <path d="M192 72H152A24 24 0 0 0 128 96V184A24 24 0 0 1 152 160H192Z"/>
+  </g>
+</svg>

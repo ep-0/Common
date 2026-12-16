@@ -1,0 +1,10 @@
+    Finished `test` profile [unoptimized] target(s) in 0.81s
+
+running 2 tests
+test citation_atoms_match_the_apps_citation_scanner ... ok
+120000 commands over 3000 seeds in 37.0963279s
+test random_edit_sequences_keep_model_file_and_history_consistent ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 37.10s
+
+exit=0

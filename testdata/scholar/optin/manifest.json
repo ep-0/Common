@@ -1,0 +1,37 @@
+{
+  "_comment": "FakeScholar routes for the opt-in sources (owned by scholar-sources; cb-testkit loads them before the P0 manifest, so they are tried first). No live recordings exist for these sources: every body is SYNTHESIZED in the response shape documented in docs/research/research.json (scholarly-apis) and the providers' API docs, with a few titles and DOIs taken from the research notes' live checks and everything else (abstracts, most authors and DOIs under the 10.5555 test prefix) made up. Each source ends with a catch-all that answers like the real API does for a query with no results.",
+  "routes": [
+    {"source": "crossref", "path": "/works", "query": {"query.bibliographic": "stoicism virtue"},
+     "headers": {"x-rate-limit-limit": "1", "x-rate-limit-interval": "1s", "x-concurrency-limit": "1", "x-api-pool": "public-array"},
+     "file": "crossref/works_stoicism_virtue.json", "notes": "synthesized"},
+    {"source": "crossref", "path": "/works/10.1515/9781400822447-007",
+     "file": "crossref/work_doi.json", "notes": "synthesized single-DOI lookup"},
+    {"source": "crossref", "path": "/works", "file": "crossref/works_empty.json", "notes": "catch-all: no items (templated)"},
+    {"source": "crossref", "path": "/works/*", "status": 404, "content_type": "text/plain; charset=utf-8", "body": "Resource not found.",
+     "notes": "an unknown DOI, as Crossref answers it"},
+
+    {"source": "semantic_scholar", "path": "/paper/search", "query": {"query": "stoicism virtue"},
+     "file": "semantic_scholar/paper_search_stoicism_virtue.json", "notes": "synthesized"},
+    {"source": "semantic_scholar", "path": "/paper/search", "file": "semantic_scholar/paper_search_empty.json", "notes": "catch-all"},
+
+    {"source": "core", "path": "/search/works/", "query": {"q": "stoicism virtue"},
+     "file": "core/search_works_stoicism_virtue.json", "notes": "synthesized"},
+    {"source": "core", "path": "/search/works/", "file": "core/search_works_empty.json", "notes": "catch-all"},
+    {"source": "core", "path": "/search/works", "status": 301, "content_type": "text/html; charset=utf-8",
+     "body": "<html><body>Moved Permanently</body></html>", "notes": "without the trailing slash CORE answers a 301 HTML redirect"},
+
+    {"source": "doaj", "path": "/search/articles/stoicism%20virtue",
+     "file": "doaj/search_articles_stoicism_virtue.json", "notes": "synthesized; the query is a path segment"},
+    {"source": "doaj", "path": "/search/articles/*", "file": "doaj/search_articles_empty.json", "notes": "catch-all"},
+
+    {"source": "arxiv", "path": "", "query": {"search_query": "all:stoicism AND all:virtue"},
+     "file": "arxiv/query_stoicism_virtue.xml", "notes": "synthesized Atom feed"},
+    {"source": "arxiv", "path": "", "query": {"search_query": "all:malformedquery"},
+     "file": "arxiv/query_error.xml", "notes": "synthesized arXiv error feed"},
+    {"source": "arxiv", "path": "", "file": "arxiv/query_empty.xml", "notes": "catch-all: an empty feed (templated)"},
+
+    {"source": "europe_pmc", "path": "/search", "query": {"query": "stoicism virtue", "format": "json"},
+     "file": "europepmc/search_stoicism_virtue.json", "notes": "synthesized (resultType=core)"},
+    {"source": "europe_pmc", "path": "/search", "file": "europepmc/search_empty.json", "notes": "catch-all (templated)"}
+  ]
+}

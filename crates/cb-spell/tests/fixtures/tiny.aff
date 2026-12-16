@@ -1,0 +1,10 @@
+SET UTF-8
+TRY esianrtolcdugmphbyfvkwzESIANRTOLCDUGMPHBYFVKWZ'
+ICONV 1
+ICONV ’ '
+
+REP 1
+REP f ph
+
+SFX S Y 1
+SFX S   0     s          .

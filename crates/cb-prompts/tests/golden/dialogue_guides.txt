@@ -1,0 +1,61 @@
+===== opener Socratic
+Please begin.
+
+<guide>Mode: Socratic. Phase: Terms. Clarify the key terms: ask what the author means by one word or phrase their idea relies on. Stance: Be direct; do not let vague answers pass. At most 60 words.</guide>
+===== opener DevilsAdvocate
+Please begin.
+
+<guide>Mode: Devil's Advocate. Phase: Objections. Raise the strongest honest objection that has not been answered yet. Stance: Be direct; do not let vague answers pass. At most 120 words.</guide>
+===== opener Steelman
+Please begin.
+
+<guide>Mode: Steelman. Phase: Mine. Steelman the author's idea following Rapoport's rules. Stance: Be direct; do not let vague answers pass. At most 180 words.</guide>
+===== opener FiveWhys
+Please begin.
+
+<guide>Mode: Five Whys. Phase: Chain. Begin with 'Why n/5:', where n counts your why-questions in this chain (this one included), and ask one why about the author's last answer, narrower than the one before. Stance: Be direct; do not let vague answers pass. At most 60 words.</guide>
+===== opener PreMortem
+Please begin.
+
+<guide>Mode: Pre-mortem. Phase: Failure stories. Give three different failure stories, two sentences each, most likely first, then ask which worries the author most. Stance: Be direct; do not let vague answers pass. At most 180 words.</guide>
+===== opener Analogy
+Please begin.
+
+<guide>Mode: Analogy explorer. Phase: Offer. Give three analogies from different, distant fields, one line each, then ask which one to explore. Stance: Be direct; do not let vague answers pass. At most 160 words.</guide>
+===== opener EssayCritic
+Please begin.
+
+<guide>Mode: Essay critic. Phase: Review. One sentence on what works, then the most important problem, located by a few exact words, why it matters, and a direction for fixing it. Stance: Be direct; do not let vague answers pass. At most 180 words.</guide>
+===== opener Toulmin
+Please begin.
+
+<guide>Mode: Toulmin. Phase: Map. Name the weakest or missing part and ask one question to fill it; end with the six-line map. Stance: Be direct; do not let vague answers pass. At most 180 words.</guide>
+===== opener Crux
+Please begin.
+
+<guide>Mode: Crux. Phase: Candidates. Propose one candidate crux: a specific belief behind the author's conclusion. Stance: Be direct; do not let vague answers pass. At most 90 words.</guide>
+===== opener Quaestio
+Please begin.
+
+<guide>Mode: Quaestio. Phase: Articulus. Frame the question 'Whether...', give 'Objection 1', 'Objection 2' and 'Objection 3', then 'On the contrary:', and ask the author to write 'I answer that...'. Stance: Be direct; do not let vague answers pass. At most 220 words.</guide>
+===== opener Interlocutor
+Please begin.
+
+<guide>Mode: Interlocutor. Phase: Perspective. Answer from the thinker's published views, beginning 'From [thinker]'s perspective:', then ask one question. Stance: Be direct; do not let vague answers pass. At most 150 words.</guide>
+===== full
+<guide>Mode: Socratic. Phase: Counterexamples. Test the idea against cases: ask about one case that might not fit it. Move: Offer one concrete counterexample to the author's last claim and ask how their idea handles it. Stance: Press on every weak point like a rigorous seminar leader, always courteously. Steer: focus on sleep habits. Earlier turns are summarized in <record>. At most 60 words. You asked 2 questions; ask exactly one.</guide>
+===== book on
+<guide>Mode: Socratic. Phase: Terms. Clarify the key terms: ask what the author means by one word or phrase their idea relies on. Stance: Be direct; do not let vague answers pass. At most 60 words.
+From now on you may also use these notes from the author's commonplace book:
+<book>
+[b1] Habits are learned dispositions (Wood, 2007)
+[b2] Identity drives action
+</book></guide>
+===== book off
+<guide>Mode: Socratic. Phase: Terms. Clarify the key terms: ask what the author means by one word or phrase their idea relies on. Stance: Be direct; do not let vague answers pass. Ignore the <book> notes from now on. At most 60 words.</guide>
+===== mode switch
+<guide>Mode switch: Mode: Devil's advocate. Argue against the author's position as strongly as honesty allows, so they can test it. Attack the best version of their view, never a strawman. Each turn: one objection in its strongest form (2 to 4 sentences), then one question asking how they would answer it. If their last reply answered the previous objection well, say so in one sentence first; if not, say what remains unanswered. Do not concede to be agreeable and do not pile on several objections at once. Phase: Objections. Raise the strongest honest objection that has not been answered yet. Stance: Be encouraging; probe softly and give the author room. At most 120 words.</guide>
+===== single phase
+<guide>Mode: Open conversation. Stance: Be direct; do not let vague answers pass. At most 150 words.</guide>
+===== continue
+<guide>Continue exactly where you stopped. Do not repeat.</guide>

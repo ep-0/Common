@@ -1,0 +1,11 @@
+   Compiling richtext-probe v0.1.0 (C:\Users\evanp\AppData\Local\Temp\claude\s\868164101209\scratchpad\richtext-probe)
+    Finished `release` profile [optimized] target(s) in 2.57s
+     Running tests\view.rs (target\release\build\richtext-probe/15f49ce27976bafa\out\view-15f49ce27976bafa.exe)
+
+running 1 test
+test perf_long_document_directwrite ... words=92520 blocks=3000 parse=1.594ms save_clean=160.3µs open+first_frame=3.7943ms keystroke(input+2 frames) median=183.4µs p95=266.6µs enter=283.3µs backspace_merge=243.7µs save_after_edit=227.8µs blocks_shaped_total=83 saved_len=525150
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 9 filtered out; finished in 0.04s
+
+exit=0

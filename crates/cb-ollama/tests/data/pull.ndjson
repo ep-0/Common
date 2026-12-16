@@ -1,0 +1,11 @@
+{"status":"pulling manifest"}
+{"status":"pulling 06507c7b4268","digest":"sha256:06507c7b42688469c4e7298b0a1e16deff06caf291cf0a5b278c308249c3e439","total":639150592}
+{"status":"pulling 06507c7b4268","digest":"sha256:06507c7b42688469c4e7298b0a1e16deff06caf291cf0a5b278c308249c3e439","total":639150592,"completed":241970}
+{"status":"pulling 06507c7b4268","digest":"sha256:06507c7b42688469c4e7298b0a1e16deff06caf291cf0a5b278c308249c3e439","total":639150592,"completed":319575296}
+{"status":"pulling 06507c7b4268","digest":"sha256:06507c7b42688469c4e7298b0a1e16deff06caf291cf0a5b278c308249c3e439","total":639150592,"completed":639150592}
+{"status":"pulling 7f1cd2d1ca2c","digest":"sha256:7f1cd2d1ca2c0cdbae1b2cd5e1a8b4e86b8aee9cb53b0cdbd8e9a61e7d4f1c39","total":1400}
+{"status":"pulling 7f1cd2d1ca2c","digest":"sha256:7f1cd2d1ca2c0cdbae1b2cd5e1a8b4e86b8aee9cb53b0cdbd8e9a61e7d4f1c39","total":1400,"completed":1400}
+{"status":"verifying sha256 digest"}
+{"status":"writing manifest"}
+{"status":"removing any unused layers"}
+{"status":"success"}

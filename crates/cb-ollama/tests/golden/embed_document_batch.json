@@ -1,0 +1,15 @@
+{
+  "model": "qwen3-embedding:0.6b",
+  "input": [
+    "The unexamined life is not worth living.",
+    "Que sais-je?"
+  ],
+  "dimensions": 1024,
+  "truncate": true,
+  "options": {
+    "num_ctx": 8192,
+    "num_gpu": 0,
+    "num_thread": 4
+  },
+  "keep_alive": "30m"
+}

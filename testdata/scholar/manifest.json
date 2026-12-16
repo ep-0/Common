@@ -1,0 +1,308 @@
+{
+  "_comment": "FakeScholar routes (cb-testkit src/scholar/routes.rs documents the format). Recorded bodies come from docs/research/api-samples (2026-12-16). First match wins; catch-alls last.",
+  "routes": [
+    {
+      "source": "open_alex",
+      "path": "/works",
+      "query": {
+        "search": "procrastination"
+      },
+      "headers": {
+        "X-RateLimit-Cost-USD": "0.001",
+        "X-RateLimit-Credits-Used": "10",
+        "X-RateLimit-Limit": "1000",
+        "X-RateLimit-Limit-USD": "0.1",
+        "X-RateLimit-Onetime-Remaining": "0",
+        "X-RateLimit-Prepaid-Remaining-USD": "0",
+        "X-RateLimit-Remaining": "960",
+        "X-RateLimit-Remaining-USD": "0.096",
+        "X-RateLimit-Reset": "63204"
+      },
+      "file": "openalex/works_search_procrastination.json",
+      "notes": "recorded 2026-12-16 with per-page=8 and a select list"
+    },
+    {
+      "source": "open_alex_semantic",
+      "path": "/works",
+      "query": {
+        "search.semantic": "putting off important work until tomorrow"
+      },
+      "headers": {
+        "X-RateLimit-Cost-USD": "0.001",
+        "X-RateLimit-Credits-Used": "10",
+        "X-RateLimit-Limit": "1000",
+        "X-RateLimit-Limit-USD": "0.1",
+        "X-RateLimit-Onetime-Remaining": "0",
+        "X-RateLimit-Prepaid-Remaining-USD": "0",
+        "X-RateLimit-Remaining": "950",
+        "X-RateLimit-Remaining-USD": "0.095",
+        "X-RateLimit-Reset": "63201"
+      },
+      "file": "openalex/works_semantic_putting_off.json",
+      "notes": "recorded; meta.count is fixed at 50"
+    },
+    {
+      "source": "wikipedia",
+      "lang": "en",
+      "query": {
+        "action": "query",
+        "generator": "search",
+        "gsrsearch": "procrastination"
+      },
+      "file": "wikipedia/en_search_procrastination.json",
+      "notes": "recorded; pages are not in rank order (sort by index)"
+    },
+    {
+      "source": "wikiquote",
+      "lang": "en",
+      "query": {
+        "action": "query",
+        "list": "search",
+        "srsearch": "\"suffer more often in imagination than in reality\""
+      },
+      "file": "wikiquote/search_phrase_imagination.json",
+      "notes": "recorded phrase search"
+    },
+    {
+      "source": "wikiquote",
+      "lang": "en",
+      "query": {
+        "action": "query",
+        "list": "search",
+        "srsearch": "Seneca"
+      },
+      "file": "wikiquote/search_seneca.json",
+      "notes": "recorded"
+    },
+    {
+      "source": "wikiquote",
+      "lang": "en",
+      "query": {
+        "action": "parse",
+        "page": "Seneca the Younger",
+        "prop": "sections|wikitext|properties"
+      },
+      "file": "wikiquote/parse_seneca_the_younger.json",
+      "notes": "derived: the two recorded parse responses merged (the combined call SHAPES.md recommends)"
+    },
+    {
+      "source": "wikiquote",
+      "lang": "en",
+      "query": {
+        "action": "parse",
+        "page": "Seneca the Younger",
+        "prop": "sections|wikitext"
+      },
+      "file": "wikiquote/parse_sections_wikitext_seneca_the_younger.json",
+      "notes": "recorded"
+    },
+    {
+      "source": "wikiquote",
+      "lang": "en",
+      "query": {
+        "action": "parse",
+        "page": "Seneca the Younger",
+        "prop": "properties"
+      },
+      "file": "wikiquote/parse_properties_seneca_the_younger.json",
+      "notes": "recorded"
+    },
+    {
+      "source": "wikidata",
+      "query": {
+        "action": "wbsearchentities",
+        "search": "Seneca"
+      },
+      "file": "wikidata/wbsearchentities_seneca.json",
+      "notes": "recorded"
+    },
+    {
+      "source": "wikidata",
+      "query": {
+        "action": "wbgetentities",
+        "ids": "Q2054"
+      },
+      "file": "wikidata/wbgetentities_Q2054.json",
+      "notes": "recorded with props=labels|descriptions|claims|sitelinks and sitefilter=enwiki|enwikiquote"
+    },
+    {
+      "source": "sep",
+      "path": "/search/searcher.py",
+      "query": {
+        "query": "procrastination"
+      },
+      "file": "sep/search_procrastination.html",
+      "notes": "recorded; local test fixture only, never shipped"
+    },
+    {
+      "source": "sep",
+      "path": "/search/search",
+      "query": {
+        "query": "procrastination"
+      },
+      "file": "sep/search_procrastination.html",
+      "notes": "the same recorded page under the endpoint the site's own form uses"
+    },
+    {
+      "source": "iep",
+      "path": "/search",
+      "query": {
+        "search": "weakness of will"
+      },
+      "headers": {
+        "X-WP-Total": "164",
+        "X-WP-TotalPages": "33",
+        "Link": "<{base}/search?search=weakness+of+will&per_page=5&page=2>; rel=\"next\""
+      },
+      "file": "iep/search_weakness_of_will.json",
+      "notes": "recorded with per_page=5; pagination is in the headers"
+    },
+    {
+      "source": "iep",
+      "path": "/search",
+      "query": {
+        "search": "procrastination"
+      },
+      "headers": {
+        "X-WP-Total": "3",
+        "X-WP-TotalPages": "1"
+      },
+      "file": "iep/search_procrastination.json",
+      "notes": "recorded"
+    },
+    {
+      "source": "iep",
+      "path": "/posts",
+      "query": {
+        "include": "36870,35492,34576,34456,25093"
+      },
+      "headers": {
+        "X-WP-Total": "5",
+        "X-WP-TotalPages": "1"
+      },
+      "file": "iep/posts_include_excerpts.json",
+      "notes": "recorded: the posts of the weakness-of-will search"
+    },
+    {
+      "source": "open_library",
+      "path": "/search.json",
+      "query": {
+        "q": "procrastination"
+      },
+      "file": "openlibrary/search_procrastination.json",
+      "notes": "recorded"
+    },
+    {
+      "source": "open_alex",
+      "path": "/works",
+      "headers": {
+        "X-RateLimit-Cost-USD": "0.001",
+        "X-RateLimit-Credits-Used": "10",
+        "X-RateLimit-Limit": "1000",
+        "X-RateLimit-Limit-USD": "0.1",
+        "X-RateLimit-Onetime-Remaining": "0",
+        "X-RateLimit-Prepaid-Remaining-USD": "0",
+        "X-RateLimit-Remaining": "940",
+        "X-RateLimit-Remaining-USD": "0.094",
+        "X-RateLimit-Reset": "63200"
+      },
+      "file": "openalex/works_empty.json",
+      "notes": "synthesized: no results"
+    },
+    {
+      "source": "open_alex_semantic",
+      "path": "/works",
+      "headers": {
+        "X-RateLimit-Cost-USD": "0.001",
+        "X-RateLimit-Credits-Used": "10",
+        "X-RateLimit-Limit": "1000",
+        "X-RateLimit-Limit-USD": "0.1",
+        "X-RateLimit-Onetime-Remaining": "0",
+        "X-RateLimit-Prepaid-Remaining-USD": "0",
+        "X-RateLimit-Remaining": "940",
+        "X-RateLimit-Remaining-USD": "0.094",
+        "X-RateLimit-Reset": "63200"
+      },
+      "file": "openalex/works_empty.json",
+      "notes": "synthesized: no results"
+    },
+    {
+      "source": "wikipedia",
+      "query": {
+        "action": "query"
+      },
+      "file": "wikipedia/search_empty.json",
+      "notes": "synthesized: a generator search without hits has no query object"
+    },
+    {
+      "source": "wikiquote",
+      "query": {
+        "action": "parse"
+      },
+      "file": "wikiquote/parse_missingtitle.json",
+      "notes": "synthesized: missingtitle error"
+    },
+    {
+      "source": "wikiquote",
+      "query": {
+        "action": "query"
+      },
+      "file": "wikiquote/search_empty.json",
+      "notes": "synthesized: no hits"
+    },
+    {
+      "source": "wikidata",
+      "query": {
+        "action": "wbsearchentities"
+      },
+      "file": "wikidata/wbsearchentities_empty.json",
+      "notes": "synthesized: no hits; searchinfo.search echoes the request (templated body)"
+    },
+    {
+      "source": "wikidata",
+      "query": {
+        "action": "wbgetentities"
+      },
+      "file": "wikidata/wbgetentities_missing.json",
+      "notes": "synthesized: a missing entity keyed by the requested id (a templated body echoing ids; one id per request)"
+    },
+    {
+      "source": "sep",
+      "path": "/search/searcher.py",
+      "file": "sep/search_empty.html",
+      "notes": "synthesized from the recorded page: no result listings"
+    },
+    {
+      "source": "sep",
+      "path": "/search/search",
+      "file": "sep/search_empty.html",
+      "notes": "synthesized from the recorded page: no result listings"
+    },
+    {
+      "source": "iep",
+      "path": "/search",
+      "headers": {
+        "X-WP-Total": "0",
+        "X-WP-TotalPages": "0"
+      },
+      "file": "iep/empty.json",
+      "notes": "synthesized: no hits"
+    },
+    {
+      "source": "iep",
+      "path": "/posts",
+      "headers": {
+        "X-WP-Total": "0",
+        "X-WP-TotalPages": "0"
+      },
+      "file": "iep/empty.json",
+      "notes": "synthesized: no posts"
+    },
+    {
+      "source": "open_library",
+      "path": "/search.json",
+      "file": "openlibrary/search_empty.json",
+      "notes": "synthesized: no docs; q echoes the request (templated body)"
+    }
+  ]
+}

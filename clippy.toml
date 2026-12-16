@@ -1,0 +1,6 @@
+# Workspace defaults (every crate without its own clippy.toml).
+# Tests may unwrap/expect; runtime paths may not (workspace lint `clippy::unwrap_used = "warn"`, CI runs -D warnings).
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+# Frozen §4 signatures such as cb_llm::Scheduler::new take 8 parameters.
+too-many-arguments-threshold = 10

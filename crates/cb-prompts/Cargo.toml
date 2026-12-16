@@ -1,0 +1,20 @@
+[package]
+name = "cb-prompts"
+description = "Every prompt, JSON schema, validator, sampling preset and dialogue ModeSpec"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+cb-types = { workspace = true }
+cb-text = { workspace = true }
+cb-faithful = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+[dev-dependencies]
+proptest = { workspace = true }
