@@ -22,6 +22,8 @@ pub const MOST_PART: u64 = 16 << 20;
 const MOST_BOOK: u64 = 256 << 20;
 /// The most elements in one part.
 const MOST_NODES: u32 = 2_000_000;
+/// The most chapters of a book: no book has more, and what comes after them is left out.
+pub const MOST_CHAPTERS: usize = 5_000;
 
 /// Why a book cannot be read.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -135,7 +137,15 @@ fn read<R: Read + Seek>(from: R) -> Result<Book, EpubError> {
     if zip.len() > MOST_ENTRIES {
         return Err(damaged("too many files in it"));
     }
-    package::read(&mut Parts { zip, read: 0 })
+    // Some books name their files with other capitals than their links do: the names in small letters, made once, so
+    // that a link to no file is not a search through all of them.
+    let mut lower = HashMap::new();
+    for ix in 0..zip.len() {
+        if let Some(name) = zip.name_for_index(ix) {
+            lower.entry(name.to_lowercase()).or_insert(ix);
+        }
+    }
+    package::read(&mut Parts { zip, read: 0, lower })
 }
 
 /// The files in the zip, read with limits.
@@ -143,16 +153,14 @@ pub(crate) struct Parts<R> {
     zip: zip::ZipArchive<R>,
     /// Bytes of chapters read so far.
     read: u64,
+    /// The files by their names in small letters.
+    lower: HashMap<String, usize>,
 }
 
 impl<R: Read + Seek> Parts<R> {
     /// The file at `name`, as text, if it is there.
     pub(crate) fn text(&mut self, name: &str) -> Result<Option<String>, EpubError> {
-        // Some books name their files with other capitals than their links do.
-        let wanted = name.to_lowercase();
-        let found = self.zip.index_for_name(name).or_else(|| {
-            (0..self.zip.len()).find(|ix| self.zip.name_for_index(*ix).is_some_and(|n| n.to_lowercase() == wanted))
-        });
+        let found = self.zip.index_for_name(name).or_else(|| self.lower.get(&name.to_lowercase()).copied());
         let Some(ix) = found else { return Ok(None) };
         let mut file = self.zip.by_index(ix).map_err(|e| damaged(format!("{name}: {e}")))?;
         if file.encrypted() {
@@ -175,26 +183,39 @@ impl<R: Read + Seek> Parts<R> {
     }
 }
 
-/// A part of the book as XML. The XHTML of books often uses HTML's names for letters (`&nbsp;`), which XML does not
-/// know: they are put as numbers first.
+/// A part of the book as XML, once `text::readable` has made it ready: without its document type, and with HTML's names
+/// for letters (`&nbsp;`), which XML does not know, put as numbers. A document type that is still there is an error, so
+/// that names declared in it (which can make a few bytes into gigabytes of text) are never unpacked.
 pub(crate) fn xml(text: &str) -> Result<roxmltree::Document<'_>, String> {
-    let options = roxmltree::ParsingOptions { allow_dtd: true, nodes_limit: MOST_NODES, ..roxmltree::ParsingOptions::default() };
+    let options = roxmltree::ParsingOptions { allow_dtd: false, nodes_limit: MOST_NODES, ..roxmltree::ParsingOptions::default() };
     roxmltree::Document::parse_with_options(text, options).map_err(|e| e.to_string())
 }
 
 impl Book {
-    /// Where a place in the book is, as a footnote says it: "bk. VII", "ch. 3", "Preface". It is the line of the
-    /// contents that the place is under, when that is short; else the chapter's own heading; else its number.
+    /// Where a place in the book is, as a footnote says it: "bk. VII", "ch. 3", "Preface", "Republic, bk. VII". It is
+    /// the line of the contents that the place is under, when that is short; else the heading nearest before it in its
+    /// chapter; else the chapter's number.
     #[must_use]
     pub fn place_name(&self, chapter: usize, block: usize) -> String {
         let under = self.contents.iter().enumerate().filter(|(_, e)| (e.chapter, e.block) <= (chapter, block));
         let under = under.max_by_key(|(ix, e)| (e.chapter, e.block, *ix)).map(|(ix, _)| ix);
-        let heading = self.chapters.get(chapter).and_then(|c| {
-            c.blocks.iter().find(|b| matches!(b.kind, Kind::Heading(_))).map(Block::text)
-        });
+        // A file can hold several sections, so the heading is the one nearest before the place, not the file's first,
+        // which can be of an earlier section or come after the words. When that one is too long to cite, it is the
+        // nearest of a section around it (a heading of a higher level); one of an earlier section is passed over.
+        let heading = || {
+            let mut level = u8::MAX;
+            let blocks = self.chapters.get(chapter)?.blocks.iter().take(block.saturating_add(1));
+            blocks.rev().find_map(|b| match b.kind {
+                Kind::Heading(of) if of < level => {
+                    level = of;
+                    cited(&b.text())
+                }
+                _ => None,
+            })
+        };
         under
             .and_then(|ix| self.cited_with_parts(ix))
-            .or_else(|| heading.as_deref().and_then(cited))
+            .or_else(heading)
             .unwrap_or_else(|| format!("ch. {}", chapter + 1))
     }
 
@@ -210,10 +231,33 @@ impl Book {
             depth = outer.depth;
             match cited(&outer.name) {
                 Some(name) if ["bk. ", "pt. ", "vol. "].iter().any(|p| name.starts_with(p)) => names.insert(0, name),
+                // In a book of several works, "bk. VII" could be of any of them: the work is named first.
+                Some(name) if depth == 0 && division(&entry.name).is_some() => {
+                    if let Some(work) = self.work(name) {
+                        names.insert(0, work);
+                    }
+                    break;
+                }
                 _ => break,
             }
         }
         Some(names.join(", "))
+    }
+
+    /// A line at the top of the contents, above a numbered part, as a footnote names it before the part: the work, in a
+    /// book of several (Plato's dialogues, the works of Aristotle), or a part of the book that has no number
+    /// ("Introduction, sec. 1"). Not when it is the book itself (its title, or the title with more words), nor when it
+    /// is only the contents. "The Republic" is cited as "Republic", as footnotes do.
+    fn work(&self, name: String) -> Option<String> {
+        let bare = |name: &str| {
+            let name = tidied(name).to_lowercase();
+            name.strip_prefix("the ").map_or(name.clone(), str::to_owned)
+        };
+        let several = self.contents.iter().filter(|e| e.depth == 0).nth(1).is_some();
+        let (line, title) = (bare(&name), self.title.as_deref().map(bare).unwrap_or_default());
+        let the_book = !title.is_empty() && (title.contains(&line) || line.contains(&title));
+        let contents = ["contents", "table of contents"].contains(&line.as_str());
+        (several && !the_book && !contents).then(|| name.strip_prefix("The ").map_or(name.clone(), str::to_owned))
     }
 }
 
@@ -222,8 +266,25 @@ impl Book {
 #[must_use]
 pub fn cited(name: &str) -> Option<String> {
     const LONGEST: usize = 32;
+    if let Some(division) = division(name) {
+        return Some(division);
+    }
+    let name = tidied(name);
+    if name.is_empty() || name.chars().count() > LONGEST {
+        return None;
+    }
+    Some(if is_shouting(&name) { quieter(&name) } else { name })
+}
+
+/// A name with single spaces, and no stops at its end.
+fn tidied(name: &str) -> String {
     let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
-    let name = name.trim_end_matches(['.', ':', ',', ';', '\u{2014}', '-']).trim();
+    name.trim_end_matches(['.', ':', ',', ';', '\u{2014}', '-']).trim().to_owned()
+}
+
+/// A numbered part of a book, as a footnote gives it: "BOOK VII." is "bk. VII", "Chapter 3" "ch. 3".
+fn division(name: &str) -> Option<String> {
+    let name = tidied(name);
     let mut words = name.split(' ');
     let first = words.next()?.to_lowercase();
     let short = match first.as_str() {
@@ -239,17 +300,9 @@ pub fn cited(name: &str) -> Option<String> {
         "lecture" => Some("lecture"),
         "essay" => Some("essay"),
         _ => None,
-    };
-    if let (Some(short), Some(number)) = (short, words.next()) {
-        let number = number.trim_end_matches(['.', ':', ',', ';']);
-        if is_number(number) {
-            return Some(format!("{short} {}", number_as_written(number)));
-        }
-    }
-    if name.is_empty() || name.chars().count() > LONGEST {
-        return None;
-    }
-    Some(if is_shouting(name) { quieter(name) } else { name.to_owned() })
+    }?;
+    let number = words.next()?.trim_end_matches(['.', ':', ',', ';']);
+    is_number(number).then(|| format!("{short} {}", number_as_written(number)))
 }
 
 /// "3", "VII", "iv", "One", "first".
@@ -289,7 +342,72 @@ fn quieter(name: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::cited;
+    use super::{Block, Book, Chapter, Entry, Kind, Span, cited};
+
+    fn block(kind: Kind, text: &str) -> Block {
+        Block { kind, spans: vec![Span { text: text.to_owned(), italic: false }] }
+    }
+
+    fn chapter(blocks: Vec<Block>) -> Chapter {
+        Chapter { blocks, ..Chapter::default() }
+    }
+
+    fn entry(depth: u8, name: &str, chapter: usize) -> Entry {
+        Entry { depth, name: name.to_owned(), chapter, block: 0 }
+    }
+
+    #[test]
+    fn a_place_is_named_by_the_heading_nearest_before_it() {
+        let (h2, h3, p) = (Kind::Heading(2), Kind::Heading(3), Kind::Paragraph);
+        let long = "Of the Different Kinds of Government and Their Corruptions";
+        let book = Book {
+            chapters: vec![
+                // Several sections in one file.
+                chapter(vec![block(h2, "Preface"), block(p, "a"), block(h2, "Second Thoughts"), block(p, "b"), block(h2, "Third")]),
+                // Words before the heading.
+                chapter(vec![block(p, "An epigraph."), block(h2, "Letter VII"), block(p, "c")]),
+                // A section too long to cite, in a book.
+                chapter(vec![block(h2, "BOOK III"), block(p, "d"), block(h3, "Of Laws"), block(p, "e"), block(h3, long), block(p, "f")]),
+            ],
+            // Lines of the contents too long to cite.
+            contents: vec![entry(0, long, 0), entry(0, long, 1), entry(0, long, 2)],
+            ..Book::default()
+        };
+        assert_eq!(book.place_name(0, 3), "Second Thoughts");
+        assert_eq!(book.place_name(0, 1), "Preface");
+        assert_eq!(book.place_name(1, 0), "ch. 2", "the heading after the words is not theirs");
+        assert_eq!(book.place_name(1, 2), "letter VII");
+        assert_eq!(book.place_name(2, 5), "bk. III", "not the section of laws before it");
+        assert_eq!(book.place_name(2, 3), "Of Laws");
+    }
+
+    #[test]
+    fn a_work_is_named_only_in_a_book_of_several() {
+        let one = |title: &str, contents: Vec<Entry>| Book {
+            title: Some(title.to_owned()),
+            chapters: vec![chapter(vec![block(Kind::Paragraph, "a")]), chapter(vec![block(Kind::Paragraph, "b")])],
+            contents,
+            ..Book::default()
+        };
+        // The work is the book itself.
+        let republic = one("The Republic", vec![entry(0, "Notes", 0), entry(0, "THE REPUBLIC", 0), entry(1, "Book VII", 1)]);
+        assert_eq!(republic.place_name(1, 0), "bk. VII");
+        // The book itself, with more words.
+        let novel = one("The Brothers Karamazov: A Novel", vec![entry(0, "Cover", 0), entry(0, "THE BROTHERS KARAMAZOV", 0), entry(1, "Book I", 1)]);
+        assert_eq!(novel.place_name(1, 0), "bk. I");
+        // A part of the book without a number.
+        let kant = one("Critique of Pure Reason", vec![entry(0, "Preface", 0), entry(0, "Introduction", 1), entry(1, "Section II", 1)]);
+        assert_eq!(kant.place_name(1, 0), "Introduction, sec. II");
+        // Only one line at the top.
+        let wrapped = one("Plato", vec![entry(0, "The Republic", 0), entry(1, "Book VII", 1)]);
+        assert_eq!(wrapped.place_name(1, 0), "bk. VII");
+        // Only the contents.
+        let contents = one("Plato", vec![entry(0, "Cover", 0), entry(0, "Contents", 0), entry(1, "Chapter 2", 1)]);
+        assert_eq!(contents.place_name(1, 0), "ch. 2");
+        // A section that is not numbered stays as it is.
+        let several = one("Dialogues", vec![entry(0, "Euthyphro", 0), entry(0, "The Laws", 1), entry(1, "Prelude", 1)]);
+        assert_eq!(several.place_name(1, 0), "Prelude");
+    }
 
     #[test]
     fn names_are_cited_short() {

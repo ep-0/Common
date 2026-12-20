@@ -26,18 +26,79 @@ pub(crate) fn decoded(bytes: &[u8]) -> String {
     }
 }
 
-/// HTML's names for letters, which XML does not know, as numbers. A name not known here is taken out.
+/// A part made ready to be read as XML: without its document type, and with HTML's names for letters as numbers.
+pub(crate) fn readable(text: &str) -> Cow<'_, str> {
+    match without_document_type(text) {
+        Cow::Borrowed(text) => with_numbered_letters(text),
+        Cow::Owned(text) => Cow::Owned(with_numbered_letters(&text).into_owned()),
+    }
+}
+
+/// The part without its `<!DOCTYPE …>`. The names it declares can each stand for others (`<!ENTITY b "&a;&a;&a;">`), so
+/// that a few kilobytes stand for gigabytes of text; and nothing in a book needs them, as HTML's names for letters are
+/// put as numbers here. What is not understood is left as it is, and the XML reader then says the part is broken.
+fn without_document_type(text: &str) -> Cow<'_, str> {
+    let bytes = text.as_bytes();
+    let found = |from: usize, what: &[u8]| bytes[from..].windows(what.len()).position(|w| w == what).map(|at| from + at + what.len());
+    // Before it there can only be spaces, the XML declaration and other instructions, and comments.
+    let mut at = 0;
+    loop {
+        while bytes.get(at).is_some_and(u8::is_ascii_whitespace) {
+            at += 1;
+        }
+        let next = match &bytes[at..] {
+            [b'<', b'?', ..] => found(at, b"?>"),
+            [b'<', b'!', b'-', b'-', ..] => found(at + 4, b"-->"),
+            _ => break,
+        };
+        let Some(next) = next else { return Cow::Borrowed(text) };
+        at = next;
+    }
+    if !bytes.get(at..at + 9).is_some_and(|b| b.eq_ignore_ascii_case(b"<!DOCTYPE")) {
+        return Cow::Borrowed(text);
+    }
+    // Its end is the first '>' that is not in quotes, a comment, an instruction, or the brackets of its declarations.
+    let mut ix = at + 9;
+    let mut declarations = false;
+    while ix < bytes.len() {
+        let next = match bytes[ix] {
+            quote @ (b'"' | b'\'') => found(ix + 1, &[quote]),
+            b'<' if bytes[ix..].starts_with(b"<!--") => found(ix + 4, b"-->"),
+            b'<' if bytes[ix..].starts_with(b"<?") => found(ix + 2, b"?>"),
+            b'[' => {
+                declarations = true;
+                Some(ix + 1)
+            }
+            b']' => {
+                declarations = false;
+                Some(ix + 1)
+            }
+            b'>' if !declarations => {
+                return Cow::Owned(format!("{}{}", &text[..at], &text[ix + 1..]));
+            }
+            _ => Some(ix + 1),
+        };
+        let Some(next) = next else { break };
+        ix = next;
+    }
+    Cow::Borrowed(text)
+}
+
+/// HTML's names for letters, which XML does not know, as numbers. A name not known here is taken out, whatever letters
+/// it is made of and however long it is, so that the XML reader never meets a name it does not know.
 pub(crate) fn with_numbered_letters(text: &str) -> Cow<'_, str> {
     if !text.contains('&') {
         return Cow::Borrowed(text);
     }
+    // The letters of XML's names, and some more.
+    let in_name = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.' | ':') || !c.is_ascii();
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     while let Some(at) = rest.find('&') {
         out.push_str(&rest[..at]);
         rest = &rest[at..];
-        let name_len = rest[1..].bytes().take(32).take_while(u8::is_ascii_alphanumeric).count();
-        let named = name_len > 0 && rest.as_bytes().get(1 + name_len) == Some(&b';') && rest.as_bytes()[1].is_ascii_alphabetic();
+        let name_len = rest[1..].find(|c: char| !in_name(c)).unwrap_or(rest.len() - 1);
+        let named = name_len > 0 && rest[1 + name_len..].starts_with(';');
         if !named {
             out.push('&');
             rest = &rest[1..];
@@ -106,8 +167,8 @@ fn letter(name: &str) -> Option<char> {
 /// "eacute", "Uuml", "agrave" and the like.
 fn accented(name: &str) -> Option<char> {
     const BASES: &str = "aeiouyAEIOUYnNcC";
-    let (base, mark) = name.split_at(1);
-    let base = base.chars().next().filter(|c| BASES.contains(*c))?;
+    let base = name.chars().next().filter(|c| BASES.contains(*c))?;
+    let mark = &name[base.len_utf8()..];
     let mark = match mark {
         "acute" => '\u{301}',
         "grave" => '\u{300}',
@@ -132,7 +193,7 @@ fn accented(name: &str) -> Option<char> {
 
 /// The blocks of a chapter, and the places in it that can be linked to.
 pub(crate) fn chapter(xhtml: &str) -> Result<(Vec<Block>, HashMap<String, usize>), String> {
-    let xhtml = with_numbered_letters(xhtml);
+    let xhtml = readable(xhtml);
     let doc = crate::xml(&xhtml)?;
     let root = doc.root_element();
     let body = root.children().find(|n| n.has_tag_name_local("body")).unwrap_or(root);
@@ -276,9 +337,22 @@ fn is_space(c: char) -> bool {
     matches!(c, ' ' | '\t' | '\n' | '\r' | '\u{c}')
 }
 
-/// All the words under an element, with single spaces.
+/// All the words under an element, with single spaces: a title, an author, a line of the contents. Those are short, so
+/// no more than the first thousand nodes and letters under it are taken; else lines put one inside another, as a
+/// hostile book could, would each take all the words of those inside them, and the work would grow as its square.
 pub(crate) fn words_of(node: Node<'_, '_>) -> String {
-    let all: String = node.descendants().filter(Node::is_text).filter_map(|n| n.text()).collect();
+    const MOST: usize = 1_000;
+    let mut all = String::new();
+    for text in node.descendants().take(MOST).filter(Node::is_text).filter_map(|n| n.text()) {
+        let mut room = MOST.saturating_sub(all.len()).min(text.len());
+        while !text.is_char_boundary(room) {
+            room -= 1;
+        }
+        all.push_str(&text[..room]);
+        if all.len() >= MOST {
+            break;
+        }
+    }
     all.split(is_space).filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" ")
 }
 
@@ -289,6 +363,40 @@ mod tests {
     #[test]
     fn letters_named_as_in_html_become_numbers() {
         assert_eq!(with_numbered_letters("a&nbsp;b &amp; c&mdash;d &eacute;t&eacute; &zork; &#160; & x"), "a&#160;b &amp; c&#8212;d &#233;t&#233;  &#160; & x");
+        // Names HTML does not have are taken out, whatever they are made of.
+        let long = "a".repeat(40);
+        assert_eq!(with_numbered_letters(&format!("1&a_b;2&x-y.z;3&{long};4&\u{e9}t\u{e9};5&ns:n;6")), "123456");
+    }
+
+    #[test]
+    fn the_document_type_and_what_it_declares_are_taken_out() {
+        let declared = "<?xml version=\"1.0\"?>\n<!-- made > here -->\n<!DOCTYPE html PUBLIC \"-//W3C//DTD XHTML 1.1//EN\" \"x>y.dtd\" [\n\
+            <!ENTITY a_b \"]>&quot;'\">\n<!-- ]> -->\n<!ENTITY c.d '&a_b;&a_b;'>\n]>\n<html><p>&c.d;&nbsp;</p></html>";
+        assert_eq!(readable(declared), "<?xml version=\"1.0\"?>\n<!-- made > here -->\n\n<html><p>&#160;</p></html>");
+        let ready = readable(declared);
+        let doc = crate::xml(&ready).expect("it is read");
+        assert_eq!(doc.root_element().first_child().and_then(|p| p.text()), Some("\u{a0}"));
+        // A document type without declarations, as most books have.
+        assert_eq!(readable("<!DOCTYPE html>\n<html/>"), "\n<html/>");
+        // One that does not end is left for the XML reader, which will not read it.
+        let unended = "<!DOCTYPE html [<!ENTITY a \"x\">";
+        assert_eq!(readable(unended), unended);
+        assert!(crate::xml(declared).is_err(), "a document type is never read");
+        assert!(crate::xml("<html><p>&zork;</p></html>").is_err(), "and a name left is an error, never text");
+    }
+
+    #[test]
+    fn a_line_inside_others_is_only_a_line() {
+        let deep = 5_000;
+        let mut xml = String::new();
+        for ix in 0..deep {
+            xml.push_str(&format!("<a>Line {ix} "));
+        }
+        xml.push_str(&"</a>".repeat(deep));
+        let doc = crate::xml(&xml).expect("it is read");
+        let words = words_of(doc.root_element());
+        assert!(words.starts_with("Line 0 Line 1 Line 2 "), "{words}");
+        assert!(words.len() <= 1_000, "{}", words.len());
     }
 
     #[test]

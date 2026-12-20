@@ -85,3 +85,73 @@ fn a_book_is_read_from_its_file() {
     std::fs::remove_file(&path).ok();
     assert_eq!(book.chapters.len(), 2);
 }
+
+#[test]
+fn a_book_of_several_works_names_the_work_with_its_book() {
+    let book = from_bytes(&made::dialogues()).expect("the book is read");
+    let contents: Vec<(u8, &str)> = book.contents.iter().map(|e| (e.depth, e.name.as_str())).collect();
+    assert_eq!(
+        contents,
+        [(0, "Euthyphro"), (0, "The Republic"), (1, "Book I"), (1, "Book VII"), (0, "THE LAWS"), (1, "Book VII")]
+    );
+    // "bk. VII" alone could be of the Republic or of the Laws.
+    assert_eq!(book.place_name(2, 1), "Republic, bk. VII");
+    assert_eq!(book.place_name(3, 1), "Laws, bk. VII");
+    assert_eq!(book.place_name(1, 2), "Republic, bk. I");
+    assert_eq!(book.place_name(0, 1), "Euthyphro");
+    // A book of one work is as it was.
+    let republic = from_bytes(&made::republic()).expect("the book is read");
+    assert_eq!(republic.place_name(1, 3), "bk. VII");
+}
+
+#[test]
+fn a_book_that_declares_growing_names_is_read_without_them() {
+    let bytes = made::laughter();
+    assert!(bytes.len() < 64_000, "{}", bytes.len());
+    let started = std::time::Instant::now();
+    // The container, the package, the contents and the chapter each declare them.
+    let book = from_bytes(&bytes).expect("the book is read");
+    assert_eq!(book.title.as_deref(), Some("Laughter"));
+    assert_eq!(texts(&book, 0), ["Before.", "After."]);
+    let contents: Vec<&str> = book.contents.iter().map(|e| e.name.as_str()).collect();
+    assert_eq!(contents, ["Chapter One"]);
+    assert!(started.elapsed() < std::time::Duration::from_secs(20), "{:?}", started.elapsed());
+}
+
+#[test]
+fn a_spine_that_names_a_chapter_again_and_again_has_it_once() {
+    let book = from_bytes(&made::long_spine(1, 10_000, 0, 0)).expect("the book is read");
+    assert_eq!(book.chapters.len(), 1);
+    assert_eq!(texts(&book, 0), ["Chapter 0."]);
+    // More chapters than any book has: the rest are left out.
+    let many = cb_epub::MOST_CHAPTERS + 10;
+    let book = from_bytes(&made::long_spine(many, 1, 0, 0)).expect("the book is read");
+    assert_eq!(book.chapters.len(), cb_epub::MOST_CHAPTERS);
+    assert_eq!(texts(&book, cb_epub::MOST_CHAPTERS - 1), [format!("Chapter {}.", cb_epub::MOST_CHAPTERS - 1)]);
+}
+
+#[test]
+fn a_spine_of_many_chapters_that_are_not_there_is_read_quickly() {
+    // Before the fix each of these looked through all twenty thousand files of the zip: some minutes.
+    let bytes = made::long_spine(1, 1, 60_000, 19_990);
+    let started = std::time::Instant::now();
+    let book = from_bytes(&bytes).expect("the book is read");
+    assert_eq!(book.chapters.len(), 1);
+    assert!(started.elapsed() < std::time::Duration::from_secs(30), "{:?}", started.elapsed());
+}
+
+#[test]
+fn contents_nested_deep_are_read_quickly() {
+    // Before the fix each line counted all the lines around it: as the square of their number.
+    const DEEP: usize = 100_000;
+    for ncx in [false, true] {
+        let bytes = made::deep_contents(DEEP, ncx);
+        let started = std::time::Instant::now();
+        let book = from_bytes(&bytes).expect("the book is read");
+        assert_eq!(book.contents.len(), DEEP, "ncx {ncx}");
+        let depths: Vec<u8> = book.contents.iter().take(10).map(|e| e.depth).collect();
+        assert_eq!(depths, [0, 1, 2, 3, 4, 5, 6, 7, 8, 8], "ncx {ncx}");
+        assert_eq!(book.contents[DEEP - 1].name, format!("Line {}", DEEP - 1));
+        assert!(started.elapsed() < std::time::Duration::from_secs(30), "ncx {ncx}: {:?}", started.elapsed());
+    }
+}

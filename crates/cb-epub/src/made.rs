@@ -200,6 +200,177 @@ pub fn nested() -> Vec<u8> {
     with_chapter(&page("Deep", &deep))
 }
 
+/// Several of Plato's dialogues in one book, as his collected works are made: each work is a line at the top of the
+/// contents, and the *Republic* and the *Laws* have books under them, so that "Book VII" is a line of both.
+pub fn dialogues() -> Vec<u8> {
+    let opf = r#"<?xml version="1.0" encoding="utf-8"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="3.0">
+  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>The Dialogues of Plato</dc:title><dc:creator>Plato</dc:creator></metadata>
+  <manifest>
+    <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
+    <item id="e" href="euthyphro.xhtml" media-type="application/xhtml+xml"/>
+    <item id="r1" href="republic-1.xhtml" media-type="application/xhtml+xml"/>
+    <item id="r7" href="republic-7.xhtml" media-type="application/xhtml+xml"/>
+    <item id="l7" href="laws-7.xhtml" media-type="application/xhtml+xml"/>
+  </manifest>
+  <spine><itemref idref="e"/><itemref idref="r1"/><itemref idref="r7"/><itemref idref="l7"/></spine>
+</package>"#;
+    let nav = r#"<?xml version="1.0" encoding="utf-8"?>
+<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><head><title>Contents</title></head>
+<body><nav epub:type="toc"><ol>
+  <li><a href="euthyphro.xhtml">Euthyphro</a></li>
+  <li><a href="republic-1.xhtml">The Republic</a>
+    <ol><li><a href="republic-1.xhtml#book">Book I</a></li><li><a href="republic-7.xhtml">Book VII</a></li></ol></li>
+  <li><a href="laws-7.xhtml">THE LAWS</a><ol><li><a href="laws-7.xhtml">Book VII</a></li></ol></li>
+</ol></nav></body></html>"#;
+    let euthyphro = page(
+        "Euthyphro",
+        "<h2>Euthyphro</h2><p>Why have you left the Lyceum, Socrates? and what are you doing in the Porch of the King Archon?</p>",
+    );
+    let republic_1 = page("Book I", &format!(r#"<h1>The Republic</h1><h2 id="book">Book I</h2><p>{PIRAEUS}</p>"#));
+    let republic_7 = page("Book VII", &format!("<h2>Book VII</h2><p>{}</p><p>{FIRE}</p>", CAVE.replace('\u{2014}', "&#x2014;")));
+    let laws_7 = page("Book VII", "<h2>Book VII</h2><p>Of the nurture and education of children.</p>");
+    epub(&[
+        ("META-INF/container.xml", CONTAINER.as_bytes()),
+        ("OEBPS/content.opf", opf.as_bytes()),
+        ("OEBPS/nav.xhtml", nav.as_bytes()),
+        ("OEBPS/euthyphro.xhtml", euthyphro.as_bytes()),
+        ("OEBPS/republic-1.xhtml", republic_1.as_bytes()),
+        ("OEBPS/republic-7.xhtml", republic_7.as_bytes()),
+        ("OEBPS/laws-7.xhtml", laws_7.as_bytes()),
+    ])
+}
+
+/// A book whose every part declares names that stand for others, and uses them: each is a quarter of a megabyte of
+/// laughter, and the chapter has four hundred, so that a reader of XML that unpacks them makes a hundred megabytes of
+/// a few kilobytes (and gigabytes of a part as large as a part may be). The names are not HTML's names for letters.
+pub fn laughter() -> Vec<u8> {
+    // Longer than any name of a letter, and with the stops and lines that those do not have.
+    const NAME: &str = "laughter_of_the-gods.at_the_end_of_all_things";
+    let declared = |root: &str| {
+        let (ha, more) = ("ha".repeat(500), "&ha.ha-ha;".repeat(250));
+        format!("<!DOCTYPE {root} [\n<!ENTITY ha.ha-ha \"{ha}\">\n<!ENTITY {NAME} \"{more}\">\n]>")
+    };
+    let laughs = |times: usize| format!("&{NAME};").repeat(times);
+    let container = format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+{}
+<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container" class="{}">
+  <rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles>
+</container>"#,
+        declared("container"),
+        laughs(4)
+    );
+    let opf = format!(
+        r#"<?xml version="1.0" encoding="utf-8"?>
+{}
+<package xmlns="http://www.idpf.org/2007/opf" version="3.0">
+  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Laughter{}</dc:title></metadata>
+  <manifest>
+    <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
+    <item id="c" href="c.xhtml" media-type="application/xhtml+xml"/>
+  </manifest>
+  <spine><itemref idref="c"/></spine>
+</package>"#,
+        declared("package"),
+        laughs(4)
+    );
+    let nav = format!(
+        r#"<?xml version="1.0" encoding="utf-8"?>
+{}
+<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><head><title>Contents</title></head>
+<body><nav epub:type="toc"><ol><li><a href="c.xhtml">Chapter One{}</a></li></ol></nav></body></html>"#,
+        declared("html"),
+        laughs(4)
+    );
+    let chapter = format!(
+        r#"<?xml version="1.0" encoding="utf-8"?>
+{}
+<html xmlns="http://www.w3.org/1999/xhtml"><head><title>Laughter</title></head>
+<body><p>Before.</p><p>{}</p><p>After.</p></body></html>"#,
+        declared("html"),
+        laughs(400)
+    );
+    epub(&[
+        ("META-INF/container.xml", container.as_bytes()),
+        ("OEBPS/content.opf", opf.as_bytes()),
+        ("OEBPS/nav.xhtml", nav.as_bytes()),
+        ("OEBPS/c.xhtml", chapter.as_bytes()),
+    ])
+}
+
+/// A book of `files` chapters of a line each ("Chapter 0."), whose spine names each of them `times` times. Before
+/// them the spine names `missing` chapters that are not in the zip, which holds `others` pictures besides.
+pub fn long_spine(files: usize, times: usize, missing: usize, others: usize) -> Vec<u8> {
+    let (mut manifest, mut spine) = (String::new(), String::new());
+    for ix in 0..missing {
+        manifest.push_str(&format!(r#"<item id="m{ix}" href="gone/m{ix}.xhtml" media-type="application/xhtml+xml"/>"#));
+        spine.push_str(&format!(r#"<itemref idref="m{ix}"/>"#));
+    }
+    for ix in 0..files {
+        manifest.push_str(&format!(r#"<item id="c{ix}" href="c{ix}.xhtml" media-type="application/xhtml+xml"/>"#));
+    }
+    for _ in 0..times {
+        for ix in 0..files {
+            spine.push_str(&format!(r#"<itemref idref="c{ix}"/>"#));
+        }
+    }
+    let opf = format!(
+        r#"<?xml version="1.0" encoding="utf-8"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="3.0">
+  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Spine</dc:title></metadata>
+  <manifest>{manifest}</manifest>
+  <spine>{spine}</spine>
+</package>"#
+    );
+    let chapters = (0..files).map(|ix| (format!("OEBPS/c{ix}.xhtml"), page("Chapter", &format!("<p>Chapter {ix}.</p>")).into_bytes()));
+    let pictures = (0..others).map(|ix| (format!("OEBPS/images/p{ix}.jpg"), vec![0xFF, 0xD8, 0xFF, 0xD9]));
+    let files: Vec<(String, Vec<u8>)> = chapters.chain(pictures).collect();
+    let mut all: Vec<(&str, &[u8])> = vec![("META-INF/container.xml", CONTAINER.as_bytes()), ("OEBPS/content.opf", opf.as_bytes())];
+    all.extend(files.iter().map(|(n, b)| (n.as_str(), b.as_slice())));
+    zipped(&all, CompressionMethod::Stored)
+}
+
+/// A book whose contents are `deep` lines, each inside the one before, in `nav.xhtml` or, as older books have them, in
+/// `toc.ncx`.
+pub fn deep_contents(deep: usize, ncx: bool) -> Vec<u8> {
+    let mut lines = String::new();
+    for ix in 0..deep {
+        lines.push_str(&match ncx {
+            true => format!(r#"<navPoint id="p{ix}"><navLabel><text>Line {ix}</text></navLabel><content src="c.xhtml"/>"#),
+            false => format!(r#"<ol><li><a href="c.xhtml">Line {ix}</a>"#),
+        });
+    }
+    lines.push_str(&(if ncx { "</navPoint>" } else { "</li></ol>" }).repeat(deep));
+    let (item, toc, contents) = match ncx {
+        true => (
+            r#"<item id="toc" href="toc.ncx" media-type="application/x-dtbncx+xml"/>"#,
+            r#" toc="toc""#,
+            format!(r#"<?xml version="1.0"?><ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1"><navMap>{lines}</navMap></ncx>"#),
+        ),
+        false => (
+            r#"<item id="toc" href="toc.xhtml" media-type="application/xhtml+xml" properties="nav"/>"#,
+            "",
+            format!(r#"<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><body><nav epub:type="toc">{lines}</nav></body></html>"#),
+        ),
+    };
+    let opf = format!(
+        r#"<?xml version="1.0" encoding="utf-8"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="3.0">
+  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Deep</dc:title></metadata>
+  <manifest>{item}<item id="c" href="c.xhtml" media-type="application/xhtml+xml"/></manifest>
+  <spine{toc}><itemref idref="c"/></spine>
+</package>"#
+    );
+    let chapter = page("Deep", "<p>Deep contents.</p>");
+    epub(&[
+        ("META-INF/container.xml", CONTAINER.as_bytes()),
+        ("OEBPS/content.opf", opf.as_bytes()),
+        (if ncx { "OEBPS/toc.ncx" } else { "OEBPS/toc.xhtml" }, contents.as_bytes()),
+        ("OEBPS/c.xhtml", chapter.as_bytes()),
+    ])
+}
+
 /// A book of one chapter.
 fn with_chapter(xhtml: &str) -> Vec<u8> {
     let opf = r#"<?xml version="1.0" encoding="utf-8"?>
@@ -217,9 +388,14 @@ fn with_chapter(xhtml: &str) -> Vec<u8> {
 
 /// The files of an EPUB, the `mimetype` first and not packed, as the format asks.
 fn epub(files: &[(&str, &[u8])]) -> Vec<u8> {
+    zipped(files, CompressionMethod::Deflated)
+}
+
+/// The files of an EPUB, the others packed as `how` says (not packing is quicker, for books of many files).
+fn zipped(files: &[(&str, &[u8])], how: CompressionMethod) -> Vec<u8> {
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
     let stored = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
-    let packed = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+    let packed = SimpleFileOptions::default().compression_method(how);
     zip.start_file("mimetype", stored).expect("a file in memory");
     zip.write_all(b"application/epub+zip").expect("a file in memory");
     for (name, bytes) in files {
