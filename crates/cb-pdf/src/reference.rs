@@ -349,10 +349,10 @@ impl Margin {
 
 /// The reference at a place of a page of the book: what the pages before it said carries over.
 pub(crate) fn at(book: &Book, page: usize, offset: usize) -> Option<String> {
-    let margin = Margin::of(&book.text(page))?;
+    let margin = Margin::of(&book.text_shared(page))?;
     let mut carried = Known::default();
     for before in page.saturating_sub(BACK)..page {
-        carried = match Margin::of(&book.text(before)) {
+        carried = match Margin::of(&book.text_shared(before)) {
             Some(m) if m.system == margin.system && m.goes_on_from(carried) => m.end(carried),
             _ => Known::default(),
         };
