@@ -175,7 +175,7 @@ mod tests {
         AppDirs::from_roots(
             Path::new(r"C:\cb\config"),
             Path::new(r"C:\cb\data"),
-            Path::new(r"C:\Users\me\Documents\Common Book"),
+            Path::new(r"C:\Users\me\Documents\Common"),
         )
     }
 
@@ -201,8 +201,8 @@ mod tests {
         expected.editor.font_size = 19.5;
         assert_eq!(s, expected);
 
-        let s = apply_edit(&base(), &set("/ui/theme", json!("ink")), &dirs()).expect("edit");
-        assert_eq!(s.ui.theme, ThemeChoice::Ink);
+        let s = apply_edit(&base(), &set("/ui/theme", json!("light")), &dirs()).expect("edit");
+        assert_eq!(s.ui.theme, ThemeChoice::Light);
         let s = apply_edit(
             &base(),
             &set("/models/allow_evict_foreign", json!(false)),
@@ -253,14 +253,14 @@ mod tests {
     fn reset_restores_the_recommended_value() {
         let mut changed = base();
         changed.editor.font_size = 30.0;
-        changed.ui.theme = ThemeChoice::Contrast;
+        changed.ui.theme = ThemeChoice::System;
         changed.library_dir = PathBuf::from(r"D:\Notes");
         let s = apply_edit(&changed, &SettingsEdit::reset("/editor/font_size"), &dirs())
             .expect("reset");
         assert!((s.editor.font_size - 17.0).abs() < f32::EPSILON);
         assert_eq!(
             s.ui.theme,
-            ThemeChoice::Contrast,
+            ThemeChoice::System,
             "only the pointer is reset"
         );
         let s = apply_edit(&changed, &SettingsEdit::reset("/library_dir"), &dirs()).expect("reset");
@@ -340,7 +340,7 @@ mod tests {
         let pairs = [
             (
                 set("/editor/font_size", json!(20)),
-                set("/ui/theme", json!("ink")),
+                set("/ui/theme", json!("light")),
             ),
             (
                 set("/editor/autosave_idle_ms", json!(20_000)),

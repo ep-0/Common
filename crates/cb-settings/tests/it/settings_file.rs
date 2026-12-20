@@ -31,7 +31,7 @@ fn save_then_load_round_trips() {
     let store = SettingsStore::new(&dirs);
     let mut s = recommended(&dirs);
     s.editor.font_size = 19.5;
-    s.ui.theme = ThemeChoice::Ink;
+    s.ui.theme = ThemeChoice::Light;
     s.models.deep = Some(ModelProfile::recommended_deep());
     s.models.allow_evict_foreign = Some(true);
     s.network.polite_email = Some("me@example.org".into());
@@ -99,11 +99,11 @@ fn a_utf8_bom_is_accepted() {
     fs::create_dir_all(&dirs.config).expect("mkdir");
     fs::write(
         dirs.config.join("settings.json"),
-        b"\xEF\xBB\xBF{\"version\": 1, \"ui\": {\"theme\": \"sepia\"}}",
+        b"\xEF\xBB\xBF{\"version\": 1, \"ui\": {\"theme\": \"light\"}}",
     )
     .expect("write");
     let s = SettingsStore::new(&dirs).load_or_default().expect("load");
-    assert_eq!(s.ui.theme, ThemeChoice::Sepia);
+    assert_eq!(s.ui.theme, ThemeChoice::Light);
 }
 
 #[test]
@@ -119,7 +119,11 @@ fn a_version_0_file_is_backed_up_migrated_and_saved() {
     // The user's choices survive the migration.
     assert_eq!(s.models.primary.num_ctx, 12288);
     assert!((s.editor.font_size - 19.0).abs() < f32::EPSILON);
-    assert_eq!(s.ui.theme, ThemeChoice::Sepia);
+    assert_eq!(
+        s.ui.theme,
+        ThemeChoice::Dark,
+        "the old looks were never shown; the app was always dark"
+    );
     assert!(!s.network.is_enabled(SourceId::Sep));
     assert!(s.first_run_done);
     assert!(
@@ -187,7 +191,7 @@ fn a_newer_file_loads_read_only_and_is_never_overwritten() {
     assert!((s.editor.font_size - 22.0).abs() < f32::EPSILON);
     assert_eq!(
         s.ui.theme,
-        ThemeChoice::Paper,
+        ThemeChoice::Dark,
         "an unknown variant takes the default"
     );
 

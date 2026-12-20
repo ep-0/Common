@@ -2,13 +2,13 @@
 
 use cb_types::{
     Challenge, DialogueId, DialogueMode, DialogueQuery, DialogueSummary, GenMetrics, Page, Seed,
-    Turn, TurnId, TurnStatus,
+    Timestamp, TrashedDialogue, Turn, TurnId, TurnStatus,
 };
 use rusqlite::types::Value;
 use rusqlite::{Connection, OptionalExtension, params, params_from_iter};
 
 use crate::db::{
-    Db, IdBlob, enum_str, from_json, get_enum, get_id, get_opt_id, get_opt_json, get_ts, get_u32,
+    Db, IdBlob, enum_str, from_json, get_enum, get_id, get_opt_id, get_opt_json, get_opt_ts, get_ts, get_u32,
     now, to_json, ts,
 };
 use crate::fts;
@@ -16,6 +16,12 @@ use crate::{Store, StoreError};
 
 /// Default page size of `list` when `limit` is 0.
 const DEFAULT_LIST: u32 = 50;
+
+/// The dialogues (`d`) that lists and search show: not in the trash, and not one in which only a mode's ready-made
+/// opening line or a question from a lesson stands (a way to discuss or an idea was chosen, and then nothing was said).
+pub(super) const LISTED: &str = "d.deleted_at IS NULL AND NOT (d.seed_kind IN ('none', 'lesson')
+  AND EXISTS (SELECT 1 FROM dialogue_turns t WHERE t.dialogue_id = d.id)
+  AND NOT EXISTS (SELECT 1 FROM dialogue_turns t WHERE t.dialogue_id = d.id AND t.role = 'user' AND t.content <> ''))";
 
 /// Everything needed to create a dialogue row, including the byte-stable system message built once by cb-dialogue.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -64,6 +70,8 @@ pub struct DialogueRecord {
     pub use_book: bool,
     /// Whether the dialogue is archived.
     pub archived: bool,
+    /// When it was put in the trash, if it is there.
+    pub deleted_at: Option<Timestamp>,
     /// The model the dialogue runs on, if pinned.
     pub model: Option<String>,
     /// Every turn in order, each with the turn that superseded it (if any).
@@ -109,6 +117,7 @@ impl Dialogues<'_> {
                     Seed::Entry(e) => ("entry", Some(*e), None),
                     Seed::Selection { doc, .. } => ("selection", None, Some(*doc)),
                     Seed::Text(_) => ("text", None, None),
+                    Seed::Lesson(_) => ("lesson", None, None),
                 };
                 // The seed entry column has a foreign key: a seed that no longer exists is kept only in `seed`.
                 let seed_entry = match seed_entry {
@@ -154,25 +163,23 @@ impl Dialogues<'_> {
         self.store
             .write("dialogues.append_turn", move |tx| {
                 require_dialogue(tx, d)?;
+                insert_turn(tx, d, &t)?;
+                touch(tx, d)
+            })
+            .await
+    }
+
+    /// Appends `t` in place of turn `from_n` and everything after it, all or nothing: what it replaces stays in the
+    /// database as superseded by it.
+    pub async fn replace_from(&self, d: DialogueId, from_n: u32, t: Turn) -> Result<(), StoreError> {
+        self.store
+            .write("dialogues.replace_from", move |tx| {
+                require_dialogue(tx, d)?;
+                insert_turn(tx, d, &t)?;
                 tx.execute(
-                    "INSERT INTO dialogue_turns(id, dialogue_id, n, role, content, thinking, sent_content, mode, move,
-                       status, model, metrics, created_at)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
-                    params![
-                        t.id.blob(),
-                        d.blob(),
-                        t.n,
-                        enum_str(&t.role)?,
-                        t.content,
-                        t.thinking,
-                        t.sent_content,
-                        enum_str(&t.mode)?,
-                        t.move_id,
-                        enum_str(&t.status)?,
-                        t.model,
-                        t.metrics.as_ref().map(to_json).transpose()?,
-                        ts(t.created_at),
-                    ],
+                    "UPDATE dialogue_turns SET status = 'superseded', superseded_by = ?3
+                     WHERE dialogue_id = ?1 AND n >= ?2 AND id <> ?3 AND status <> 'superseded'",
+                    params![d.blob(), from_n, t.id.blob()],
                 )
                 .db()?;
                 touch(tx, d)
@@ -202,10 +209,13 @@ impl Dialogues<'_> {
             .await
     }
 
-    /// Writes the final content, thinking, status and metrics of a turn.
+    /// Writes the final content, thinking, status and metrics of a turn, and why it could not be finished, if so.
     ///
     /// A turn already superseded (Stop + Regenerate, or Regenerate while streaming: `supersede` can land before the
     /// stream's final write) gets its final content and metrics but keeps the status 'superseded'.
+    ///
+    /// A message that is answered again has two replies until here: a whole new one takes the place of the earlier one,
+    /// and any other gives way to it. Returns whether `t` stands.
     pub async fn finish_turn(
         &self,
         t: TurnId,
@@ -213,7 +223,9 @@ impl Dialogues<'_> {
         thinking: Option<String>,
         status: TurnStatus,
         metrics: Option<GenMetrics>,
-    ) -> Result<(), StoreError> {
+        problem: Option<String>,
+    ) -> Result<bool, StoreError> {
+        let whole = status == TurnStatus::Complete;
         let status = enum_str(&status)?;
         let metrics = metrics.as_ref().map(to_json).transpose()?;
         self.store
@@ -230,13 +242,31 @@ impl Dialogues<'_> {
                 // A turn superseded meanwhile (Regenerate landed before the stream's final write) keeps the final text
                 // for its history but stays 'superseded': it is never counted or sent again.
                 tx.execute(
-                    "UPDATE dialogue_turns SET content = ?2, thinking = ?3, metrics = ?5,
+                    "UPDATE dialogue_turns SET content = ?2, thinking = ?3, metrics = ?5, problem = ?6,
                        status = CASE WHEN status = 'superseded' THEN status ELSE ?4 END
                      WHERE id = ?1",
-                    params![t.blob(), content, thinking, status, metrics],
+                    params![t.blob(), content, thinking, status, metrics, problem],
                 )
                 .db()?;
-                touch(tx, d)
+                let stands = one_reply(tx, t, whole)?;
+                touch(tx, d)?;
+                Ok(stands)
+            })
+            .await
+    }
+
+    /// Continuing a reply that was cut off: it is being written again. Its text stays until the longer one is stored.
+    pub async fn reopen_turn(&self, t: TurnId) -> Result<(), StoreError> {
+        self.store
+            .write("dialogues.reopen_turn", move |tx| {
+                require_turn(tx, t)?;
+                tx.execute(
+                    "UPDATE dialogue_turns SET status = 'streaming', problem = NULL
+                     WHERE id = ?1 AND status <> 'superseded'",
+                    params![t.blob()],
+                )
+                .db()?;
+                Ok(())
             })
             .await
     }
@@ -267,12 +297,108 @@ impl Dialogues<'_> {
             .await
     }
 
-    /// Applies a metadata patch and returns the updated list row.
+    /// Removes a dialogue in which nothing was said (its first message could not be sent). One with a turn is left
+    /// alone. Returns whether a row was removed.
+    pub async fn remove_if_empty(&self, d: DialogueId) -> Result<bool, StoreError> {
+        self.store
+            .write("dialogues.remove_if_empty", move |tx| {
+                let n = tx
+                    .execute(
+                        "DELETE FROM dialogues WHERE id = ?1
+                           AND NOT EXISTS (SELECT 1 FROM dialogue_turns WHERE dialogue_id = ?1)",
+                        params![d.blob()],
+                    )
+                    .db()?;
+                Ok(n > 0)
+            })
+            .await
+    }
+
+    /// Puts a dialogue in the trash: it is left out of every list and of search, and nothing of it is removed. One that
+    /// is already there keeps the time it was put there.
+    pub async fn trash(&self, d: DialogueId) -> Result<(), StoreError> {
+        self.set_deleted("dialogues.trash", d, Some(ts(now()))).await
+    }
+
+    /// Takes a dialogue out of the trash, to where it was.
+    pub async fn restore(&self, d: DialogueId) -> Result<(), StoreError> {
+        self.set_deleted("dialogues.restore", d, None).await
+    }
+
+    /// `updated_at` stays, so that a restored dialogue is listed where it was.
+    async fn set_deleted(
+        &self,
+        label: &'static str,
+        d: DialogueId,
+        at: Option<String>,
+    ) -> Result<(), StoreError> {
+        self.store
+            .write(label, move |tx| {
+                require_dialogue(tx, d)?;
+                tx.execute(
+                    "UPDATE dialogues SET deleted_at = CASE WHEN ?2 IS NULL THEN NULL ELSE ifnull(deleted_at, ?2) END
+                     WHERE id = ?1",
+                    params![d.blob(), at],
+                )
+                .db()?;
+                Ok(())
+            })
+            .await
+    }
+
+    /// The dialogues in the trash, the last deleted first.
+    pub async fn trashed(&self) -> Result<Vec<TrashedDialogue>, StoreError> {
+        self.store
+            .read(|conn| {
+                conn.prepare_cached(&format!(
+                    "SELECT {SUMMARY_COLS}, d.deleted_at FROM dialogues d WHERE d.deleted_at IS NOT NULL
+                     ORDER BY d.deleted_at DESC, d.seq DESC"
+                ))
+                .and_then(|mut s| {
+                    s.query_map([], |r| {
+                        Ok(TrashedDialogue {
+                            dialogue: summary_row(r)?,
+                            deleted_at: get_ts(r, 5)?,
+                        })
+                    })?
+                    .collect()
+                })
+                .db()
+            })
+            .await
+    }
+
+    /// Deletes these dialogues and everything said in them for good. One that is not in the trash is left alone. Returns
+    /// the ones that are gone.
+    pub async fn purge(&self, ids: Vec<DialogueId>) -> Result<Vec<DialogueId>, StoreError> {
+        self.store
+            .write("dialogues.purge", move |tx| {
+                let mut gone = Vec::new();
+                for d in &ids {
+                    let rows = tx
+                        .execute("DELETE FROM dialogues WHERE id = ?1 AND deleted_at IS NOT NULL", [d.blob()])
+                        .db()?;
+                    if rows > 0 {
+                        gone.push(*d);
+                    }
+                }
+                Ok(gone)
+            })
+            .await
+    }
+
+    /// Applies a metadata patch and returns the updated list row. A new name alone does not count as activity: the
+    /// dialogue stays where it is in the lists.
     pub async fn update_meta(
         &self,
         d: DialogueId,
         p: DialogueMetaPatch,
     ) -> Result<DialogueSummary, StoreError> {
+        let only_name = p.title.is_some()
+            && DialogueMetaPatch {
+                title: None,
+                ..p.clone()
+            } == DialogueMetaPatch::default();
         self.store
             .write("dialogues.update_meta", move |tx| {
                 require_dialogue(tx, d)?;
@@ -311,7 +437,9 @@ impl Dialogues<'_> {
                     )
                     .db()?;
                 }
-                touch(tx, d)?;
+                if !only_name {
+                    touch(tx, d)?;
+                }
                 summary_conn(tx, d)?.ok_or(StoreError::NotFound)
             })
             .await
@@ -378,12 +506,13 @@ impl Dialogues<'_> {
     /// One page of dialogue list rows.
     ///
     /// Most recently updated first. `text` matches the title or any non-superseded turn; archived dialogues are left
-    /// out unless `include_archived`. `limit` 0 means 50.
+    /// out unless `include_archived`, and those in the trash always. `limit` 0 means 50.
     pub async fn list(&self, q: DialogueQuery) -> Result<Page<DialogueSummary>, StoreError> {
         self.store.read(move |conn| list_conn(conn, &q)).await
     }
 
-    /// Startup: turns left 'streaming' by a crash become 'partial'. Returns the number of rows repaired.
+    /// Startup: turns left 'streaming' by a crash become 'partial', and one that was to take the place of an earlier
+    /// reply gives way to it. Returns the number of rows that were left 'streaming'.
     pub async fn repair_interrupted(&self) -> Result<u32, StoreError> {
         self.store
             .write("dialogues.repair_interrupted", |tx| {
@@ -393,6 +522,13 @@ impl Dialogues<'_> {
                         [],
                     )
                     .db()?;
+                let cut_off: Vec<TurnId> = tx
+                    .prepare("SELECT id FROM dialogue_turns WHERE role = 'assistant' AND status = 'partial'")
+                    .and_then(|mut s| s.query_map([], |r| get_id(r, 0))?.collect())
+                    .db()?;
+                for t in cut_off {
+                    one_reply(tx, t, false)?;
+                }
                 Ok(u32::try_from(n).unwrap_or(u32::MAX))
             })
             .await
@@ -430,6 +566,67 @@ fn require_dialogue(conn: &Connection, d: DialogueId) -> Result<(), StoreError> 
         Ok(())
     } else {
         Err(StoreError::NotFound)
+    }
+}
+
+fn insert_turn(conn: &Connection, d: DialogueId, t: &Turn) -> Result<(), StoreError> {
+    conn.execute(
+        "INSERT INTO dialogue_turns(id, dialogue_id, n, role, content, thinking, sent_content, mode, move,
+           status, model, metrics, created_at, problem)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+        params![
+            t.id.blob(),
+            d.blob(),
+            t.n,
+            enum_str(&t.role)?,
+            t.content,
+            t.thinking,
+            t.sent_content,
+            enum_str(&t.mode)?,
+            t.move_id,
+            enum_str(&t.status)?,
+            t.model,
+            t.metrics.as_ref().map(to_json).transpose()?,
+            ts(t.created_at),
+            t.problem,
+        ],
+    )
+    .db()?;
+    Ok(())
+}
+
+/// Leaves one reply to the message `t` answers. A `whole` one takes the place of the earlier ones; any other gives way
+/// to an earlier one, unless there is nothing in that. Returns whether `t` stands.
+fn one_reply(conn: &Connection, t: TurnId, whole: bool) -> Result<bool, StoreError> {
+    let earlier: Vec<(TurnId, String)> = conn
+        .prepare_cached(
+            "SELECT o.id, o.content FROM dialogue_turns t JOIN dialogue_turns o ON o.dialogue_id = t.dialogue_id
+             WHERE t.id = ?1 AND t.role = 'assistant' AND t.status <> 'superseded'
+               AND o.role = 'assistant' AND o.status <> 'superseded' AND o.n < t.n
+               AND NOT EXISTS (SELECT 1 FROM dialogue_turns u WHERE u.dialogue_id = t.dialogue_id
+                 AND u.role = 'user' AND u.status <> 'superseded' AND u.n > o.n AND u.n < t.n)
+             ORDER BY o.n",
+        )
+        .and_then(|mut s| s.query_map([t.blob()], |r| Ok((get_id(r, 0)?, r.get(1)?)))?.collect())
+        .db()?;
+    let supersede = |old: TurnId, by: TurnId| {
+        conn.execute(
+            "UPDATE dialogue_turns SET status = 'superseded', superseded_by = ?2 WHERE id = ?1",
+            params![old.blob(), by.blob()],
+        )
+        .db()
+    };
+    match earlier.iter().rfind(|(_, text)| !whole && !text.trim().is_empty()) {
+        Some((stays, _)) => {
+            supersede(t, *stays)?;
+            Ok(false)
+        }
+        None => {
+            for (old, _) in &earlier {
+                supersede(*old, t)?;
+            }
+            Ok(true)
+        }
     }
 }
 
@@ -488,6 +685,7 @@ fn load_conn(conn: &Connection, d: DialogueId) -> Result<Option<DialogueRecord>,
         challenge: Challenge,
         use_book: bool,
         archived: bool,
+        deleted_at: Option<Timestamp>,
         model: Option<String>,
         state: String,
         ledger: String,
@@ -497,7 +695,7 @@ fn load_conn(conn: &Connection, d: DialogueId) -> Result<Option<DialogueRecord>,
     let row = conn
         .prepare_cached(
             "SELECT seed, seed_kind, seed_entry, seed_doc, seed_text, system_prompt, context_block, challenge,
-               use_book, archived, model, state, ledger, ledger_through, folded_through
+               use_book, archived, model, state, ledger, ledger_through, folded_through, deleted_at
              FROM dialogues WHERE id = ?1",
         )
         .and_then(|mut s| {
@@ -518,6 +716,7 @@ fn load_conn(conn: &Connection, d: DialogueId) -> Result<Option<DialogueRecord>,
                     ledger: r.get(12)?,
                     ledger_through: get_u32(r, 13)?,
                     folded_through: get_u32(r, 14)?,
+                    deleted_at: get_opt_ts(r, 15)?,
                 })
             })
         })
@@ -540,7 +739,7 @@ fn load_conn(conn: &Connection, d: DialogueId) -> Result<Option<DialogueRecord>,
     let mut stmt = conn
         .prepare_cached(
             "SELECT id, n, role, content, sent_content, thinking, mode, move, status, model, metrics, created_at,
-               superseded_by
+               superseded_by, problem
              FROM dialogue_turns WHERE dialogue_id = ?1 ORDER BY n, seq",
         )
         .db()?;
@@ -559,6 +758,7 @@ fn load_conn(conn: &Connection, d: DialogueId) -> Result<Option<DialogueRecord>,
                     status: get_enum(r, 8)?,
                     model: r.get(9)?,
                     metrics: get_opt_json(r, 10)?,
+                    problem: r.get(13)?,
                     created_at: get_ts(r, 11)?,
                 },
                 get_opt_id::<TurnId>(r, 12)?,
@@ -576,6 +776,7 @@ fn load_conn(conn: &Connection, d: DialogueId) -> Result<Option<DialogueRecord>,
         challenge: row.challenge,
         use_book: row.use_book,
         archived: row.archived,
+        deleted_at: row.deleted_at,
         model: row.model,
         turns,
         state_json: row.state,
@@ -586,7 +787,7 @@ fn load_conn(conn: &Connection, d: DialogueId) -> Result<Option<DialogueRecord>,
 }
 
 fn list_conn(conn: &Connection, q: &DialogueQuery) -> Result<Page<DialogueSummary>, StoreError> {
-    let mut wheres: Vec<String> = Vec::new();
+    let mut wheres: Vec<String> = vec![LISTED.into()];
     let mut params: Vec<Value> = Vec::new();
     if !q.include_archived {
         wheres.push("d.archived = 0".into());
@@ -605,11 +806,7 @@ fn list_conn(conn: &Connection, q: &DialogueQuery) -> Result<Page<DialogueSummar
         }
         wheres.push(format!("({})", any.join(" OR ")));
     }
-    let where_sql = if wheres.is_empty() {
-        "1".to_owned()
-    } else {
-        wheres.join(" AND ")
-    };
+    let where_sql = wheres.join(" AND ");
     let total: i64 = conn
         .prepare_cached(&format!(
             "SELECT count(*) FROM dialogues d WHERE {where_sql}"

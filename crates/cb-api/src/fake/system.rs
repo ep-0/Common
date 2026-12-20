@@ -87,7 +87,15 @@ impl State {
                 })
                 .collect(),
             dialogue_active: self.dialogue_active(),
+            missing_model: self.missing_model(),
         }
+    }
+
+    /// The model to install, when there is none.
+    pub(super) fn missing_model(&self) -> Option<String> {
+        let m = &self.settings.models;
+        let none = ![&m.primary.name, &m.fast.name].into_iter().any(|n| self.installed.contains(n));
+        (self.host_up() && none).then(|| m.fast.name.clone())
     }
 
     pub(super) fn emit_system(&self, fx: &mut Fx) {
@@ -188,6 +196,8 @@ impl State {
         };
         if done {
             self.installed.insert(name.clone());
+            self.emit_system(fx);
+            self.resume_waiting(fx);
         }
         fx.emit(CoreEvent::Pull {
             job,

@@ -83,7 +83,7 @@ fn harvest_schema_valid_turn_numbers_always_deserialize() {
     for turns in ["[-1]", "[4294967296]"] {
         let raw = format!(
             r#"{{"insights":[{{"statement":"A claim.","kind":"claim","turns":{turns},"user_words":""}}],
-            "thesis_suggestion":"","open_questions":[],"strongest_unanswered_objection":""}}"#
+            "open_questions":[]}}"#
         );
         let parsed = serde_json::from_str::<harvest::Out>(&raw);
         assert!(
@@ -164,9 +164,8 @@ fn queries_lose_every_operator_and_tags_every_hash() {
 }
 
 /// A candidate with `user_words` is saved with the author's words as its original ("your words", §8.9). A two-word
-/// fragment, unrelated to the statement it supposedly expresses, is accepted as such.
+/// fragment, unrelated to the statement it supposedly expresses, is not accepted as such.
 #[test]
-#[ignore = "review finding: trivial or unrelated user_words become the saved original"]
 fn harvest_user_words_must_express_the_statement() {
     let p = harvest::build(
         &[

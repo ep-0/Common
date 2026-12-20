@@ -2,9 +2,11 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::depth::Depth;
 use crate::entry::{EntryKind, ModelProvenance, TextAuthor};
 use crate::ids::{DialogueId, DocId, EntryId, Timestamp, TurnId};
 use crate::llm::GenMetrics;
+use crate::working::Working;
 
 /// Dialogue modes (§2.3).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -100,6 +102,9 @@ pub struct Turn {
     pub status: TurnStatus,
     pub model: Option<String>,
     pub metrics: Option<GenMetrics>,
+    /// Why the reply could not be finished, in one plain sentence. Never part of `content`.
+    #[serde(default)]
+    pub problem: Option<String>,
     pub created_at: Timestamp,
 }
 
@@ -115,6 +120,8 @@ pub enum Seed {
         start: usize,
     },
     Text(String),
+    /// An idea from the lessons for a book.
+    Lesson(Box<crate::LessonSeed>),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -125,7 +132,8 @@ pub struct StartDialogue {
     pub first_message: Option<String>,
     pub challenge: Challenge,
     pub use_book: bool,
-    pub think_deeper: bool,
+    /// How long the first reply may take; `None`: as it is set.
+    pub depth: Option<Depth>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -140,9 +148,9 @@ pub enum LengthHint {
 /// Options for one reply.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TurnOptions {
-    pub think_deeper: bool,
+    /// How long the AI may take; `None`: as it is set (`DialogueSettings::depth`).
+    pub depth: Option<Depth>,
     pub length: LengthHint,
-    pub deep_model: bool,
     pub move_id: Option<String>,
     pub steer: Option<String>,
 }
@@ -192,10 +200,18 @@ pub struct DialogueView {
     pub mode: DialogueMode,
     pub title: String,
     pub seed: Seed,
-    pub seed_preview: String,
+    /// The note or passage the dialogue began with, as the model was given it (only a very long one lacks its middle);
+    /// empty if it began with nothing.
+    pub seed_text: String,
     pub turns: Vec<Turn>,
     pub state: ModeStateView,
     pub context: ContextReport,
+    /// The reply being written now, if any.
+    #[serde(default)]
+    pub writing: Option<Working>,
+    /// What the lesson offers now, in a dialogue about an idea from a book.
+    #[serde(default)]
+    pub lesson: Option<crate::LessonNow>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -205,6 +221,13 @@ pub struct DialogueSummary {
     pub title: String,
     pub turns: u32,
     pub updated_at: Timestamp,
+}
+
+/// A dialogue in the trash. Nothing of it is gone: `restore_dialogue` brings it back.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TrashedDialogue {
+    pub dialogue: DialogueSummary,
+    pub deleted_at: Timestamp,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -289,22 +312,35 @@ impl InsightCandidate {
             },
         }
     }
+
+    /// Whether one of these texts says the point already, in the same words.
+    #[must_use]
+    pub fn is_among(&self, texts: &[String]) -> bool {
+        let words = |t: &str| -> Vec<String> {
+            t.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(str::to_lowercase).collect()
+        };
+        let said: Vec<_> = [Some(&self.statement), self.user_words.as_ref()].into_iter().flatten().map(|t| words(t)).collect();
+        texts.iter().map(|t| words(t)).any(|t| !t.is_empty() && said.contains(&t))
+    }
 }
 
+/// What a critical reader asks about: the reasoning, never the style.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CritiqueIssue {
-    Thesis,
-    Evidence,
-    Logic,
-    Structure,
-    Counterargument,
-    Clarity,
-    Concision,
-    Style,
+    /// The step needs something that is not said.
+    Premise,
+    /// A word is used in two senses.
+    Ambiguity,
+    /// The conclusion does not follow.
+    Inference,
+    /// A case in which the claim is false.
+    Counterexample,
+    /// A claim that is neither argued for nor obvious.
+    Support,
 }
 
-/// One critique comment anchored to an exact range of the essay.
+/// One question or objection about an exact range of the essay. It never holds words to put there.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct CritiqueComment {
     /// Byte range in the document (passage offsets + base offset).
@@ -312,7 +348,6 @@ pub struct CritiqueComment {
     pub quote: String,
     pub issue: CritiqueIssue,
     pub comment: String,
-    pub suggestion: String,
 }
 
 /// Stance of the dialogue partner (the guide's stance line).
@@ -512,6 +547,7 @@ mod tests {
             status: TurnStatus::Complete,
             model: Some("qwen3.5:9b".into()),
             metrics: Some(GenMetrics::default()),
+            problem: None,
             created_at: ts("2026-12-15T10:00:00Z"),
         };
         let view = DialogueView {
@@ -523,7 +559,7 @@ mod tests {
                 text: "habits".into(),
                 start: 10,
             },
-            seed_preview: "habits".into(),
+            seed_text: "habits".into(),
             turns: vec![turn],
             state: ModeStateView {
                 phase: Some("terms".into()),
@@ -541,6 +577,8 @@ mod tests {
                 system: 900,
                 ..ContextReport::default()
             },
+            writing: Some(Working { step: crate::WorkStep::Testing, expected_ms: Some(61_000), ..Working::default() }),
+            lesson: None,
         };
         round_trip(&view);
         for seed in [
@@ -557,7 +595,7 @@ mod tests {
             first_message: Some("Habits beat goals.".into()),
             challenge: Challenge::Relentless,
             use_book: false,
-            think_deeper: true,
+            depth: Some(Depth::ThinkTwice),
         });
         for c in [
             DialogueControl::SwitchMode(DialogueMode::Steelman),
@@ -595,9 +633,8 @@ mod tests {
         round_trip(&CritiqueComment {
             range: (10, 42),
             quote: "it is obvious that".into(),
-            issue: CritiqueIssue::Evidence,
-            comment: "Show it.".into(),
-            suggestion: "Cite the study.".into(),
+            issue: CritiqueIssue::Support,
+            comment: "To whom is it obvious?".into(),
         });
         round_trip(&DialogueSummary {
             id,
@@ -605,6 +642,16 @@ mod tests {
             title: "t".into(),
             turns: 4,
             updated_at: ts("2026-12-15T10:00:00Z"),
+        });
+        round_trip(&TrashedDialogue {
+            dialogue: DialogueSummary {
+                id,
+                mode: DialogueMode::Open,
+                title: "t".into(),
+                turns: 4,
+                updated_at: ts("2026-12-15T10:00:00Z"),
+            },
+            deleted_at: ts("2026-12-16T10:00:00Z"),
         });
         round_trip(&DialogueQuery {
             text: None,

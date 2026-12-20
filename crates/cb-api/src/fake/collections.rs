@@ -2,7 +2,8 @@
 //! (case-insensitive, for `in:<name>`).
 
 use cb_types::{
-    CollectionId, CollectionKind, CollectionRef, CollectionView, CoreEvent, DocId, EntryId,
+    AsideNote, CollectionId, CollectionKind, CollectionRef, CollectionView, CoreEvent, DocId,
+    EntryId, Folio,
 };
 
 use super::state::{FakeCollection, FakeEntry, Fx, State, not_found, refused};
@@ -86,22 +87,20 @@ impl State {
         name: &str,
         kind: CollectionKind,
     ) -> Result<CollectionView, CoreError> {
-        let name = self.check_name(name, None)?;
-        if let CollectionKind::Folio { doc } = &kind
-            && self
-                .collections
-                .iter()
-                .any(|c| c.kind == CollectionKind::Folio { doc: *doc })
-        {
-            return Err(refused("Not saved", "That document already has a folio."));
-        }
-        let id = CollectionId::new();
-        self.collections.push(FakeCollection {
-            id,
-            name,
-            kind,
-            members: Vec::new(),
-        });
+        // An essay has one, whatever it is called.
+        let id = if let CollectionKind::Folio { doc } = kind {
+            self.folio_for_doc(doc, name)
+        } else {
+            let name = self.check_name(name, None)?;
+            let id = CollectionId::new();
+            self.collections.push(FakeCollection {
+                id,
+                name,
+                kind,
+                members: Vec::new(),
+            });
+            id
+        };
         self.collections_view()
             .into_iter()
             .find(|v| v.id == id)
@@ -161,9 +160,24 @@ impl State {
         &mut self,
         c: CollectionId,
         e: EntryId,
+        fx: &mut Fx,
     ) -> Result<(), CoreError> {
         self.collection_mut(c)?.members.retain(|m| *m != e);
+        fx.emit(CoreEvent::EntryUpdated(self.entry(e)?.detail.summary.clone()));
         Ok(())
+    }
+
+    /// The notes set aside for an essay, without those in the trash.
+    pub(super) fn folio(&self, doc: DocId) -> Folio {
+        let Some(c) = self.collections.iter().find(|c| c.kind == CollectionKind::Folio { doc }) else {
+            return Folio::default();
+        };
+        let live = c.members.iter().filter_map(|id| self.entries.get(id)).filter(|e| !e.trashed);
+        let notes = live.map(|e| AsideNote {
+            entry: e.detail.summary.clone(),
+            in_text: e.detail.placements.iter().any(|p| p.doc == doc),
+        });
+        Folio { id: Some(c.id), notes: notes.collect() }
     }
 
     /// Moves `e` directly after `after` (`None` = first).
@@ -201,7 +215,7 @@ impl State {
         Ok(())
     }
 
-    /// The document's folio, created on its first insert.
+    /// The document's folio, created with the first note that is set aside.
     pub(super) fn folio_for_doc(&mut self, doc: DocId, title: &str) -> CollectionId {
         if let Some(c) = self
             .collections

@@ -171,6 +171,18 @@ impl Rich {
     }
 }
 
+/// The name of a tag the editor writes for formatting (`u`, `strong`, `em`, `del`) and whether it opens, for exactly
+/// those tags without attributes.
+pub(crate) fn formatting_tag(tag: &str) -> Option<(&'static str, bool)> {
+    let inner = tag.strip_prefix('<')?.strip_suffix('>')?;
+    let (name, open) = match inner.strip_prefix('/') {
+        Some(name) => (name, false),
+        None => (inner, true),
+    };
+    let known = ["u", "strong", "em", "del"].into_iter().find(|k| *k == name)?;
+    Some((known, open))
+}
+
 /// True for `http:`, `https:`, `mailto:` and `ftp:` addresses: the only links written into HTML and DOCX.
 pub(crate) fn is_web_url(url: &str) -> bool {
     let url = url.trim_start();

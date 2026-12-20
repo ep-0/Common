@@ -14,6 +14,7 @@
 //! (and `run_all` puts back any it could not), so the suite can run against a core that already holds data.
 
 mod cases;
+mod lessons;
 mod support;
 
 use std::sync::Arc;
@@ -73,6 +74,8 @@ pub async fn run_all(api: Arc<dyn CoreApi>) -> Vec<(&'static str, Result<(), Str
         record_insertion_houses,
         merge_keeps_alias,
         library_rename_move_trash_keep_docid,
+        folders_never_share_a_name,
+        folders_take_their_essays_along,
         save_doc_as_moves_docid,
         recent_docs_order,
         recovery_discard,
@@ -87,5 +90,19 @@ pub async fn run_all(api: Arc<dyn CoreApi>) -> Vec<(&'static str, Result<(), Str
         dialogue_busy_while_streaming,
         answer_question_resumes_waiting_job,
     );
+    out.extend(lessons::all(&cx).await);
     out
+}
+
+/// Only the cases about folders of essays. They need nothing but a library that can be written to.
+pub async fn run_folders(api: Arc<dyn CoreApi>) -> Vec<(&'static str, Result<(), String>)> {
+    let cx = support::Ctx::new(api);
+    let names = support::run_case("names", CASE_LIMIT, cases::folders_never_share_a_name(&cx)).await;
+    let along = support::run_case("along", CASE_LIMIT, cases::folders_take_their_essays_along(&cx)).await;
+    vec![("folders_never_share_a_name", names), ("folders_take_their_essays_along", along)]
+}
+
+/// The cases about lessons alone, which need no model, for a core without one.
+pub async fn run_lessons(api: Arc<dyn CoreApi>) -> Vec<(&'static str, Result<(), String>)> {
+    lessons::all(&support::Ctx::new(api)).await
 }

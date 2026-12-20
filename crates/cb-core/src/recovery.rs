@@ -7,8 +7,9 @@ use std::time::{Duration, Instant};
 
 use arc_swap::ArcSwap;
 use cb_api::RecoveryRegistry;
+use cb_docs::RecoveryJournal;
 use cb_settings::AppDirs;
-use cb_settings::fsx::{Retry, atomic_write_with};
+use cb_settings::fsx::Retry;
 use cb_types::DocId;
 
 /// Time budget of [`RecoveryRegistry::flush_all_sync`]: no new file is started after it.
@@ -74,10 +75,9 @@ impl RecoveryRegistry for Registry {
             if started.elapsed() > FLUSH_BUDGET {
                 break;
             }
-            let file = self.dir.join(format!("{}.md", doc.0));
-            // First line: the document's path, so recovery can tell where the text belongs.
-            let body = format!("{}\n{}", slot.path.display(), slot.text);
-            if atomic_write_with(&file, body.as_bytes(), Retry::None).is_ok() {
+            // As the recovery journal has it, which is who reads it when the app starts again.
+            let journal = RecoveryJournal::open(self.dir.clone());
+            if journal.is_ok_and(|j| j.write_with(*doc, &slot.path, &slot.text, Retry::None).is_ok()) {
                 written += 1;
             }
         }
@@ -115,7 +115,8 @@ mod tests {
         reg.update(d, PathBuf::from("a.md"), Arc::from("hello"), 2);
         reg.saved(d, 1); // older revision keeps the slot
         assert_eq!(reg.flush_all_sync(), 1);
-        assert!(tmp.path().join(format!("{}.md", d.0)).exists());
+        let journal = RecoveryJournal::open(tmp.path().to_path_buf()).expect("journal");
+        assert_eq!(journal.read(d).expect("read").as_deref(), Some("hello"));
         reg.saved(d, 2);
         assert_eq!(reg.flush_all_sync(), 0);
     }

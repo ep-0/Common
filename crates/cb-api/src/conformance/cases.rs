@@ -7,11 +7,11 @@ use std::time::Duration;
 
 use cb_types::{
     Challenge, CiteStyle, CiteTargetView, CollectionKind, CollectionRef, CoreEvent, DeleteMode,
-    DialogueEvent, DialogueMode, DocId, EntryKind, EntryPatch, EntrySort, EntrySummary,
+    DialogueEvent, DialogueMode, DocId, EntryKind, EntryPatch, EntrySort, EntrySummary, FolderContents,
     InsertFormat, InsertTarget, InsightCandidate, InsightKind, JobId, LibraryNodeView,
     PlacementFilter, Provenance, QuestionId, RecoveryChoice, RefineStyle, SaveReason, SecretsPatch,
-    SecretsStatus, Seed, SettingsEdit, SettingsOp, SortDir, Stage, StageSet, StageState,
-    StartDialogue, Timestamp, TurnOptions, TurnStatus, Visibility,
+    SecretsStatus, Seed, SettingsEdit, SettingsOp, Shelf, SortDir, Stage, StageSet, StageState,
+    StartDialogue, Timestamp, TrashRef, TurnOptions, TurnStatus, Visibility,
 };
 use serde_json::json;
 
@@ -738,7 +738,7 @@ pub(super) async fn has_links_filter(cx: &Ctx) -> Result<(), String> {
             first_message: None,
             challenge: Challenge::Gentle,
             use_book: false,
-            think_deeper: false,
+            depth: None,
         }),
     )
     .await?;
@@ -1013,21 +1013,9 @@ pub(super) async fn record_insertion_houses(cx: &Ctx) -> Result<(), String> {
         homeless.items.iter().map(|e| e.id).collect::<Vec<_>>() == vec![stay.id],
         "Homeless filter is wrong"
     );
-    let folios = ok("collections", cx.api.collections()).await?;
-    let folio = folios
-        .iter()
-        .find(|c| c.kind == CollectionKind::Folio { doc })
-        .ok_or("record_insertion created no folio for the document")?;
-    let members = cx
-        .find(&tok, |q| {
-            q.collection = Some(CollectionRef::Name(folio.name.clone()))
-        })
-        .await?;
-    ensure!(
-        members.items.iter().any(|e| e.id == s.id),
-        "in:{} does not list the inserted entry",
-        folio.name
-    );
+    // Being used is not being set aside: that is up to the person.
+    let folio = ok("folio", cx.api.folio(doc)).await?;
+    ensure!(folio.notes.is_empty(), "record_insertion set the entry aside");
     Ok(())
 }
 
@@ -1166,6 +1154,99 @@ pub(super) async fn library_rename_move_trash_keep_docid(cx: &Ctx) -> Result<(),
         paths.contains(&folder2.join("Sub")),
         "the renamed folder is missing from the tree"
     );
+    Ok(())
+}
+
+/// A folder as the sidebar has it.
+fn on_shelf(shelf: &Shelf, dir: &Path) -> Option<u32> {
+    shelf.folders.iter().zip(0..).find(|(f, _)| f.path == dir).map(|(_, ix)| ix)
+}
+
+pub(super) async fn folders_never_share_a_name(cx: &Ctx) -> Result<(), String> {
+    let tok = cx.token();
+    let root = cx.library_dir().await?;
+    let make = |dir: &Path, name: &str| cx.api.create_folder(dir.to_path_buf(), name.to_owned());
+    let time = ok("create_folder", make(&root, &format!("Time {tok}"))).await?;
+    cx.wait_event("ListsChanged", WORK_LIMIT, |e| matches!(e, CoreEvent::ListsChanged)).await?;
+    let book = ok("create_folder", make(&root, &format!("Book {tok}"))).await?;
+    let inner = ok("create_folder", make(&book, &format!("Time {tok}"))).await?;
+    for (what, answer) in [
+        ("making a folder", make(&root, &format!("TIME {tok}"))),
+        ("renaming a folder", cx.api.rename_path(book.clone(), format!("time {tok}"))),
+        ("moving a folder", cx.api.move_path(inner.clone(), root.clone())),
+    ] {
+        let e = fails(what, answer).await?;
+        ensure!(e.is_name_taken(), "{what} with a name that is taken gave {e}");
+    }
+    for name in ["", "a/b", "what?", ".hidden", "con"] {
+        let e = fails("create_folder", make(&root, name)).await?;
+        ensure!(!e.is_name_taken() && !e.detail.is_empty(), "{name:?} gave {e}");
+    }
+    fails("move_path(into itself)", cx.api.move_path(book.clone(), inner.clone())).await?;
+
+    // An essay gets a number, and keeps its title.
+    let title = format!("What is time? {tok}");
+    let first = cx.new_doc(Some(time.clone()), &title).await?.meta;
+    let second = cx.new_doc(Some(book.clone()), &title).await?.meta;
+    let to = ok("move_path", cx.api.move_path(second.path.clone(), time.clone())).await?;
+    ensure!(to != first.path && to.parent() == Some(time.as_path()), "it went to {}", to.display());
+    let shelf = ok("shelf", cx.api.shelf()).await?;
+    for doc in [first.id, second.id] {
+        let e = shelf.essays.iter().find(|e| e.id == doc).ok_or("an essay is not on the shelf")?;
+        ensure!(e.title == title && e.exists, "it is called {:?}", e.title);
+        ensure!(e.folder == on_shelf(&shelf, &time), "it is not in its folder");
+    }
+    // Where its own name is free, the number goes.
+    let back = ok("move_path", cx.api.move_path(to, book.clone())).await?;
+    ensure!(back == second.path, "it came back as {}", back.display());
+    Ok(())
+}
+
+pub(super) async fn folders_take_their_essays_along(cx: &Ctx) -> Result<(), String> {
+    let tok = cx.token();
+    let root = cx.library_dir().await?;
+    let time = ok("create_folder", cx.api.create_folder(root.clone(), format!("On time {tok}"))).await?;
+    let deleted = cx.new_doc(Some(time.clone()), &format!("Deleted {tok}")).await?.meta;
+    let kept = cx.new_doc(Some(time.clone()), &format!("Kept {tok}")).await?.meta;
+    ok("trash_path", cx.api.trash_path(deleted.path.clone())).await?;
+    let (draft, late) = (DocId::new(), DocId::new());
+    for d in [draft, late] {
+        ok("draft_in", cx.api.draft_in(d, time.clone())).await?;
+    }
+
+    let now = ok("rename_path", cx.api.rename_path(time.clone(), format!("Duration {tok}"))).await?;
+    cx.wait_event("FolderMoved", WORK_LIMIT, |e| {
+        matches!(e, CoreEvent::FolderMoved { from, to, trashed: false } if *from == time && *to == now)
+    })
+    .await?;
+    let saved = ok("save_new_doc", cx.api.save_new_doc(draft, "Begun in it.".to_owned(), SaveReason::Autosave)).await?;
+    ensure!(saved.meta.path.parent() == Some(now.as_path()), "a draft was made at {}", saved.meta.path.display());
+    let trash = ok("trash", cx.api.trash()).await?;
+    let item = trash.iter().find(|t| t.title == format!("Deleted {tok}")).ok_or("it is not in the trash")?;
+    ok("restore_from_trash", cx.api.restore_from_trash(item.what.clone())).await?;
+    reopen_keeps(cx, &now.join(deleted.path.file_name().ok_or("no file name")?), deleted.id).await?;
+
+    // The folder goes to the trash whole, and comes back whole.
+    let held = ok("folder_contents", cx.api.folder_contents(now.clone())).await?;
+    ensure!(held == FolderContents { folders: 0, essays: 3, others: 0 }, "it holds {held:?}");
+    let gone = ok("trash_path", cx.api.trash_path(now.clone())).await?;
+    doc_moved(cx, kept.id, &gone.join(kept.path.file_name().ok_or("no file name")?), true).await?;
+    let saved = ok("save_new_doc", cx.api.save_new_doc(late, "Its folder is gone.".to_owned(), SaveReason::Autosave)).await?;
+    ensure!(saved.meta.path.parent() == Some(root.as_path()), "a draft was made at {}", saved.meta.path.display());
+    let shelf = ok("shelf", cx.api.shelf()).await?;
+    ensure!(
+        on_shelf(&shelf, &now).is_none() && !shelf.essays.iter().any(|e| e.id == kept.id),
+        "a deleted folder is still on the shelf"
+    );
+    let trash = ok("trash", cx.api.trash()).await?;
+    let item = trash.iter().find(|t| t.what == TrashRef::File(gone.clone())).ok_or("it is not in the trash")?;
+    ensure!(item.title == format!("Duration {tok}") && item.holds == Some(held), "the trash has {item:?}");
+    ok("restore_from_trash", cx.api.restore_from_trash(item.what.clone())).await?;
+    let shelf = ok("shelf", cx.api.shelf()).await?;
+    let there = on_shelf(&shelf, &now);
+    ensure!(there.is_some(), "the folder did not come back");
+    let back = shelf.essays.iter().filter(|e| e.folder == there && e.exists).count();
+    ensure!(back == 3, "{back} of its 3 essays came back");
     Ok(())
 }
 
@@ -1590,7 +1671,7 @@ pub(super) async fn dialogue_busy_while_streaming(cx: &Ctx) -> Result<(), String
             first_message: None,
             challenge: Challenge::Firm,
             use_book: false,
-            think_deeper: false,
+            depth: None,
         }),
     )
     .await?;

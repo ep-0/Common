@@ -289,6 +289,44 @@ fn mouse_clicks_hit_test_into_blocks() {
 }
 
 #[test]
+fn a_footnote_is_written_and_its_number_goes_there_and_back() {
+    let mut t = T::open("One two.\n");
+    t.set_caret(0, 3);
+    t.press("ctrl-alt-f");
+    assert_eq!(t.caret(), (1, 0), "in the new note");
+    t.input("Seneca.");
+    t.frame();
+    assert_eq!(t.markdown(), "One[^1] two.\n\n[^1]: Seneca.\n");
+    let targets = t.with(|v| {
+        // The space the number is in is as long as the mark, so every offset is where it was.
+        let sh = v.shared.borrow();
+        assert!(sh.visible.iter().zip(&v.editor.doc.blocks).all(|(p, b)| p.layout.text.len() == b.inline.len()));
+        let mark = sh.visible[0].layout.text.find('\u{2004}').expect("room for the number");
+        let at = |ix: usize, offset: usize| {
+            let p = &sh.visible[ix];
+            let c = p.layout.position(offset, v.affinity);
+            point(p.origin.x + p.layout.text_origin.x + c.x, p.origin.y + p.layout.text_origin.y + c.y + px(8.))
+        };
+        let (number, note) = (at(0, mark), at(1, 0));
+        [point(number.x + px(1.), number.y), point(note.x - px(20.), note.y)]
+    });
+    for (pos, expected) in [(targets[0], (1, "Seneca.".len())), (targets[1], (0, "One\u{fffc}".len()))] {
+        let mut vcx = VisualTestContext::from_window(t.win.into(), &t.cx);
+        vcx.simulate_click(pos, Modifiers::default());
+        assert_eq!(t.caret(), expected);
+    }
+    // Enter at the end of a note goes back to the text; Ctrl+End is the end of the text, and then of the notes.
+    t.press("ctrl-end ctrl-end");
+    assert_eq!(t.caret(), (1, "Seneca.".len()));
+    t.press("enter");
+    assert_eq!(t.caret().0, 0);
+    t.press("backspace");
+    assert_eq!(t.markdown(), "One two.\n");
+    t.press("ctrl-z");
+    assert_eq!(t.markdown(), "One[^1] two.\n\n[^1]: Seneca.\n");
+}
+
+#[test]
 fn long_documents_lay_out_only_visible_blocks() {
     let md: String = (0..3000).map(|i| format!("Paragraph {i} with a few words of text.\n\n")).collect();
     let started = Instant::now();
@@ -566,4 +604,29 @@ fn segmented_layout_matches_whole_line_layout() {
     // Every edit touches one 12-byte range, so it re-shapes at most two segments, however far
     // the re-wrap cascades; the rest are the held layouts (gpui cache hits).
     assert!(reuse.iter().all(|(_, changed)| *changed <= 2), "{reuse:?}");
+}
+
+#[test]
+fn a_text_that_can_only_be_read_stays_as_it_is() {
+    let mut t = T::open(SAMPLE);
+    let before = t.with(|v| {
+        v.read_only = true;
+        v.editor.to_markdown()
+    });
+    for select in [false, true] {
+        t.set_caret(2, 5);
+        if select {
+            t.press("shift-right shift-right");
+        }
+        for key in [
+            "backspace", "delete", "enter", "shift-enter", "ctrl-b", "ctrl-i", "ctrl-u", "tab", "shift-tab", "ctrl-z", "ctrl-y",
+            "ctrl-alt-1", "ctrl-shift-8",
+        ] {
+            t.press(key);
+            assert_eq!(t.with(|v| v.editor.to_markdown()), before, "{key}");
+        }
+    }
+    t.with(|v| v.read_only = false);
+    t.press("backspace");
+    assert_ne!(t.with(|v| v.editor.to_markdown()), before);
 }

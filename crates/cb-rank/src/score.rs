@@ -29,14 +29,15 @@ pub struct RankWeights {
 }
 
 impl Default for RankWeights {
-    /// 0.35 semantic, 0.05 lexical, 0.20 rrf, 0.20 llm, 0.10 authority, 0.05 impact, 0.05 access.
+    /// 0.30 semantic, 0.05 lexical, 0.15 rrf, 0.20 llm, 0.20 authority, 0.05 impact, 0.05 access (authority is
+    /// weighted up so encyclopedia entries and overviews lead the further reading).
     fn default() -> Self {
         Self {
-            semantic: 0.35,
+            semantic: 0.30,
             lexical: 0.05,
-            rrf: 0.20,
+            rrf: 0.15,
             llm: 0.20,
-            authority: 0.10,
+            authority: 0.20,
             impact: 0.05,
             access: 0.05,
         }
@@ -150,6 +151,7 @@ pub fn score(input: RankInput<'_>, w: &RankWeights) -> Vec<RankedResource> {
             let score = combine(&features, w);
             let (relation, why) = judgment.map_or((None, None), |j| (Some(j.relation), j.why));
             RankedResource {
+                links: cb_types::links::resolve_links(&c.resource),
                 resource: c.resource,
                 score,
                 features,
@@ -318,11 +320,11 @@ mod tests {
     #[test]
     fn all_features_present_is_the_plain_weighted_sum() {
         let f = feats([0.9, 0.5, 1.0, 2.0 / 3.0, 0.8, 0.25, 1.0], true, true);
-        let expected = 0.35 * 0.9
+        let expected = 0.30 * 0.9
             + 0.05 * 0.5
-            + 0.20 * 1.0
+            + 0.15 * 1.0
             + 0.20 * (2.0 / 3.0)
-            + 0.10 * 0.8
+            + 0.20 * 0.8
             + 0.05 * 0.25
             + 0.05;
         let got = combine(&f, &RankWeights::default());
@@ -332,7 +334,7 @@ mod tests {
     #[test]
     fn missing_semantic_gives_its_weight_to_lexical_and_missing_llm_is_renormalized() {
         let f = feats([0.0, 0.5, 1.0, 0.0, 0.8, 0.25, 1.0], false, false);
-        let expected = (0.40 * 0.5 + 0.20 * 1.0 + 0.10 * 0.8 + 0.05 * 0.25 + 0.05 * 1.0) / 0.80;
+        let expected = (0.35 * 0.5 + 0.15 * 1.0 + 0.20 * 0.8 + 0.05 * 0.25 + 0.05 * 1.0) / 0.80;
         let got = combine(&f, &RankWeights::default());
         assert!((got - expected).abs() < 1e-6, "{got} vs {expected}");
     }

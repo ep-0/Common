@@ -2,7 +2,8 @@
 //!
 //! `init` starts it. Views subscribe with `cb_ui_kit::events::subscribe(cx, |this, ev, cx| ..)` (or
 //! `cx.subscribe(&cb_ui_kit::events::hub(cx), ..)`) and receive every `CoreEvent` on the main thread.
-//! TODO(prototype): coalescing per view, a settings global fed by `SettingsChanged`.
+//! A settings change also switches the look (`theme::apply`).
+//! TODO(prototype): coalescing per view.
 
 use cb_types::{CoreEvent, SystemStatus};
 use gpui_kit::{App, AppContext as _, Context, Entity, EventEmitter, Global, Subscription};
@@ -49,6 +50,9 @@ pub(crate) fn start_pump(cx: &mut App) {
             let alive = weak.update(cx, |h, cx| {
                 if let CoreEvent::System(s) = &ev {
                     h.last_status = Some(s.clone());
+                }
+                if let CoreEvent::SettingsChanged(s) = &ev {
+                    crate::theme::apply(&s.ui, cx);
                 }
                 h.pumped += 1;
                 cx.emit(ev);

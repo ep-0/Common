@@ -265,7 +265,7 @@ fn strip_prefix_ignore_case<'s>(s: &'s str, prefix: &str) -> Option<&'s str> {
 }
 
 /// Inserts or refreshes one resource; returns the id it is stored under.
-fn upsert_resource(conn: &Connection, r: &Resource, at: &str) -> Result<ResourceId, StoreError> {
+pub(super) fn upsert_resource(conn: &Connection, r: &Resource, at: &str) -> Result<ResourceId, StoreError> {
     let key = dedupe_key(r);
     let existing: Option<(ResourceId, Option<String>)> = conn
         .prepare_cached(
@@ -390,9 +390,9 @@ fn boxed(e: StoreError) -> rusqlite::Error {
     rusqlite::Error::ToSqlConversionFailure(Box::new(e))
 }
 
-const RESOURCE_COLS: &str = "r.id, r.kind, r.title, r.authors, r.year, r.venue, r.doi, r.url, r.oa_url, r.snippet, r.citations, r.extra";
+pub(super) const RESOURCE_COLS: &str = "r.id, r.kind, r.title, r.authors, r.year, r.venue, r.doi, r.url, r.oa_url, r.snippet, r.citations, r.extra";
 
-fn resource_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Resource> {
+pub(super) fn resource_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Resource> {
     let authors: String = row.get(3)?;
     let extra: Option<String> = row.get(11)?;
     Ok(Resource {
@@ -444,6 +444,7 @@ pub(crate) fn for_entry_conn(
             let relation: Option<String> = row.get(14)?;
             let state: String = row.get(16)?;
             Ok(RankedResource {
+                links: cb_types::links::resolve_links(&resource),
                 resource,
                 score: score as f32,
                 features: features

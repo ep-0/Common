@@ -1,11 +1,13 @@
 //! `Collections`: manual and smart collections and folios (one per document), with ordered members
 //! (DESIGN §4.4, §5.1).
 
-use cb_types::{CollectionId, CollectionKind, CollectionView, DocId, EntryId, EntryQuery};
+use std::collections::HashSet;
+
+use cb_types::{AsideNote, CollectionId, CollectionKind, CollectionView, DocId, EntryId, EntryQuery, Folio};
 use rusqlite::{Connection, OptionalExtension, params};
 
 use super::entry_query;
-use super::shared::{mark_reviewed, require_entry};
+use super::shared::{mark_reviewed, require_entry, summaries};
 use crate::db::{Db, IdBlob, get_id, get_opt_id, now, ts};
 use crate::{Store, StoreError};
 
@@ -202,6 +204,38 @@ impl Collections<'_> {
     ) -> Result<(), StoreError> {
         self.store
             .write("collections.reorder", move |tx| reorder_tx(tx, c, e, after))
+            .await
+    }
+
+    /// The folio of document `d` with its live members in order, and whether each is cited or used in the text. Empty
+    /// when the document has none; none is created.
+    pub async fn folio(&self, d: DocId) -> Result<Folio, StoreError> {
+        self.store
+            .read(move |conn| {
+                let id: Option<CollectionId> = conn
+                    .query_row("SELECT id FROM collections WHERE kind = 'folio' AND doc_id = ?1", [d.blob()], |r| {
+                        get_id(r, 0)
+                    })
+                    .optional()
+                    .db()?;
+                let Some(c) = id else { return Ok(Folio::default()) };
+                let mut stmt = conn
+                    .prepare_cached(
+                        "SELECT e.seq, e.id, EXISTS (SELECT 1 FROM doc_citations dc
+                           WHERE dc.doc_id = ?2 AND dc.entry_id = e.id AND dc.resource_id IS NULL)
+                         FROM collection_entries ce JOIN entries e ON e.id = ce.entry_id
+                         WHERE ce.collection_id = ?1 AND e.deleted_at IS NULL ORDER BY ce.position, ce.added_at",
+                    )
+                    .db()?;
+                let rows = stmt
+                    .query_map(params![c.blob(), d.blob()], |r| Ok((r.get::<_, i64>(0)?, get_id::<EntryId>(r, 1)?, r.get::<_, bool>(2)?)))
+                    .db()?;
+                let rows: Vec<(i64, EntryId, bool)> = rows.collect::<rusqlite::Result<_>>().db()?;
+                let seqs: Vec<i64> = rows.iter().map(|(seq, _, _)| *seq).collect();
+                let used: HashSet<EntryId> = rows.iter().filter(|(_, _, used)| *used).map(|(_, id, _)| *id).collect();
+                let notes = summaries(conn, &seqs)?.into_iter().map(|entry| AsideNote { in_text: used.contains(&entry.id), entry });
+                Ok(Folio { id, notes: notes.collect() })
+            })
             .await
     }
 

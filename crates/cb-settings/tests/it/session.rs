@@ -14,28 +14,40 @@ fn sample() -> SessionState {
         tabs: vec![
             TabState {
                 kind: "essay".into(),
-                target: r"C:\Users\me\Documents\Common Book\essay.md".into(),
+                target: r"C:\Users\me\Documents\Common\essay.md".into(),
                 caret: 42,
                 scroll_y: 120.5,
+                right: false,
             },
             TabState {
                 kind: "dialogue".into(),
                 target: "0192f0c4-4b1e-7c3a-9d2e-0a1b2c3d4e5f".into(),
                 caret: 0,
                 scroll_y: 0.0,
+                right: true,
             },
         ],
         active: 1,
+        beside: Some(0),
+        left_share: 0.625,
         closed_stack: vec![TabState {
             kind: "entry".into(),
             target: "0192f0c4-0000-7000-8000-000000000001".into(),
             caret: 3,
             scroll_y: 10.0,
+            right: false,
         }],
         panel_sizes: vec![240.0, 720.0, 320.0],
         library_visible: false,
+        essays_open: false,
+        folders_open: vec!["Metaphysics".into()],
+        dialogues_open: true,
         margin_visible: true,
         margin_segment: "nearby".into(),
+        unsent: vec![cb_types::Unsent {
+            text: "Is a hole a thing?".into(),
+            ..Default::default()
+        }],
     }
 }
 
@@ -149,4 +161,37 @@ fn bad_values_are_reset_one_by_one_and_the_result_is_consistent() {
     assert!(s.panel_sizes.is_empty());
     assert!(!s.library_visible);
     assert_eq!(s.margin_segment, "");
+}
+
+#[test]
+fn nonsense_about_the_sides_costs_no_tab() {
+    let (_root, dirs) = temp_dirs();
+    fs::create_dir_all(&dirs.config).expect("mkdir");
+    let load = |sides: [Value; 3], active: Value, beside: Value, share: Value| {
+        let tabs: Vec<Value> = sides
+            .iter()
+            .enumerate()
+            .map(|(i, right)| json!({"kind": "essay", "target": "", "caret": i, "scroll_y": 0.0, "right": right}))
+            .collect();
+        let file =
+            json!({"v": 1, "tabs": tabs, "active": active, "beside": beside, "left_share": share});
+        fs::write(dirs.config.join("session.json"), file.to_string()).expect("write");
+        let s = SettingsStore::new(&dirs).load_session().expect("load");
+        let tabs = s.tabs.iter().map(|t| (t.caret, t.right)).collect::<Vec<_>>();
+        (tabs, s.active, s.beside, s.left_share)
+    };
+    let (no, yes) = (json!(false), json!(true));
+    assert_eq!(
+        load([yes.clone(), no.clone(), yes.clone()], json!(2), json!(1), json!(0.25)),
+        (vec![(1, false), (0, true), (2, true)], 2, Some(0), 0.25)
+    );
+    assert_eq!(
+        load([yes.clone(), yes.clone(), yes.clone()], json!(1), json!(0), json!(7)),
+        (vec![(0, false), (1, false), (2, false)], 1, None, 0.5),
+        "nothing is on the left"
+    );
+    assert_eq!(
+        load([json!("left"), json!(null), yes], json!(-1), json!("x"), json!(null)),
+        (vec![(0, false), (1, false), (2, true)], 0, Some(2), 0.5)
+    );
 }

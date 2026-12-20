@@ -2,36 +2,52 @@
 //!
 //! Also the note Version history dialog (§6): originals and rewrites, Copy text, Restore.
 //!
-//! TODO(prototype): diff against the current text, "Snapshot now", restore as a copy;
+//! TODO(prototype): diff against the current text, restore as a copy;
 //! `restore_version` (G1) — restore uses `set_headline` / `edit_original` until the core has it.
 
 use cb_types::{
-    DocId, EntryDetail, EntryKind, HeadlinePref, OriginalText, Refinement, RefinementStatus, SaveReason, SnapshotMeta,
-    TextAuthor,
+    CoreEvent, DocId, EntryDetail, EntryKind, HeadlinePref, OriginalText, Refinement, RefinementStatus, SnapshotMeta, TextAuthor,
+    Timestamp, kept, versions,
 };
 use cb_ui_kit::shell;
-use cb_ui_kit::theme::{c, colors};
-use cb_ui_kit::Screen;
+use cb_ui_kit::theme::{c, colors, px};
+use cb_ui_kit::{Screen, Workspace};
 use cb_ui_richtext::RichTextView;
 use gpui_kit::assets::IconName;
-use gpui_kit::component::Sizable as _;
+use gpui_kit::component::{Disableable as _, Sizable as _};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::{
-    AppContext as _, ClipboardItem, Context, Entity, FocusHandle, FontWeight,  InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _, WeakEntity, Window, div, px,
+    AppContext as _, ClipboardItem, Context, Entity, EntityId, FocusHandle, FontWeight, InteractiveElement as _,
+    IntoElement, ParentElement as _, Render, Role, StatefulInteractiveElement as _, Styled as _, WeakEntity, Window, div,
 };
 
 use crate::book::BookScreen;
+use crate::essay::EssayScreen;
 
 use crate::{set_status, with_workspace};
 
 pub struct HistoryScreen {
     doc: DocId,
     title: String,
-    snapshots: Vec<SnapshotMeta>,
-    selected: Option<i64>,
+    pub snapshots: Vec<SnapshotMeta>,
+    loaded: bool,
+    pub selected: Option<i64>,
+    /// The version in the preview, and its text as it was kept.
+    pub shown: Option<(i64, String)>,
     preview: Entity<RichTextView>,
+    in_sight: bool,
+    /// The essay, while it is open: it may be beside this page, and changed.
+    essay: Option<(EntityId, gpui_kit::Subscription)>,
+    /// How much of it was saved when the versions were read.
+    saved: u64,
+    _subs: Vec<gpui_kit::Subscription>,
 }
+
+/// How wide the list of versions is.
+const LIST: f32 = 260.;
+/// The page narrower than this has them in a menu.
+const WITH_LIST: f32 = 640.;
 
 impl HistoryScreen {
     pub fn new(doc: DocId, title: String, window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -42,113 +58,238 @@ impl HistoryScreen {
             v.read_only = true;
             v
         });
-        let pending = cb_ui_kit::core(cx).snapshots(doc);
-        cx.spawn_in(window, async move |this, cx| {
-            if let Ok(list) = pending.await {
-                this.update_in(cx, |s, window, cx| {
-                    s.snapshots = list;
-                    if let Some(first) = s.snapshots.first().map(|m| m.id) {
-                        s.select(first, window, cx);
-                    }
-                    cx.notify();
-                })
-                .ok();
+        let look = crate::essay_look::follow(&preview, cx);
+        let renamed = cb_ui_kit::events::subscribe(cx, |s: &mut Self, ev, cx| {
+            if let CoreEvent::DocMoved { doc, title, .. } = ev
+                && *doc == s.doc
+            {
+                s.title.clone_from(title);
+                cx.notify();
             }
-        })
-        .detach();
-        HistoryScreen { doc, title, snapshots: Vec::new(), selected: None, preview }
-    }
-
-    fn select(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
-        self.selected = Some(id);
-        let pending = cb_ui_kit::core(cx).snapshot_text(self.doc, id);
-        cx.spawn_in(window, async move |this, cx| {
-            if let Ok(text) = pending.await {
-                this.update_in(cx, |s, window, cx| s.preview.update(cx, |v, cx| v.load_markdown(&text, window, cx))).ok();
-            }
-        })
-        .detach();
-        cx.notify();
-    }
-
-    fn restore(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let text = self.preview.read(cx).save_markdown();
-        let doc = self.doc;
-        let pending = cb_ui_kit::core(cx).save_doc(doc, text, SaveReason::Explicit);
-        cx.spawn_in(window, async move |_, cx| {
-            let r = pending.await;
-            cx.update(|window, cx| match r {
-                Ok(_) => {
-                    set_status(window, cx, "Restored this version");
-                    // TODO(prototype): reload an essay tab that is already open on this document.
-                    with_workspace(window, cx, move |ws, window, cx| ws.open(Screen::Essay { doc: Some(doc) }, window, cx));
+        });
+        let mut subs = vec![renamed, look];
+        // There may be newer versions each time the page is opened.
+        subs.extend(Workspace::global(cx).map(|ws| {
+            cx.observe_in(&ws, window, |s, ws, window, cx| {
+                let now = ws.read(cx).in_sight(cx.entity_id());
+                s.follow_essay(&ws, window, cx);
+                if now && !std::mem::replace(&mut s.in_sight, now) {
+                    s.load(window, cx);
                 }
-                Err(e) => set_status(window, cx, format!("Couldn't restore: {}", e.title)),
+                s.in_sight = now;
+            })
+        }));
+        let mut me = HistoryScreen {
+            doc,
+            title,
+            snapshots: Vec::new(),
+            loaded: false,
+            selected: None,
+            shown: None,
+            preview,
+            in_sight: true,
+            essay: None,
+            saved: 0,
+            _subs: subs,
+        };
+        me.load(window, cx);
+        me
+    }
+
+    /// Reads the versions again whenever the essay beside this page is saved, or an older version came back there.
+    fn follow_essay(&mut self, ws: &Entity<Workspace>, window: &mut Window, cx: &mut Context<Self>) {
+        let screen = Screen::Essay { doc: Some(self.doc) };
+        let open = ws.read(cx).tabs.iter().find(|t| t.screen == screen).map(|t| t.view.view.clone());
+        let essay = open.and_then(|v| v.downcast::<EssayScreen>().ok());
+        if essay.as_ref().map(Entity::entity_id) == self.essay.as_ref().map(|(id, _)| *id) {
+            return;
+        }
+        self.saved = essay.as_ref().map_or(0, |e| e.read(cx).saved_so_far());
+        self.essay = essay.map(|essay| {
+            let told = cx.observe_in(&essay, window, |s, essay, window, cx| {
+                let saved = essay.read(cx).saved_so_far();
+                if s.in_sight && std::mem::replace(&mut s.saved, saved) != saved {
+                    s.load(window, cx);
+                }
+            });
+            (essay.entity_id(), told)
+        });
+    }
+
+    fn load(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let pending = cb_ui_kit::core(cx).snapshots(self.doc);
+        cx.spawn_in(window, async move |this, cx| {
+            let list = pending.await;
+            this.update_in(cx, |s, window, cx| {
+                match list {
+                    Ok(list) => s.snapshots = list,
+                    Err(e) => set_status(window, cx, format!("{}: {}", e.title, e.detail)),
+                }
+                s.loaded = true;
+                let there = s.selected.filter(|id| s.snapshots.iter().any(|m| m.id == *id));
+                // The one that is shown stays where it is scrolled to: a version does not change.
+                let shown = there.is_some() && s.chosen().is_some();
+                if let Some(id) = there.or(s.snapshots.first().map(|m| m.id)).filter(|_| !shown) {
+                    s.select(id, window, cx);
+                }
+                cx.notify();
             })
             .ok();
         })
         .detach();
     }
+
+    pub fn select(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
+        self.selected = Some(id);
+        let pending = cb_ui_kit::core(cx).snapshot_text(self.doc, id);
+        cx.spawn_in(window, async move |this, cx| {
+            let text = pending.await;
+            this.update_in(cx, |s, window, cx| match text {
+                Ok(text) if s.selected == Some(id) => {
+                    s.preview.update(cx, |v, cx| v.load_markdown(&text, window, cx));
+                    s.shown = Some((id, text));
+                    cx.notify();
+                }
+                Ok(_) => {}
+                Err(e) => set_status(window, cx, format!("{}: {}", e.title, e.detail)),
+            })
+            .ok();
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// The text to restore: that of the chosen version, once it is in the preview.
+    fn chosen(&self) -> Option<&String> {
+        self.shown.as_ref().filter(|(id, _)| Some(*id) == self.selected).map(|(_, text)| text)
+    }
+
+    /// The essay itself puts the version in its text, in its tab, so nothing there can undo it later.
+    pub fn restore(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(text) = self.chosen().cloned() else { return };
+        let essay = Screen::Essay { doc: Some(self.doc) };
+        with_workspace(window, cx, move |ws, window, cx| {
+            ws.open(essay.clone(), window, cx);
+            let tab = ws.tabs.iter().find(|t| t.screen == essay);
+            if let Some(essay) = tab.and_then(|t| t.view.view.clone().downcast::<EssayScreen>().ok()) {
+                essay.update(cx, |e, cx| e.restore_version(text, window, cx));
+            }
+        });
+    }
 }
 
-impl Render for HistoryScreen {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+impl HistoryScreen {
+    fn render_list(&self, now: Timestamp, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let rows = self.snapshots.iter().enumerate().map(|(ix, m)| {
             let id = m.id;
             let on = Some(id) == self.selected;
-            let row = div()
-                .id(("snap", ix))
+            let when = versions::version_time(m.created_at, now);
+            let note = kept::note(&m.reason);
+            let name = note.map_or_else(|| when.clone(), |note| format!("{when}. {note}"));
+            let row = shell::pressable(div().id(("snap", ix)), Role::Button, name)
+                .aria_selected(on)
                 .px(px(14.))
                 .py(px(10.))
                 .rounded(px(6.))
-                .cursor_pointer()
                 .hover(|s| s.bg(c(colors::HOVER)))
-                .child(div().child(m.created_at.strftime("%Y-%m-%d %H:%M").to_string()))
-                .child(shell::muted(format!("{} · {} words", m.reason, m.words)))
+                .child(div().child(when))
+                .children(note.map(shell::muted))
                 .on_click(cx.listener(move |s, _, window, cx| s.select(id, window, cx)));
-            if on { row.bg(c(colors::HOVER)) } else { row }
+            if on { row.bg(c(colors::SELECTED)) } else { row }
         });
+        let rows: Vec<_> = rows.collect();
+        cb_ui_kit::scrolls(
+            div()
+                .id("snapshots")
+                .w(px(LIST))
+                .flex_none()
+                .h_full()
+                .p(px(8.))
+                .border_r_1()
+                .border_color(c(colors::BORDER))
+                .children(rows)
+                .children(self.none_yet().map(|none| none.p(px(8.)))),
+        )
+    }
+
+    /// The versions in a menu, which is called after the one that is shown.
+    fn render_menu(&self, now: Timestamp, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        let chosen = self.snapshots.iter().find(|m| Some(m.id) == self.selected)?;
+        let when = versions::version_time(chosen.created_at, now);
+        let one = |m: &SnapshotMeta| (m.id, versions::version_time(m.created_at, now), kept::note(&m.reason));
+        let all: Vec<_> = self.snapshots.iter().map(one).collect();
+        let (me, here) = (cx.weak_entity(), chosen.id);
+        let menu = Button::new("versions")
+            .label(when.clone())
+            .accessibility_label(format!("Version: {when}"))
+            .small()
+            .ghost()
+            .dropdown_caret(true)
+            .dropdown_menu(move |menu, _, _| {
+                all.iter().fold(menu.max_h(px(420.)).scrollable(true), |menu, (id, when, note)| {
+                    let (me, id, when, note) = (me.clone(), *id, when.clone(), *note);
+                    let name = note.map_or_else(|| when.clone(), |note| format!("{when}. {note}"));
+                    let item = PopupMenuItem::element(move |_, _| {
+                        div().py(px(2.)).flex().flex_col().child(when.clone()).children(note.map(shell::muted))
+                    });
+                    menu.item(item.accessibility_label(name).checked(id == here).on_click(move |_, window, cx| {
+                        me.update(cx, |s, cx| s.select(id, window, cx)).ok();
+                    }))
+                })
+            });
+        Some(menu)
+    }
+
+    fn none_yet(&self) -> Option<gpui_kit::Div> {
+        let none = self.loaded && self.snapshots.is_empty();
+        none.then(|| shell::muted("Earlier versions appear here as you write."))
+    }
+}
+
+impl Render for HistoryScreen {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let wide = crate::page_width(cx.entity_id(), window, cx);
+        let now = Timestamp::now();
+        let in_menu = wide < WITH_LIST;
+        let name = if in_menu {
+            "Version history".to_owned()
+        } else {
+            format!("Essays  ›  {}  ›  Version history", self.title)
+        };
+        let menu = if in_menu { self.render_menu(now, cx) } else { None };
+        let actions = div().flex_none().flex().flex_row().items_center().gap(px(6.)).children(menu).child(
+            Button::new("restore")
+                .label(if in_menu { "Restore" } else { "Restore this version" })
+                .accessibility_label("Restore this version")
+                .small()
+                .primary()
+                .disabled(self.chosen().is_none())
+                .on_click(cx.listener(|s, _, window, cx| s.restore(window, cx))),
+        );
+        let around = crate::around_text(if in_menu { wide } else { wide - LIST });
+        let top = px(if in_menu { 16. } else { 40. });
+        let preview = div().flex_1().min_w_0().h_full().pt(top).px(px(around));
+        // Beside the text too, where there is nothing but the page.
+        let preview = preview.on_scroll(cx.listener(|s, e, window, cx| s.preview.update(cx, |v, cx| v.wheel(e, window, cx))));
+        let preview = preview.child(match self.none_yet().filter(|_| in_menu) {
+            Some(none) => none.px(px(20.)).into_any_element(),
+            None => self.preview.clone().into_any_element(),
+        });
+        let preview = cb_ui_kit::around("version-text", &self.preview.read(cx).scroll_handle(), preview).free(top);
         div()
             .size_full()
             .flex()
             .flex_col()
-            .child(shell::page_header(
-                format!("Essays  /  {}  /  Version history", self.title),
-                Button::new("restore")
-                    .label("Restore this version")
-                    .small()
-                    .primary()
-                    .on_click(cx.listener(|s, _, window, cx| s.restore(window, cx))),
-            ))
+            .child(shell::page_header(div().flex_1().min_w_0().mr(px(8.)).truncate().child(name), actions))
             .child(
                 div()
                     .flex_1()
                     .min_h_0()
                     .flex()
                     .flex_row()
-                    .child(
-                        div()
-                            .id("snapshots")
-                            .w(px(260.))
-                            .h_full()
-                            .overflow_y_scroll()
-                            .p(px(8.))
-                            .border_r_1()
-                            .border_color(c(colors::BORDER))
-                            .children(rows)
-                            .when_none(self.snapshots.is_empty()),
-                    )
-                    .child(div().flex_1().min_w_0().h_full().pt(px(40.)).px(px(48.)).child(self.preview.clone())),
+                    .children((!in_menu).then(|| self.render_list(now, cx)))
+                    .child(preview),
             )
-    }
-}
-
-trait NoneExt: Sized {
-    fn when_none(self, empty: bool) -> Self;
-}
-impl NoneExt for gpui_kit::Stateful<gpui_kit::Div> {
-    fn when_none(self, empty: bool) -> Self {
-        if empty { self.child(shell::muted("No versions saved yet.")) } else { self }
     }
 }
 
@@ -220,10 +361,10 @@ impl NoteHistory {
         let date = v_date(v);
         let first_original = self.versions.iter().rposition(|v| matches!(v, NoteVersion::Original(_)));
         let (kind, icon) = match v {
-            NoteVersion::Rewrite(r) if r.status != RefinementStatus::Ok => ("AI rewrite (not used)".to_string(), IconName::Sparkles),
-            NoteVersion::Rewrite(_) => ("AI rewrite".to_string(), IconName::Sparkles),
+            NoteVersion::Rewrite(r) if r.status != RefinementStatus::Ok => ("AI rewrite (not used)".to_string(), IconName::Feather),
+            NoteVersion::Rewrite(_) => ("AI rewrite".to_string(), IconName::Feather),
             NoteVersion::Original(o) => match &o.author {
-                TextAuthor::Model { model } => (format!("Summary by {model}"), IconName::Sparkles),
+                TextAuthor::Model { .. } => ("AI summary".to_string(), IconName::Feather),
                 TextAuthor::User if Some(ix) == first_original => ("Original".to_string(), IconName::PenLine),
                 TextAuthor::User => ("Your edit".to_string(), IconName::PenLine),
             },
@@ -303,24 +444,23 @@ impl Render for NoteHistory {
         let rows = (0..self.versions.len()).map(|ix| {
             let (title, meta, icon) = self.title_meta(ix);
             let on = ix == self.selected;
-            div()
-                .id(("note-version", ix))
+            shell::pressable(div().id(("note-version", ix)), Role::Button, format!("{title}, {meta}"))
+                .aria_selected(on)
                 .px(px(10.))
                 .py(px(9.))
                 .rounded(px(7.))
                 .flex()
                 .flex_row()
                 .gap(px(8.))
-                .cursor_pointer()
                 .hover(|s| s.bg(c(colors::HOVER)))
                 .when_on(on)
-                .child(shell::icon(icon, 15., if on { 0xB9B8FF } else { colors::TEXT_MUTED }))
+                .child(shell::icon(icon, 15., if on { colors::ACCENT } else { colors::TEXT_MUTED }))
                 .child(
                     div()
                         .flex()
                         .flex_col()
-                        .child(div().text_size(px(13.)).text_color(c(if on { colors::TEXT_STRONG } else { 0xD4D4DA })).child(title))
-                        .child(div().text_size(px(12.)).text_color(c(if on { 0xA6A6B0 } else { colors::TEXT_MUTED })).child(meta)),
+                        .child(div().text_size(px(13.)).text_color(c(if on { colors::TEXT_STRONG } else { colors::TEXT_BODY })).child(title))
+                        .child(div().text_size(px(12.)).text_color(c(if on { colors::TEXT_STATUS } else { colors::TEXT_MUTED })).child(meta)),
                 )
                 .on_click(cx.listener(move |h, _, _, cx| {
                     h.selected = ix;
@@ -362,9 +502,9 @@ impl Render for NoteHistory {
                     .items_center()
                     .justify_between()
                     .border_b_1()
-                    .border_color(c(0x222329))
+                    .border_color(c(colors::BORDER))
                     .child(div().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).child("Version history"))
-                    .child(Button::new("vh-close").icon(IconName::X).xsmall().ghost().on_click(cx.listener(|h, _, window, cx| h.close(window, cx)))),
+                    .child(Button::new("vh-close").icon(IconName::X).tooltip("Close (Esc)").xsmall().ghost().on_click(cx.listener(|h, _, window, cx| h.close(window, cx)))),
             )
             .child(
                 div()
@@ -373,33 +513,35 @@ impl Render for NoteHistory {
                     .flex()
                     .flex_row()
                     .child(
-                        div()
-                            .id("vh-list")
-                            .w(px(232.))
-                            .h_full()
-                            .overflow_y_scroll()
-                            .p(px(10.))
-                            .flex()
-                            .flex_col()
-                            .gap(px(2.))
-                            .bg(c(0x141519))
-                            .border_r_1()
-                            .border_color(c(0x222329))
-                            .children(rows),
+                        cb_ui_kit::scrolls(
+                            div()
+                                .id("vh-list")
+                                .w(px(232.))
+                                .h_full()
+                                .p(px(10.))
+                                .flex()
+                                .flex_col()
+                                .gap(px(2.))
+                                .bg(c(colors::WELL))
+                                .border_r_1()
+                                .border_color(c(colors::BORDER))
+                                .children(rows),
+                        ),
                     )
                     .child(
-                        div()
-                            .id("vh-text")
-                            .flex_1()
-                            .min_w_0()
-                            .overflow_y_scroll()
-                            .px(px(32.))
-                            .py(px(28.))
-                            .flex()
-                            .flex_col()
-                            .gap(px(12.))
-                            .child(body)
-                            .children(context.map(shell::muted)),
+                        cb_ui_kit::scrolls(
+                            div()
+                                .id("vh-text")
+                                .flex_1()
+                                .min_w_0()
+                                .px(px(32.))
+                                .py(px(28.))
+                                .flex()
+                                .flex_col()
+                                .gap(px(12.))
+                                .child(body)
+                                .children(context.map(shell::muted)),
+                        ),
                     ),
             )
             .child(
@@ -411,7 +553,7 @@ impl Render for NoteHistory {
                     .items_center()
                     .justify_between()
                     .border_t_1()
-                    .border_color(c(0x222329))
+                    .border_color(c(colors::BORDER))
                     .child(shell::muted("Restoring never deletes a version."))
                     .child(
                         div()
@@ -444,6 +586,6 @@ trait SelOn: Sized {
 }
 impl SelOn for gpui_kit::Stateful<gpui_kit::Div> {
     fn when_on(self, on: bool) -> Self {
-        if on { self.bg(c(0x1F1F35)) } else { self }
+        if on { self.bg(c(colors::SELECTED)) } else { self }
     }
 }

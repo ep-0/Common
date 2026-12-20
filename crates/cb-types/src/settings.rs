@@ -12,11 +12,13 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
+use crate::depth::Depth;
 use crate::dialogue::{Challenge, DialogueMode};
 use crate::docs::CiteStyle;
 use crate::entry::RefineStyle;
 use crate::llm::Lane;
 use crate::resource::SourceId;
+use crate::unsent::Unsent;
 
 /// Current `settings.json` schema version (`Settings::version`).
 pub const SETTINGS_VERSION: u32 = 1;
@@ -387,6 +389,8 @@ pub struct EnrichSettings {
     /// 6.
     pub max_llm_calls_per_entry: u32,
     pub paused: bool,
+    /// True: notes wait while the PC runs on battery or another program fills the screen.
+    pub pause_when_busy: bool,
 }
 
 impl Default for EnrichSettings {
@@ -400,30 +404,37 @@ impl Default for EnrichSettings {
             suggestions_while_writing: true,
             max_llm_calls_per_entry: 6,
             paused: false,
+            pause_when_busy: true,
         }
     }
 }
 
-/// Windows high-contrast mode forces Contrast (§9.7).
+/// The look of the app. Earlier versions wrote `paper` (then the default), `ink`, `sepia` or `contrast`, but never
+/// offered or showed any of them: the app was always dark, so those files read as `Dark`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ThemeChoice {
     #[default]
-    Paper,
-    Ink,
-    Sepia,
-    Contrast,
+    #[serde(
+        alias = "paper",
+        alias = "ink",
+        alias = "sepia",
+        alias = "contrast"
+    )]
+    Dark,
+    Light,
+    /// Light or dark, whichever Windows uses.
     System,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct EditorSettings {
-    /// Georgia.
+    /// Source Serif 4, which comes with the app.
     pub font_family: String,
     /// 17.
     pub font_size: f32,
-    /// 72.
+    /// How wide the lines of an essay are: 75 characters.
     pub measure_chars: u32,
     pub autosave: bool,
     /// 1500.
@@ -434,30 +445,46 @@ pub struct EditorSettings {
     /// Spelling language, e.g. "en_US" (the embedded dictionary).
     pub language: String,
     pub cite_style: CiteStyle,
+    /// Curly quotation marks, dashes and the ellipsis while typing.
     pub smart_punctuation: bool,
+    /// In focus mode the line one writes stays in the middle of the screen.
     pub typewriter: bool,
+}
+
+/// Earlier versions wrote Georgia, 17 and 72 here without doing anything with them, so nobody chose them, nor what
+/// typing does to quotation marks. Someone who chooses Georgia now has another width next to it.
+fn editor_or_default<'de, D: serde::Deserializer<'de>>(d: D) -> Result<EditorSettings, D::Error> {
+    let mut editor = EditorSettings::deserialize(d)?;
+    if editor.font_family == "Georgia" && (editor.font_size - 17.0).abs() < f32::EPSILON && editor.measure_chars == 72 {
+        let now = EditorSettings::default();
+        editor.font_family = now.font_family;
+        editor.font_size = now.font_size;
+        editor.measure_chars = now.measure_chars;
+        editor.smart_punctuation = now.smart_punctuation;
+    }
+    Ok(editor)
 }
 
 impl Default for EditorSettings {
     fn default() -> Self {
         Self {
-            font_family: "Georgia".into(),
+            font_family: "Source Serif 4".into(),
             font_size: 17.0,
-            measure_chars: 72,
+            measure_chars: 75,
             autosave: true,
             autosave_idle_ms: 1500,
             autosave_max_ms: 10_000,
             spellcheck: true,
             language: "en_US".into(),
-            cite_style: CiteStyle::AuthorYear,
-            smart_punctuation: false,
+            cite_style: CiteStyle::Chicago,
+            smart_punctuation: true,
             typewriter: false,
         }
     }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(default, from = "DialogueSettingsFile")]
 pub struct DialogueSettings {
     pub default_mode: DialogueMode,
     pub default_challenge: Challenge,
@@ -465,6 +492,51 @@ pub struct DialogueSettings {
     pub show_thinking: bool,
     /// 1.0, tuned by cb-eval.
     pub presence_penalty: f32,
+    /// How long the AI may take for an answer.
+    pub depth: Depth,
+}
+
+/// The same as it may stand in a file: earlier versions had a switch, "Better answers", in place of `depth`.
+#[derive(Deserialize)]
+#[serde(default)]
+struct DialogueSettingsFile {
+    default_mode: DialogueMode,
+    default_challenge: Challenge,
+    use_book_default: bool,
+    show_thinking: bool,
+    presence_penalty: f32,
+    depth: Option<Depth>,
+    better_answers: bool,
+}
+
+impl Default for DialogueSettingsFile {
+    fn default() -> Self {
+        let d = DialogueSettings::default();
+        Self {
+            default_mode: d.default_mode,
+            default_challenge: d.default_challenge,
+            use_book_default: d.use_book_default,
+            show_thinking: d.show_thinking,
+            presence_penalty: d.presence_penalty,
+            depth: None,
+            better_answers: false,
+        }
+    }
+}
+
+impl From<DialogueSettingsFile> for DialogueSettings {
+    fn from(f: DialogueSettingsFile) -> Self {
+        // What that switch did is what "Think twice" does.
+        let before = if f.better_answers { Depth::ThinkTwice } else { Depth::default() };
+        Self {
+            default_mode: f.default_mode,
+            default_challenge: f.default_challenge,
+            use_book_default: f.use_book_default,
+            show_thinking: f.show_thinking,
+            presence_penalty: f.presence_penalty,
+            depth: f.depth.unwrap_or(before),
+        }
+    }
 }
 
 impl Default for DialogueSettings {
@@ -475,6 +547,7 @@ impl Default for DialogueSettings {
             use_book_default: true,
             show_thinking: true,
             presence_penalty: 1.0,
+            depth: Depth::default(),
         }
     }
 }
@@ -482,16 +555,32 @@ impl Default for DialogueSettings {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct CaptureSettings {
-    /// "win-shift-j".
+    /// The shortcut that opens the capture box over any program ([`crate::Shortcut`]); `None` turns it off.
+    #[serde(deserialize_with = "hotkey_or_default")]
     pub global_hotkey: Option<String>,
+    /// The keyboard goes back to the program it was in when the box closes.
     pub restore_focus: bool,
+    /// Text that is selected in the other program comes into the box, with where it is from.
+    pub bring_selection: bool,
+}
+
+/// What earlier versions wrote here without doing anything with it, so nobody chose it. Someone who chooses that
+/// shortcut now gets it written as `shift-win-j`.
+const UNUSED_HOTKEY: &str = "win-shift-j";
+
+fn hotkey_or_default<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    Ok(match Option::<String>::deserialize(d)? {
+        Some(key) if key == UNUSED_HOTKEY => CaptureSettings::default().global_hotkey,
+        other => other,
+    })
 }
 
 impl Default for CaptureSettings {
     fn default() -> Self {
         Self {
-            global_hotkey: Some("win-shift-j".into()),
+            global_hotkey: Some("ctrl-alt-j".into()),
             restore_focus: true,
+            bring_selection: true,
         }
     }
 }
@@ -500,18 +589,22 @@ impl Default for CaptureSettings {
 #[serde(default)]
 pub struct UiSettings {
     pub theme: ThemeChoice,
+    /// Text size: 1 is normal. The screens and the text of an essay grow together.
     pub ui_scale: f32,
     pub reduce_motion: bool,
     pub caret_blink: bool,
+    /// The welcome page shows one earlier note.
+    pub earlier_note: bool,
 }
 
 impl Default for UiSettings {
     fn default() -> Self {
         Self {
-            theme: ThemeChoice::Paper,
+            theme: ThemeChoice::Dark,
             ui_scale: 1.0,
             reduce_motion: false,
             caret_blink: true,
+            earlier_note: true,
         }
     }
 }
@@ -526,6 +619,7 @@ pub struct Settings {
     pub models: ModelSettings,
     pub network: NetworkSettings,
     pub enrichment: EnrichSettings,
+    #[serde(deserialize_with = "editor_or_default")]
     pub editor: EditorSettings,
     pub dialogue: DialogueSettings,
     pub capture: CaptureSettings,
@@ -557,19 +651,64 @@ impl Default for Settings {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SessionState {
+    /// Those of the left side first.
     pub tabs: Vec<TabState>,
+    /// The page in use.
     pub active: usize,
+    /// The page in front on the other side, while both sides have tabs.
+    pub beside: Option<usize>,
+    /// How much of the width the left side has, between 0 and 1.
+    pub left_share: f32,
     /// Reopen closed tabs; at most 20.
     pub closed_stack: Vec<TabState>,
     pub panel_sizes: Vec<f32>,
+    /// The sidebar is shown, and what is unfolded in it.
     pub library_visible: bool,
+    pub essays_open: bool,
+    /// The folders that are unfolded, below the essays folder.
+    pub folders_open: Vec<PathBuf>,
+    pub dialogues_open: bool,
     pub margin_visible: bool,
     pub margin_segment: String,
+    /// What was typed in dialogues, open or not, and neither sent nor kept.
+    pub unsent: Vec<Unsent>,
 }
 
 impl SessionState {
     /// Maximum length of `closed_stack`.
     pub const MAX_CLOSED: usize = 20;
+
+    /// Takes the tabs away that `keep` does not want. Where a page in front is gone, the nearest before it on its side
+    /// is in front. The sides are in order after it, whatever they were before: the left tabs first, at least one tab
+    /// on the left, and pages in front that there are.
+    pub fn keep_tabs(&mut self, mut keep: impl FnMut(&mut TabState) -> bool) {
+        let tabs = std::mem::take(&mut self.tabs);
+        let in_use = self.active.min(tabs.len().saturating_sub(1));
+        let right = tabs.get(in_use).is_some_and(|t| t.right);
+        // Without one to go by, the nearest to the first.
+        let other = self.beside.filter(|ix| tabs.get(*ix).is_some_and(|t| t.right != right)).unwrap_or(0);
+        let mut kept: Vec<(usize, TabState)> =
+            tabs.into_iter().enumerate().filter_map(|(ix, mut t)| keep(&mut t).then_some((ix, t))).collect();
+        kept.sort_by_key(|(_, t)| t.right);
+        let front = |right: bool, was: usize| {
+            let side = kept.iter().enumerate().filter(|(_, (_, t))| t.right == right);
+            let mut side = side.map(|(now, (ix, _))| (now, *ix));
+            let first = side.clone().next().map(|(now, _)| now);
+            side.rfind(|(_, ix)| *ix <= was).map(|(now, _)| now).or(first)
+        };
+        let (in_use, other) = (front(right, in_use), front(!right, other));
+        self.active = in_use.or(other).unwrap_or(0);
+        self.beside = in_use.and(other);
+        self.tabs = kept.into_iter().map(|(_, t)| t).collect();
+        if self.beside.is_none() {
+            for t in &mut self.tabs {
+                t.right = false;
+            }
+        }
+        if !(self.left_share > 0. && self.left_share < 1.) {
+            self.left_share = Self::default().left_share;
+        }
+    }
 }
 
 impl Default for SessionState {
@@ -577,22 +716,44 @@ impl Default for SessionState {
         Self {
             tabs: Vec::new(),
             active: 0,
+            beside: None,
+            left_share: 0.5,
             closed_stack: Vec::new(),
             panel_sizes: Vec::new(),
             library_visible: true,
+            essays_open: true,
+            folders_open: Vec::new(),
+            dialogues_open: false,
             margin_visible: true,
             margin_segment: String::new(),
+            unsent: Vec::new(),
         }
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct TabState {
-    /// `essay` | `entry` | `dialogue` | `settings`.
+    /// `essay` | `book` | `dialogue` | `settings` | `lessons`.
     pub kind: String,
+    /// The id of the essay, the dialogue or the lessons, empty for the others and for a dialogue that has not begun.
     pub target: String,
+    /// Where the caret is, in bytes of the text as it is shown.
     pub caret: usize,
+    /// How many paragraphs are scrolled away above the view, with the part of the next one that is. In lessons how far
+    /// down the chapter is scrolled, in pixels.
     pub scroll_y: f32,
+    /// On the right side, with other tabs to the left of it. One bad value here would cost all the tabs.
+    #[serde(default, deserialize_with = "crate::serde_util::bool_or_false")]
+    pub right: bool,
+}
+
+impl TabState {
+    pub const ESSAY: &'static str = "essay";
+    pub const BOOK: &'static str = "book";
+    pub const DIALOGUE: &'static str = "dialogue";
+    pub const SETTINGS: &'static str = "settings";
+    /// The lessons for a book, or with an empty target the list of books.
+    pub const LESSONS: &'static str = "lessons";
 }
 
 /// Field-level settings edit. cb-core's settings actor applies every edit, from the UI or from core itself (a
@@ -624,6 +785,14 @@ impl SettingsEdit {
                 pointer: pointer.into(),
             }],
         }
+    }
+
+    /// An edit that turns sites for further reading on or off.
+    #[must_use]
+    pub fn sources(ids: &[SourceId], enabled: bool) -> Self {
+        let name = |id: &SourceId| serde_json::to_value(id).ok()?.as_str().map(str::to_owned);
+        let op = |name| SettingsOp::Set { pointer: format!("/network/sources/{name}/enabled"), value: enabled.into() };
+        Self { ops: ids.iter().filter_map(name).map(op).collect() }
     }
 
     /// Appends another op.
@@ -729,17 +898,39 @@ mod tests {
         assert_eq!(e.max_llm_calls_per_entry, 6);
         assert!(e.headline_refined_when_ok && e.auto_enrich && !e.paused);
         let ed = &s.editor;
-        assert_eq!((ed.font_family.as_str(), ed.measure_chars), ("Georgia", 72));
+        assert_eq!((ed.font_family.as_str(), ed.measure_chars), ("Source Serif 4", 75));
+        assert!(ed.smart_punctuation);
         assert!((ed.font_size - 17.0).abs() < f32::EPSILON);
         assert_eq!((ed.autosave_idle_ms, ed.autosave_max_ms), (1500, 10_000));
         assert!((s.dialogue.presence_penalty - 1.0).abs() < f32::EPSILON);
-        assert_eq!(s.capture.global_hotkey.as_deref(), Some("win-shift-j"));
+        assert_eq!(s.capture.global_hotkey.as_deref(), Some("ctrl-alt-j"));
+        let old = |key: &str| -> CaptureSettings {
+            serde_json::from_value(serde_json::json!({"global_hotkey": key})).expect("capture settings")
+        };
+        assert_eq!(old("win-shift-j").global_hotkey.as_deref(), Some("ctrl-alt-j"));
+        assert_eq!(old("shift-win-j").global_hotkey.as_deref(), Some("shift-win-j"), "chosen by hand");
+    }
+
+    #[test]
+    fn how_essays_looked_in_old_files_was_nobodys_choice() {
+        let read = |font: &str, size: f32, width: u32| -> EditorSettings {
+            let editor = serde_json::json!({
+                "font_family": font, "font_size": size, "measure_chars": width, "smart_punctuation": false, "spellcheck": false
+            });
+            let s: Settings = serde_json::from_value(serde_json::json!({ "editor": editor })).expect("settings");
+            s.editor
+        };
+        assert_eq!(read("Georgia", 17.0, 72), EditorSettings { spellcheck: false, ..EditorSettings::default() });
+        // Chosen in this version: Georgia, and straight quotes.
+        let chosen = read("Georgia", 17.0, 75);
+        assert!(chosen.font_family == "Georgia" && !chosen.smart_punctuation);
+        assert_eq!(read("Georgia", 19.0, 72).font_family, "Georgia");
     }
 
     #[test]
     fn settings_round_trip_and_snake_case_keys() {
         let mut s = Settings {
-            library_dir: PathBuf::from(r"C:\Users\me\Documents\Common Book"),
+            library_dir: PathBuf::from(r"C:\Users\me\Documents\Common"),
             ..Settings::default()
         };
         s.models.deep = Some(ModelProfile::recommended_deep());
@@ -750,7 +941,22 @@ mod tests {
         assert_eq!(json["network"]["sources"]["open_alex"]["enabled"], true);
         assert_eq!(json["network"]["sources"]["europe_pmc"]["enabled"], false);
         assert_eq!(json["editor"]["font_size"], 17.0);
-        assert_eq!(json["ui"]["theme"], "paper");
+        assert_eq!(json["ui"]["theme"], "dark");
+    }
+
+    #[test]
+    fn the_switch_for_better_answers_becomes_a_step() {
+        let read = |dialogue: serde_json::Value| {
+            let s: Settings = serde_json::from_value(serde_json::json!({ "dialogue": dialogue })).expect("settings");
+            s.dialogue
+        };
+        assert_eq!(read(serde_json::json!({ "better_answers": true })).depth, Depth::ThinkTwice);
+        assert_eq!(read(serde_json::json!({ "better_answers": false })).depth, Depth::RightAway);
+        assert_eq!(read(serde_json::json!({})), DialogueSettings::default());
+        // Both stand in the file after the first change in this version.
+        let both = read(serde_json::json!({ "better_answers": true, "depth": "right_away", "use_book_default": false }));
+        assert_eq!((both.depth, both.use_book_default), (Depth::RightAway, false));
+        assert!(serde_json::to_value(&both).expect("json").get("better_answers").is_none());
     }
 
     #[test]
@@ -761,7 +967,7 @@ mod tests {
         )
         .expect("parse");
         assert!((s.editor.font_size - 19.5).abs() < f32::EPSILON);
-        assert_eq!(s.editor.font_family, "Georgia");
+        assert_eq!(s.editor.font_family, "Source Serif 4");
         assert!(!s.models.allow_spawn);
         assert_eq!(s.models.primary, ModelProfile::recommended_primary());
         // A partial sources map keeps defaults for the sources it does not mention.
@@ -864,18 +1070,77 @@ mod tests {
                 target: r"C:\lib\a.md".into(),
                 caret: 12,
                 scroll_y: 300.5,
+                right: false,
             }],
             active: 0,
+            beside: None,
+            left_share: 0.4,
             closed_stack: vec![],
             panel_sizes: vec![240.0, 720.0, 320.0],
             library_visible: true,
+            essays_open: true,
+            folders_open: vec![PathBuf::from("Metaphysics")],
+            dialogues_open: true,
             margin_visible: false,
             margin_segment: "book".into(),
+            unsent: vec![Unsent { text: "Is a hole a thing?".into(), ..Unsent::default() }],
         };
         round_trip(&s);
         round_trip(&SessionState::default());
         let partial: SessionState = serde_json::from_str(r#"{"active": 2}"#).expect("parse");
         assert_eq!(partial.active, 2);
         assert!(partial.library_visible);
+        assert_eq!((partial.beside, partial.left_share), (None, 0.5), "written before there were two sides");
+        let tab = |right: &str| format!(r#"{{"kind": "book", "target": "", "caret": 0, "scroll_y": 0.0{right}}}"#);
+        let tabs = format!("[{}, {}, {}]", tab(""), tab(r#", "right": true"#), tab(r#", "right": [1, {"a": null}]"#));
+        let tabs: Vec<TabState> = serde_json::from_str(&tabs).expect("parse");
+        assert_eq!(tabs.iter().map(|t| t.right).collect::<Vec<_>>(), [false, true, false]);
+    }
+
+    /// The names of the tabs of each side, the one in front of each, and which side is in use.
+    fn sides(s: &SessionState) -> String {
+        let name = |(ix, t): (usize, &TabState)| {
+            let mark = if ix == s.active { "*" } else if Some(ix) == s.beside { "'" } else { "" };
+            format!("{}{mark}", t.target)
+        };
+        let of = |right| {
+            let tabs = s.tabs.iter().enumerate().filter(|(_, t)| t.right == right);
+            tabs.map(name).collect::<Vec<_>>().join(" ")
+        };
+        format!("{}|{}", of(false), of(true))
+    }
+
+    fn session(left: &str, right: &str, active: usize, beside: Option<usize>) -> SessionState {
+        let tab = |right| move |name: &str| TabState { target: name.into(), right, ..TabState::default() };
+        let tabs = left.split_whitespace().map(tab(false)).chain(right.split_whitespace().map(tab(true))).collect();
+        SessionState { tabs, active, beside, ..SessionState::default() }
+    }
+
+    #[test]
+    fn tabs_that_are_gone_leave_the_sides_in_order() {
+        let without = |gone: &str, mut s: SessionState| {
+            s.keep_tabs(|t| !gone.contains(&t.target));
+            sides(&s)
+        };
+        assert_eq!(without("", session("a b", "c d", 1, Some(3))), "a b*|c d'");
+        assert_eq!(without("b", session("a b", "c d", 1, Some(3))), "a*|c d'", "the one before it");
+        assert_eq!(without("a", session("a b", "c d", 0, Some(2))), "b*|c' d", "or the one after it");
+        assert_eq!(without("cd", session("a b", "c d", 1, Some(3))), "a b*|", "one side is left");
+        assert_eq!(without("ab", session("a b", "c d", 1, Some(3))), "c d*|", "and it is the left one");
+        assert_eq!(without("cd", session("a b", "c d", 3, Some(0))), "a* b|");
+        assert_eq!(without("abcd", session("a b", "c d", 3, Some(0))), "|");
+        assert_eq!(without("b", session("a b c", "", 1, None)), "a* c|");
+
+        // What no app writes is put right, and no tab is lost.
+        assert_eq!(without("", session("a b", "", 9, Some(7))), "a b*|");
+        assert_eq!(without("", session("", "a b", 1, Some(1))), "a b*|");
+        assert_eq!(without("", session("a b", "c", 0, Some(1))), "a* b|c'");
+        assert_eq!(without("", session("a b", "c", 0, None)), "a* b|c'");
+        let mut mixed = session("a b c", "", 2, Some(0));
+        mixed.tabs[0].right = true;
+        mixed.left_share = f32::NAN;
+        assert_eq!(without("", mixed.clone()), "b c*|a'");
+        mixed.keep_tabs(|_| true);
+        assert_eq!(mixed.left_share, 0.5);
     }
 }

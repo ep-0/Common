@@ -85,11 +85,12 @@ pub fn recommended(dirs: &AppDirs) -> Settings {
 }
 
 /// The User-Agent of every outgoing HTTP request:
-/// `"CommonBook/<ver> (+<PROJECT_URL>; desktop app) reqwest/0.13"`. Never carries an email address.
+/// `"Common/<ver> (+<PROJECT_URL>; desktop app) reqwest/0.13"`. Never carries an email address.
 #[must_use]
 pub fn user_agent() -> String {
     format!(
-        "CommonBook/{} (+{PROJECT_URL}; desktop app) reqwest/0.13",
+        "{}/{} (+{PROJECT_URL}; desktop app) reqwest/0.13",
+        cb_types::APP_NAME,
         env!("CARGO_PKG_VERSION")
     )
 }
@@ -112,7 +113,7 @@ mod tests {
             capture: root.join("data").join("capture"),
             backups: root.join("data").join("backups"),
             cache: root.join("data").join("cache"),
-            default_library: root.join("Common Book"),
+            default_library: root.join("Common"),
         }
     }
 
@@ -207,7 +208,7 @@ mod tests {
     #[test]
     fn user_agent_names_the_app_and_project_url_but_no_email() {
         let ua = user_agent();
-        assert!(ua.starts_with(&format!("CommonBook/{} (+", env!("CARGO_PKG_VERSION"))));
+        assert!(ua.starts_with(&format!("Common/{} (+", env!("CARGO_PKG_VERSION"))));
         assert!(ua.contains(PROJECT_URL));
         assert!(ua.ends_with("; desktop app) reqwest/0.13"));
         assert!(!ua.contains('@'));
@@ -216,7 +217,7 @@ mod tests {
     #[test]
     fn contact_url_check() {
         assert!(is_contact_url(PROJECT_URL));
-        assert!(is_contact_url("https://example.org/common-book"));
+        assert!(is_contact_url("https://example.org/common"));
         assert!(is_contact_url("http://x"));
         for bad in [
             "",

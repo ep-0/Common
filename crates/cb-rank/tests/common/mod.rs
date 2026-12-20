@@ -94,8 +94,10 @@ impl ResourceExt for Resource {
 
 /// A ranked resource with only a score (features zeroed), for MMR tests.
 pub fn ranked(source: SourceId, title: &str, score: f32) -> RankedResource {
+    let resource = res(source, ResourceKind::Paper, title);
     RankedResource {
-        resource: res(source, ResourceKind::Paper, title),
+        links: cb_types::links::resolve_links(&resource),
+        resource,
         score,
         features: ScoreFeatures {
             semantic: None,

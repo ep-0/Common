@@ -9,15 +9,16 @@ use std::collections::{HashMap, HashSet};
 use std::io::Cursor;
 
 use docx_rs::{
-    AbstractNumbering, AlignmentType, BreakType, Docx, Footnote, Hyperlink, HyperlinkType,
-    IndentLevel, Level, LevelJc, LevelOverride, LevelText, LineSpacing, NumberFormat, Numbering,
+    AbstractNumbering, AlignmentType, BreakType, Docx, FieldCharType, Footnote, Hyperlink, HyperlinkType,
+    IndentLevel, InstrText, Level, LevelJc, LevelOverride, LevelText, LineSpacing, NumberFormat, Numbering,
     NumberingId, Paragraph, ParagraphChild, Run, RunFonts, SpecialIndentType, Start, Style,
-    StyleType, Table, TableCell, TableRow, VertAlignType,
+    PageMargin, StyleType, Table, TableCell, TableRow, VertAlignType,
 };
 use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 
 use crate::error::ExportError;
 use crate::front_matter;
+use crate::paper;
 use crate::rich::{self, Rich, Span};
 
 /// The bibliography appended after the text.
@@ -28,6 +29,8 @@ pub(crate) struct References {
 
 /// One indentation step (half an inch), in twentieths of a point.
 const INDENT: i32 = 720;
+/// An inch of margin all round, in twentieths of a point.
+const MARGIN: i32 = 1440;
 /// Abstract numbering ids; docx-rs reserves 1 (and numbering instance 1) for its default list.
 const BULLET_ABSTRACT: usize = 2;
 const DECIMAL_ABSTRACT: usize = 3;
@@ -63,9 +66,37 @@ pub(crate) fn build(md: &str, references: Option<References>) -> Result<Vec<u8>,
         };
     }
     let mut out = Cursor::new(Vec::new());
-    doc.pack(&mut out)
+    let mut parts = doc.build();
+    parts.footnotes = with_live_numbers(parts.footnotes);
+    parts
+        .pack(&mut out)
         .map_err(|e| ExportError::Docx(e.to_string()))?;
     Ok(out.into_inner())
+}
+
+/// The notes with Word's own mark in place of each written number, so that the numbers stay right when a note is added
+/// in Word. docx-rs cannot write the mark.
+fn with_live_numbers(part: Vec<u8>) -> Vec<u8> {
+    let xml = match String::from_utf8(part) {
+        Ok(xml) => xml,
+        Err(e) => return e.into_bytes(),
+    };
+    let mut out = String::with_capacity(xml.len());
+    for (n, note) in xml.split("<w:footnote ").enumerate() {
+        if n > 0 {
+            out.push_str("<w:footnote ");
+        }
+        let id = note.strip_prefix("w:id=\"").and_then(|r| r.split_once('"')).map(|(id, _)| id);
+        let written = id.map(|id| format!("<w:t xml:space=\"preserve\">{id}\u{a0}</w:t>"));
+        match written.filter(|w| note.contains(w.as_str())) {
+            Some(w) => {
+                let live = "<w:footnoteRef /><w:t xml:space=\"preserve\">\u{a0}</w:t>";
+                out.push_str(&note.replacen(&w, live, 1));
+            }
+            None => out.push_str(note),
+        }
+    }
+    out.into_bytes()
 }
 
 /// The paragraphs and tables of `md` (after its front matter) and `references`, and the lists they number.
@@ -74,7 +105,7 @@ fn convert(md: &str, references: Option<References>) -> (Vec<Block>, Vec<ListDef
     let mut footnotes = HashMap::new();
     let none = HashMap::new();
     for (label, events) in notes {
-        let mut conv = Converter::new(Some("FootnoteText"), &none);
+        let mut conv = Converter::new(Some(NOTE_STYLE), &none);
         conv.run(events);
         let (blocks, numberings) = conv.finish();
         if !numberings.is_empty() {
@@ -94,13 +125,15 @@ fn convert(md: &str, references: Option<References>) -> (Vec<Block>, Vec<ListDef
     }
 
     let mut conv = Converter::new(None, &footnotes);
+    conv.titled = opens_with_its_title(&body);
+    let sections = if conv.titled { 1 } else { 2 };
     conv.run(body);
     let (mut blocks, numberings) = conv.finish();
 
     if let Some(refs) = references.filter(|r| !r.entries.is_empty()) {
         blocks.push(Block::Paragraph(Box::new(
             Paragraph::new()
-                .style("Heading2")
+                .style(HEADING_STYLES[sections - 1])
                 .add_run(Run::new().add_text(clean(refs.heading))),
         )));
         for entry in &refs.entries {
@@ -111,6 +144,13 @@ fn convert(md: &str, references: Option<References>) -> (Vec<Block>, Vec<ListDef
         }
     }
     (blocks, numberings)
+}
+
+/// The text starts with a top heading and has no other: that heading is the essay's title, as it is in the editor, and
+/// the sections below it start at "Heading 1".
+fn opens_with_its_title(body: &Events<'_>) -> bool {
+    let top = |e: &&Event<'_>| matches!(e, Event::Start(Tag::Heading { level: HeadingLevel::H1, .. }));
+    body.first().as_ref().is_some_and(top) && body.iter().filter(top).count() == 1
 }
 
 /// The Markdown dialect of the essay. No metadata blocks: pulldown-cmark finds them at any block start, so a `---`
@@ -173,10 +213,29 @@ fn base_document() -> Docx {
             .east_asia(name)
             .cs(name)
     };
+    let (width, height) = paper::usual().twips();
+    let margins = PageMargin {
+        top: MARGIN,
+        left: MARGIN,
+        bottom: MARGIN,
+        right: MARGIN,
+        ..PageMargin::new()
+    };
     let mut doc = Docx::new()
+        .page_size(width, height)
+        .page_margin(margins)
         .default_fonts(fonts(BODY_FONT))
         .default_size(24)
-        .default_line_spacing(LineSpacing::new().after(160).line(276));
+        .default_line_spacing(LineSpacing::new().after(160).line(276))
+        .add_style(
+            Style::new("Title", StyleType::Paragraph)
+                .name("Title")
+                .based_on("Normal")
+                .next("Normal")
+                .bold()
+                .size(44)
+                .line_spacing(LineSpacing::new().after(360).line(264)),
+        );
     let heading_sizes = [36, 30, 26, 24, 24, 24];
     for (i, size) in heading_sizes.into_iter().enumerate() {
         let n = i + 1;
@@ -328,6 +387,9 @@ struct Para {
     children: Vec<Inline>,
     /// An open external link: its address and runs.
     link: Option<(String, Vec<Run>)>,
+    /// In a footnote. Word looks for the address of a link in the notes' own list, which docx-rs does not write, so the
+    /// address is in the text as a field.
+    in_note: bool,
 }
 
 impl Para {
@@ -340,6 +402,18 @@ impl Para {
 
     fn close_link(&mut self) {
         if let Some((url, runs)) = self.link.take() {
+            if self.in_note {
+                let field = |run: Run| Inline::Run(Box::new(run));
+                // Written as it is: the library escapes the text of a run, but not this.
+                let address = url.replace('"', "%22").replace('\\', "%5C").replace('&', "&amp;").replace('<', "%3C").replace('>', "%3E");
+                let code = InstrText::Unsupported(format!("HYPERLINK \"{address}\""));
+                self.children.push(field(Run::new().add_field_char(FieldCharType::Begin, false)));
+                self.children.push(field(Run::new().add_instr_text(code)));
+                self.children.push(field(Run::new().add_field_char(FieldCharType::Separate, false)));
+                self.children.extend(runs.into_iter().map(field));
+                self.children.push(field(Run::new().add_field_char(FieldCharType::End, false)));
+                return;
+            }
             let mut link = Hyperlink::new(url, HyperlinkType::External);
             for run in runs {
                 link = link.add_run(run);
@@ -410,7 +484,12 @@ struct Converter<'f> {
     bold: usize,
     italic: usize,
     strike: usize,
+    underline: usize,
+    /// The first heading is the title ([`opens_with_its_title`]).
+    titled: bool,
     heading: Option<usize>,
+    /// The words of the heading that was read last.
+    heading_text: String,
     quote_depth: usize,
     lists: Vec<ListCtx>,
     numberings: Vec<ListDef>,
@@ -434,7 +513,10 @@ impl<'f> Converter<'f> {
             bold: 0,
             italic: 0,
             strike: 0,
+            underline: 0,
+            titled: false,
             heading: None,
+            heading_text: String::new(),
             quote_depth: 0,
             lists: Vec::new(),
             numberings: Vec::new(),
@@ -493,9 +575,24 @@ impl<'f> Converter<'f> {
             Event::TaskListMarker(done) => {
                 self.text(if done { "\u{2612} " } else { "\u{2610} " }, false);
             }
-            // Raw HTML is not carried into Word.
-            Event::Html(_) | Event::InlineHtml(_) => {}
+            Event::InlineHtml(tag) => self.inline_html(&tag),
+            // Other raw HTML is not carried into Word.
+            Event::Html(_) => {}
         }
+    }
+
+    /// The tags the editor writes for what Markdown has no signs for: underlined text, and emphasis inside a word.
+    fn inline_html(&mut self, tag: &str) {
+        let Some((name, open)) = rich::formatting_tag(tag) else {
+            return;
+        };
+        let count = match name {
+            "u" => &mut self.underline,
+            "strong" => &mut self.bold,
+            "em" => &mut self.italic,
+            _ => &mut self.strike,
+        };
+        *count = if open { *count + 1 } else { count.saturating_sub(1) };
     }
 
     fn start(&mut self, tag: Tag<'_>) {
@@ -504,6 +601,7 @@ impl<'f> Converter<'f> {
             Tag::Heading { level, .. } => {
                 self.end_para();
                 self.heading = Some(heading_number(level));
+                self.heading_text.clear();
             }
             Tag::BlockQuote(_) => {
                 self.end_para();
@@ -582,6 +680,10 @@ impl<'f> Converter<'f> {
             TagEnd::Heading(_) => {
                 self.end_para();
                 self.heading = None;
+                if self.base_style != Some(NOTE_STYLE) {
+                    // The essay's own bibliography has the hanging indents of one.
+                    self.base_style = crate::export::is_bibliography(&self.heading_text).then_some("Bibliography");
+                }
             }
             TagEnd::BlockQuote(_) => {
                 self.end_para();
@@ -645,10 +747,15 @@ impl<'f> Converter<'f> {
         if self.para.is_none() {
             let mut para = Para {
                 style: self.base_style,
+                in_note: self.base_style == Some(NOTE_STYLE),
                 ..Para::default()
             };
             if let Some(n) = self.heading {
-                para.style = Some(HEADING_STYLES[n.clamp(1, 6) - 1]);
+                let n = n.clamp(1, 6);
+                para.style = Some(match self.titled {
+                    true if n == 1 => "Title",
+                    titled => HEADING_STYLES[n - 1 - usize::from(titled)],
+                });
             } else if self.quote_depth > 0 {
                 para.style = Some("Quote");
                 if self.quote_depth > 1 {
@@ -659,7 +766,7 @@ impl<'f> Converter<'f> {
                 let level = self.lists.len();
                 if let Some(list) = self.lists.last_mut() {
                     let list_level = (level - 1).min(MAX_LIST_LEVEL);
-                    if list.item_start && self.base_style.is_none() {
+                    if list.item_start && self.base_style != Some(NOTE_STYLE) {
                         para.numbering = Some((list.numbering, list_level));
                     } else {
                         // Later paragraphs of an item line up with its text.
@@ -688,9 +795,13 @@ impl<'f> Converter<'f> {
         if text.is_empty() {
             return;
         }
+        if self.heading.is_some() {
+            self.heading_text.push_str(text);
+        }
         let bold = self.bold > 0 || self.table.as_ref().is_some_and(|t| t.head);
         let italic = self.italic > 0;
         let strike = self.strike > 0;
+        let underline = self.underline > 0;
         let para = self.para_mut();
         let in_link = para.link.is_some();
         let mut run = Run::new();
@@ -708,6 +819,9 @@ impl<'f> Converter<'f> {
         if strike {
             run = run.strike();
         }
+        if underline {
+            run = run.underline("single");
+        }
         para.push(add_text(run, text));
     }
 
@@ -723,7 +837,7 @@ impl<'f> Converter<'f> {
         }
         self.footnote_count += 1;
         let number = self.footnote_count;
-        // docx-rs writes no footnote-number mark inside the note, so the number is written as text.
+        // `with_live_numbers` makes this Word's own number.
         let mut paragraphs = content.clone();
         let mark = Run::new()
             .style("FootnoteReference")
@@ -759,6 +873,9 @@ impl<'f> Converter<'f> {
         }
     }
 }
+
+/// The style of the text of footnotes.
+const NOTE_STYLE: &str = "FootnoteText";
 
 const HEADING_STYLES: [&str; 6] = [
     "Heading1", "Heading2", "Heading3", "Heading4", "Heading5", "Heading6",
@@ -890,7 +1007,7 @@ mod tests {
         let (blocks, lists) = convert(md, Some(refs));
         let paras = paragraphs(&blocks);
         let texts: Vec<String> = paras.iter().map(|p| text(p)).collect();
-        assert_eq!(style(paras[0]), Some("Heading1"));
+        assert_eq!(style(paras[0]), Some("Title"));
         assert_eq!(texts[0], "Title");
         assert_eq!(
             texts[1],
@@ -915,7 +1032,7 @@ mod tests {
         // The raw HTML block is skipped; the task marker and image alt text remain.
         assert_eq!(texts[10], "\u{2612} done");
         assert_eq!(texts[11], "a picture");
-        assert_eq!(style(paras[12]), Some("Heading2"));
+        assert_eq!(style(paras[12]), Some("Heading1"));
         assert_eq!(texts[12], "References");
         assert_eq!(style(paras[13]), Some("Bibliography"));
         assert_eq!(texts[13], "Seneca. 1917. Letters. https://e.org");
@@ -958,6 +1075,30 @@ mod tests {
         let bytes = build("# Hello\n\nWorld.", None).expect("docx");
         let doc = docx_rs::read_docx(&bytes).expect("re-opens");
         assert!(!doc.document.children.is_empty());
+    }
+
+    #[test]
+    fn word_numbers_the_notes_and_opens_their_links() {
+        let md = "One[^a] and two[^b].\n\n## Bibliography\n\nSeneca. *Letters*.\n\n## After\n\nEnd.\n\n\
+                  [^b]: Two.\n[^a]: See <https://example.org/a?b=1&c=2>.\n";
+        let (blocks, lists) = convert(md, None);
+        assert!(lists.is_empty());
+        let paras = paragraphs(&blocks);
+        assert_eq!((style(paras[2]), style(paras[4])), (Some("Bibliography"), None));
+        let mut doc = base_document();
+        for p in paras {
+            doc = doc.add_paragraph(p.clone());
+        }
+        let parts = doc.build();
+        let notes = String::from_utf8(with_live_numbers(parts.footnotes)).expect("text");
+        assert_eq!(notes.matches("<w:footnoteRef />").count(), 2, "{notes}");
+        assert!(!notes.contains(">1\u{a0}<") && !notes.contains("r:id="), "{notes}");
+        assert!(notes.contains("HYPERLINK \"https://example.org/a?b=1&amp;c=2\"") || notes.contains("HYPERLINK &quot;https"), "{notes}");
+        let document = String::from_utf8(parts.document).expect("text");
+        assert_eq!(document.matches("<w:footnoteReference w:id=").count(), 2);
+        assert_eq!(document.matches("w:val=\"FootnoteReference\"").count(), 2, "{document}");
+        let rels = String::from_utf8(parts.document_rels).expect("text");
+        assert!(rels.contains("footnotes.xml"), "{rels}");
     }
 
     #[test]

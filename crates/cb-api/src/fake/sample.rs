@@ -11,8 +11,8 @@ use cb_types::{
     EntrySummary, GenMetrics, HeadlinePref, HostState, InsertKind, LibraryNodeView, LinkKind,
     ModelProvenance, NearDuplicate, OriginalText, Placement, Provenance, QuestionId,
     QuoteAttribution, QuoteParts, RefineStyle, Refinement, RefinementId, RefinementKind,
-    RefinementStatus, RelatedEntry, Seed, Stage, StageState, StageView, SuggestionState, TagView,
-    TextAuthor, Timestamp, Turn, TurnId, TurnRole, TurnStatus, UserQuestion,
+    RefinementStatus, RelatedEntry, Seed, Stage, StageState, StageView, StatedSource,
+    SuggestionState, TagView, TextAuthor, Timestamp, Turn, TurnId, TurnRole, TurnStatus, UserQuestion,
 };
 use jiff::SignedDuration;
 
@@ -22,7 +22,7 @@ use super::enrich::{fake_resources, rephrase};
 use super::text;
 
 /// Root of the sample library (a space in the path on purpose).
-pub(super) const SAMPLE_ROOT: &str = r"C:\Common Book Sample\Library";
+pub(super) const SAMPLE_ROOT: &str = r"C:\Common Sample\Library";
 
 /// The model the sample's enrichment and dialogues claim to have used.
 const SAMPLE_MODEL: &str = "qwen3.5:9b";
@@ -767,6 +767,7 @@ fn sample_entry(i: usize, s: &Sample, now: Timestamp, docs: &[(DocId, &str)]) ->
         },
         user_source: (s.kind == EntryKind::Reference)
             .then(|| format!("{} (library copy)", s.work.unwrap_or("Notes"))),
+        source: StatedSource::default(),
         placements,
         headline: HeadlinePref::Auto,
         near_duplicates: Vec::new(),
@@ -842,6 +843,7 @@ fn turn(n: u32, role: TurnRole, content: &str, mode: DialogueMode, at: Timestamp
             total_ms: 1_400,
             tokens_per_s: 33.5,
         }),
+        problem: None,
         created_at: at,
     }
 }
@@ -850,7 +852,7 @@ fn sample_dialogue(
     mode: DialogueMode,
     title: &str,
     seed: Seed,
-    seed_preview: &str,
+    seed_text: &str,
     lines: &[(TurnRole, &str)],
     started: Timestamp,
 ) -> DialogueView {
@@ -877,7 +879,7 @@ fn sample_dialogue(
         mode,
         title: title.to_owned(),
         seed,
-        seed_preview: seed_preview.to_owned(),
+        seed_text: seed_text.to_owned(),
         turns,
         state,
         context: ContextReport {
@@ -889,6 +891,8 @@ fn sample_dialogue(
             reserved: 2_048,
             folded_turns: 0,
         },
+        writing: None,
+        lesson: None,
     }
 }
 
@@ -1030,7 +1034,7 @@ pub(super) fn script() -> FakeScript {
         questions: vec![UserQuestion {
             id: QuestionId::new(),
             title: "Unload another app's model?".to_owned(),
-            body: "Another program has a model loaded on the graphics card. Unloading it lets Common Book's rewrite run \
+            body: "Another program has a model loaded on the graphics card. Unloading it lets Common's rewrite run \
                    at full speed; that program will reload it when it next needs it."
                 .to_owned(),
             choices: vec![
@@ -1041,6 +1045,8 @@ pub(super) fn script() -> FakeScript {
             offer_remember: true,
         }],
         fail_captures: 0,
+        on_battery: false,
+        no_models: false,
     }
 }
 

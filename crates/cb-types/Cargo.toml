@@ -1,6 +1,6 @@
 [package]
 name = "cb-types"
-description = "Pure data types shared by every Common Book crate: ids, entries, resources, events, settings data, validation traits"
+description = "Pure data types shared by every Common crate: ids, entries, resources, events, settings data, validation traits"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -14,3 +14,4 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 uuid = { workspace = true }
 jiff = { workspace = true }
+url = { workspace = true }

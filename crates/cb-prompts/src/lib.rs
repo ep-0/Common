@@ -22,6 +22,7 @@ pub mod dialogue;
 pub mod gloss;
 pub mod harvest;
 pub mod ledger;
+pub mod note;
 pub mod out;
 pub mod rephrase;
 pub mod seed_brief;

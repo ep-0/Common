@@ -6,9 +6,10 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use cb_types::{
-    Attention, CollectionId, CollectionKind, CoreEvent, DialogueId, DialogueView, DraftCapture,
+    Attention, CollectionId, CollectionKind, CoreEvent, DialogueId, DialogueView, DocId, DraftCapture,
     EntryDetail, EntryId, HostState, JobId, LibraryNodeView, LinkKind, MachineFacts, QuestionId,
-    RefineStyle, ResourceId, Secrets, Settings, StageSet, Timestamp, TurnId, UserQuestion,
+    RefineStyle, ResourceId, Secrets, SessionState, Settings, StageSet, Timestamp, TurnId, UserQuestion,
+    WorkStep,
 };
 
 use super::core_impl::Inner;
@@ -19,7 +20,7 @@ use super::text;
 use crate::CoreError;
 
 /// Where FakeCore's library lives when the script has no library to derive it from.
-pub(super) const DEFAULT_LIBRARY_ROOT: &str = r"C:\Common Book Sample\Library";
+pub(super) const DEFAULT_LIBRARY_ROOT: &str = r"C:\Common Sample\Library";
 
 /// Remembered retryable jobs (`NoticeAction::Retry`); the oldest is forgotten beyond this.
 pub(super) const MAX_JOBS: usize = 32;
@@ -143,19 +144,47 @@ pub(super) struct FakeCollection {
     pub(super) members: Vec<EntryId>,
 }
 
+/// One step of a reply, and the pieces that come in it.
+pub(super) struct Step {
+    pub(super) step: WorkStep,
+    pub(super) pieces: VecDeque<String>,
+}
+
+/// A reply being written.
 pub(super) struct Streaming {
     pub(super) turn: TurnId,
     pub(super) generation: u64,
-    pub(super) chunks: VecDeque<String>,
+    /// What is left to do; the first one is being done.
+    pub(super) steps: VecDeque<Step>,
     pub(super) thinking: Option<String>,
+    pub(super) expected_ms: Option<u32>,
     pub(super) started: Instant,
+    /// Time that was spent waiting.
+    pub(super) waited: Duration,
+    pub(super) waiting_since: Option<Instant>,
+    pub(super) signs: u32,
+    pub(super) heard: Instant,
+    pub(super) told: Instant,
     pub(super) tokens: u32,
+    /// There is a whole draft, which is the reply if nothing better comes.
+    pub(super) drafted: bool,
+    /// What it was written again as, so far.
+    pub(super) again: String,
+    /// `hurry_turn` was called.
+    pub(super) hurried: bool,
+    /// The reply breaks off in the middle.
+    pub(super) breaks: bool,
+    /// After the next piece nothing comes any more.
+    pub(super) stalls: bool,
+    /// Nothing comes until somebody does something.
+    pub(super) stands_still: bool,
 }
 
 pub(super) struct FakeDialogue {
     pub(super) view: DialogueView,
     pub(super) archived: bool,
     pub(super) updated_at: Timestamp,
+    pub(super) deleted_at: Option<Timestamp>,
     pub(super) streaming: Option<Streaming>,
 }
 
@@ -200,6 +229,7 @@ pub(super) struct State {
     pub(super) attention: Attention,
     pub(super) draft: Option<DraftCapture>,
     pub(super) fail_captures: u32,
+    pub(super) backups: super::backup::FakeBackups,
     pub(super) recovery: Arc<FakeRecovery>,
 
     pub(super) entries: HashMap<EntryId, FakeEntry>,
@@ -216,6 +246,17 @@ pub(super) struct State {
 
     pub(super) collections: Vec<FakeCollection>,
     pub(super) library: Library,
+    /// The essays go along when they are kept elsewhere.
+    pub(super) essays_move: bool,
+    pub(super) ignored_words: HashMap<DocId, Vec<String>>,
+    /// Readings found for a passage that an essay cites, by key.
+    pub(super) readings: HashMap<String, cb_types::Resource>,
+    pub(super) reading_list: Vec<cb_types::ReadingItem>,
+    /// Today's note to come back to, and whether it was hidden.
+    pub(super) earlier: Option<(EntryId, bool)>,
+    /// The bibliography entries made for an essay so far.
+    pub(super) written: HashMap<DocId, Vec<String>>,
+    pub(super) session: SessionState,
     pub(super) dialogues: HashMap<DialogueId, FakeDialogue>,
     pub(super) questions: HashMap<QuestionId, OpenQuestion>,
     /// Rewrites waiting on an open gate question; its answer runs them (allow) or fails them (deny).
@@ -225,6 +266,8 @@ pub(super) struct State {
     pub(super) machine: MachineFacts,
     /// Speed of scripted dialogue deltas (one word = one token); 0 or less delivers a reply at once.
     pub(super) tokens_per_s: f32,
+    pub(super) on_battery: bool,
+    pub(super) lessons: super::lessons::FakeLessons,
 }
 
 impl State {
@@ -260,6 +303,7 @@ impl State {
             host,
             attention: Attention::default(),
             draft: None,
+            backups: super::backup::FakeBackups::sample(Timestamp::now()),
             fail_captures,
             recovery,
             entries: HashMap::new(),
@@ -272,12 +316,21 @@ impl State {
             next_generation: 1,
             collections: Vec::new(),
             library: Library::new(root, library),
+            essays_move: false,
+            ignored_words: HashMap::new(),
+            readings: HashMap::new(),
+            reading_list: Vec::new(),
+            earlier: None,
+            written: HashMap::new(),
+            session: SessionState::default(),
             dialogues: HashMap::new(),
             questions: HashMap::new(),
             gated: Vec::new(),
             installed,
             machine: MachineFacts::default(),
             tokens_per_s: 40.0,
+            on_battery: false,
+            lessons: Default::default(),
         };
         for detail in entries {
             state.ingest_entry(detail);
@@ -296,6 +349,7 @@ impl State {
                     view,
                     archived: false,
                     updated_at,
+                    deleted_at: None,
                     streaming: None,
                 },
             );

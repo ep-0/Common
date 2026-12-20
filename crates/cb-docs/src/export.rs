@@ -5,8 +5,9 @@
 //! `bib` is left as written, and only the items actually cited appear in the bibliography. In HTML, DOCX and print,
 //! `CiteStyle::Pandoc` is rendered as Chicago author-date (citeproc's default); links to book entries
 //! (`cb://entry/<id>`) keep their text but lose the link, which would not open outside the app. Raw HTML in the essay
-//! is not copied into HTML output.
+//! is not copied into HTML output. An essay with a "Bibliography" section of its own gets no other.
 
+use std::borrow::Cow;
 use std::fmt::Write as _;
 
 use cb_types::{
@@ -20,6 +21,7 @@ use crate::cite::{self, BibItem, Rendered};
 use crate::docx_out;
 use crate::error::ExportError;
 use crate::front_matter;
+use crate::paper;
 use crate::rich::{self, escape_html, escape_markdown};
 
 /// An HTML fragment of `md` with citations and the bibliography rendered in `style`.
@@ -31,12 +33,82 @@ use crate::rich::{self, escape_html, escape_markdown};
 #[must_use]
 pub fn html(md: &str, bib: &[BibItem], style: CiteStyle) -> String {
     let style = Rendered::for_output(style);
-    let rw = citations::rewrite(md, bib, style, true);
+    let own = has_bibliography(md);
+    let rw = citations::rewrite(md, bib, style, !own);
     let mut out = markdown_to_html(&rw.text);
-    if !rw.cited.is_empty() {
+    if own {
+        out = with_own_bibliography(&out);
+    } else if !rw.cited.is_empty() {
         out.push_str(&bibliography_html(&rw.cited, style));
     }
     out
+}
+
+/// The essay has a section called "Bibliography", which the editor makes.
+fn has_bibliography(md: &str) -> bool {
+    cb_text::md::outline(md).iter().any(|h| is_bibliography(&h.text))
+}
+
+/// Whether a heading is the one of the bibliography.
+pub(crate) fn is_bibliography(heading: &str) -> bool {
+    heading.trim().trim_end_matches(':').eq_ignore_ascii_case("bibliography")
+}
+
+/// The page with the paragraphs under the heading "Bibliography" set like references, with hanging indents.
+fn with_own_bibliography(page: &str) -> String {
+    let lines = || page.split_inclusive('\n');
+    let level = |l: &str| l.strip_prefix("<h").and_then(|r| r.as_bytes().first()).filter(|b| b.is_ascii_digit()).copied();
+    let is_it = |l: &&str| {
+        let text = l.trim_end().split_once('>').and_then(|(_, r)| r.rsplit_once("</h")).map(|(t, _)| t);
+        level(l).is_some() && text.is_some_and(is_bibliography)
+    };
+    let Some(heading) = lines().filter(is_it).last().and_then(level) else { return page.to_owned() };
+    let last = lines().enumerate().filter(|(_, l)| is_it(l)).last().map(|(ix, _)| ix);
+    let mut out = String::with_capacity(page.len() + 64);
+    let mut inside = false;
+    for (ix, l) in lines().enumerate() {
+        let ends = level(l).is_some_and(|n| n <= heading) || l.starts_with("<section");
+        if inside && ends {
+            out.push_str("</section>\n");
+            inside = false;
+        }
+        if Some(ix) == last {
+            out.push_str("<section class=\"references\">\n");
+            inside = true;
+        }
+        out.push_str(l);
+    }
+    if inside {
+        out.push_str("</section>\n");
+    }
+    out
+}
+
+/// `md` with the essay's title above it, for a reader who has only the exported file. A text that opens with a top
+/// heading has its title already, also one whose first line the title was taken from, and an essay nobody named has none.
+#[must_use]
+pub fn with_title<'a>(md: &'a str, title: &str) -> Cow<'a, str> {
+    let body = front_matter::body(md);
+    let title = title.split_whitespace().collect::<Vec<_>>().join(" ");
+    let opens_with_one = body.trim_start().starts_with("# ");
+    let unnamed = title.is_empty() || cb_types::title::is_untitled(&title);
+    if unnamed || opens_with_one || is_first_line(body, &title) {
+        return Cow::Borrowed(md);
+    }
+    Cow::Owned(format!("# {}\n\n{}", escape_markdown(&title), body.trim_start_matches('\n')))
+}
+
+/// Whether `title` is what the app made of the first line of `body`.
+fn is_first_line(body: &str, title: &str) -> bool {
+    let mut first = body.trim_start().lines().next().unwrap_or_default().to_owned();
+    // A title has no footnotes.
+    while let Some(at) = first.find("[^")
+        && let Some(end) = first[at..].find(']')
+    {
+        first.replace_range(at..=at + end, "");
+    }
+    let plain: String = first.trim_start_matches(['#', ' ']).chars().filter(|c| !matches!(c, '*' | '_' | '`' | '\\')).collect();
+    cb_types::title_from_line(&plain).is_some_and(|t| t == title)
 }
 
 /// A DOCX document of `md` with citations and the bibliography rendered in `style`. The bytes re-open with docx-rs.
@@ -47,7 +119,7 @@ pub fn html(md: &str, bib: &[BibItem], style: CiteStyle) -> String {
 pub fn docx(md: &str, bib: &[BibItem], style: CiteStyle) -> Result<Vec<u8>, ExportError> {
     let style = Rendered::for_output(style);
     let rw = citations::rewrite(md, bib, style, false);
-    let references = (!rw.cited.is_empty()).then(|| docx_out::References {
+    let references = (!rw.cited.is_empty() && !has_bibliography(md)).then(|| docx_out::References {
         heading: style.heading(),
         entries: cite::unique_sorted(&rw.cited)
             .into_iter()
@@ -74,7 +146,7 @@ pub fn markdown_with_bib(md: &str, bib: &[BibItem], style: CiteStyle) -> String 
         }
         Some(r) => {
             let rw = citations::rewrite(md, bib, r, false);
-            if rw.cited.is_empty() {
+            if rw.cited.is_empty() || has_bibliography(md) {
                 return rw.text;
             }
             append_block(&rw.text, &cite::bibliography_of(&rw.cited, style))
@@ -100,6 +172,13 @@ fn append_block(md: &str, block: &str) -> String {
 #[must_use]
 pub fn print_html(md: &str, bib: &[BibItem], style: CiteStyle, title: &str) -> String {
     page(md, bib, style, title, "cb-print", PRINT_SCRIPT)
+}
+
+/// [`html_page`] on this PC's usual paper, for a program that makes a PDF of it.
+#[must_use]
+pub fn pdf_html(md: &str, bib: &[BibItem], style: CiteStyle, title: &str) -> String {
+    let on_paper = format!("@page {{ size: {};", paper::usual().css());
+    html_page(md, bib, style, title).replacen("@page { size: auto;", &on_paper, 1)
 }
 
 /// The HTML export: a standalone UTF-8 page titled `title` with the [`html`] fragment in an `<article>` and the
@@ -134,10 +213,11 @@ fn page(
     format!(
         "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n\
          <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n\
-         <meta name=\"generator\" content=\"Common Book\">\n<title>{}</title>\n\
+         <meta name=\"generator\" content=\"{app}\">\n<title>{}</title>\n\
          <style id=\"{style_id}\">\n{PRINT_CSS}</style>\n</head>\n<body>\n<article class=\"cb-doc\">\n{body}</article>\n\
          {script}</body>\n</html>\n",
-        escape_html(title)
+        escape_html(title),
+        app = cb_types::APP_NAME
     )
 }
 
@@ -174,6 +254,8 @@ hr::after { content: "* * *"; letter-spacing: 0.5em; color: #555; }
 a { color: inherit; }
 sup { line-height: 0; }
 section.footnotes { font-size: 0.9em; margin-top: 2.5em; border-top: 1px solid #bbb; }
+section.footnotes ol { padding-left: 1.5em; }
+section.footnotes p { margin-bottom: 0.4em; }
 section.references { margin-top: 2.5em; }
 section.references p { padding-left: 2em; text-indent: -2em; }
 @media print {
@@ -224,6 +306,15 @@ fn markdown_to_html(md: &str) -> String {
             link.insert_before(child);
         }
         link.detach();
+    }
+    // Raw HTML is left out, except the tags the editor writes for underlined text and emphasis inside a word.
+    for node in root.descendants() {
+        let mut data = node.data_mut();
+        if let NodeValue::HtmlInline(tag) = &data.value
+            && let Some((name, open)) = rich::formatting_tag(tag)
+        {
+            data.value = NodeValue::Raw(format!("<{}{name}>", if open { "" } else { "/" }));
+        }
     }
     let mut out = String::with_capacity(md.len() * 3 / 2);
     if let Err(e) = comrak::format_html(root, &options, &mut out) {

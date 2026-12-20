@@ -41,10 +41,25 @@ pub(crate) const MIGRATIONS: &[Migration] = &[
         sql: include_str!("../migrations/0003_keys.sql"),
         post: Some(fill_keys),
     },
+    Migration {
+        version: 4,
+        sql: include_str!("../migrations/0004_dialogues.sql"),
+        post: None,
+    },
+    Migration {
+        version: 5,
+        sql: include_str!("../migrations/0005_ideas.sql"),
+        post: None,
+    },
+    Migration {
+        version: 6,
+        sql: include_str!("../migrations/0006_lessons.sql"),
+        post: None,
+    },
 ];
 
 /// The newest schema version this build knows.
-pub(crate) const HEAD: u32 = 3;
+pub(crate) const HEAD: u32 = 6;
 
 /// Migration 3 post-step: Unicode comparison keys for documents and tags (merging rows that are the same document
 /// or the same tag), and resource dedupe keys that keep the case of URL paths.
@@ -63,7 +78,7 @@ pub(crate) fn user_version(conn: &Connection) -> Result<u32, StoreError> {
 }
 
 /// Refuses a database written by a newer app version before anything (WAL mode included) is changed in it.
-pub(crate) fn refuse_newer(path: &Path) -> Result<(), StoreError> {
+pub fn refuse_newer(path: &Path) -> Result<(), StoreError> {
     if !path.exists() {
         return Ok(());
     }

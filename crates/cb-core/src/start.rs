@@ -1,6 +1,5 @@
-//! [`start`], [`StartError`], [`BackupInfo`] and [`restore_backup`] (§4.16, §9.6, §11).
+//! [`start`] and [`StartError`] (§4.16, §9.6, §11).
 
-use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 
@@ -13,19 +12,21 @@ use cb_ollama::OllamaClient;
 use cb_ollama_host::{HostConfig, HostDeps, HostHandle};
 use cb_scholar::ScholarHub;
 use cb_semantic::SemanticIndex;
-use cb_settings::{AppDirs, SettingsStore};
+use cb_settings::SettingsStore;
 use cb_store::{CaptureJournal, DraftStore, Store, StoreError, StoreOptions};
 use cb_types::{
-    CoreEvent, EventSink, HostState, MachineFacts, NoticeAction, NoticeLevel, Settings, Timestamp,
-    UserNotice,
+    CoreEvent, EventSink, HostState, MachineFacts, NoticeAction, NoticeLevel, Settings, UserNotice,
 };
 
 use crate::adapters::{HostSink, Hub, NoBook, QAsker, Questions, StoreCache, StoreQueryLog};
-use crate::api::{Ce, Core, CoreImpl, scholar_cfg, title_from};
+use crate::api::{Ce, Core, CoreImpl, scholar_cfg, take_in};
+use crate::backup;
+use crate::quiet::{self, Watch};
 use crate::{CoreConfig, CoreHandle};
 
 /// The database file in `<data>`.
-const DB_FILE: &str = "commonbook.sqlite3";
+/// The notes database (the "Common Book" inside the app). The name predates the product's and is never shown.
+pub(crate) const DB_FILE: &str = "commonbook.sqlite3";
 
 fn other(title: &str, e: impl std::fmt::Display) -> StartError {
     StartError::Other(CoreError::new(title, e.to_string(), false))
@@ -49,15 +50,29 @@ pub(crate) fn profiles_for(s: &Settings, host: &HostHandle) -> (ModelProfiles, L
 /// enricher and dialogue engine. Never waits for Ollama. Every task it spawns is wrapped in `cb_api::guard::guarded`, so
 /// a task panic resolves its `Pending` with `CoreError` "internal error" and emits a Notice instead of killing anything.
 ///
-/// If `data\crash\marker.json` exists (a fatal panic last time), it emits one Notice ("Common Book closed unexpectedly
+/// If `data\crash\marker.json` exists (a fatal panic last time), it emits one Notice ("Common closed unexpectedly
 /// at {time}. Unsaved text was journaled; see Recovery." with `NoticeAction::RevealPath(logs)`) and renames the marker
 /// to `last.json`. Capture-journal records that are not yet in the DB are replayed (idempotent by `Capture::id`).
 ///
 /// # Errors
 ///
-/// [`StartError::Database`] when the database cannot be opened or migrated (the recovery window offers the listed
-/// backups); [`StartError::Other`] for anything else (for example the runtime could not be built).
+/// [`StartError::Database`] when the database cannot be opened or migrated (`main()` offers the newest good backup);
+/// [`StartError::Other`] for anything else (for example the runtime could not be built).
 pub fn start(cfg: CoreConfig) -> Result<CoreHandle, StartError> {
+    start_core(cfg, None).map(|(handle, _)| handle)
+}
+
+/// [`start`] for the app itself: it also stays out of the way of what else the PC is doing (`quiet`).
+///
+/// # Errors
+///
+/// As [`start`].
+pub fn start_considerate(cfg: CoreConfig) -> Result<CoreHandle, StartError> {
+    start_core(cfg, Some(Watch::windows())).map(|(handle, _)| handle)
+}
+
+/// [`start`], and the core itself for the tests in this crate.
+pub(crate) fn start_core(cfg: CoreConfig, watch: Option<Watch>) -> Result<(CoreHandle, Arc<Core>), StartError> {
     let CoreConfig {
         dirs,
         settings,
@@ -78,12 +93,8 @@ pub fn start(cfg: CoreConfig) -> Result<CoreHandle, StartError> {
     let handle = rt.handle().clone();
 
     // ---- database ----
-    let store = Store::open(&dirs.data.join(DB_FILE), StoreOptions::default()).map_err(|error| {
-        StartError::Database {
-            error,
-            backups: list_backups(&dirs),
-        }
-    })?;
+    let store = Store::open(&dirs.data.join(DB_FILE), StoreOptions::default())
+        .map_err(|error| StartError::Database { error })?;
     let events = Arc::new(Hub::default());
     let mut startup_notices: Vec<UserNotice> = Vec::new();
 
@@ -97,8 +108,11 @@ pub fn start(cfg: CoreConfig) -> Result<CoreHandle, StartError> {
             .unwrap_or_else(|| "an unknown time".into());
         let mut n = UserNotice::new(
             NoticeLevel::Warning,
-            "Common Book closed unexpectedly",
-            format!("Common Book closed unexpectedly at {at}. Unsaved text was journaled; see Recovery."),
+            format!("{} closed unexpectedly", cb_types::APP_NAME),
+            format!(
+                "{} closed unexpectedly at {at}. Unsaved text was journaled; see Recovery.",
+                cb_types::APP_NAME
+            ),
         );
         n.action = Some(NoticeAction::RevealPath(dirs.logs.clone()));
         startup_notices.push(n);
@@ -108,14 +122,12 @@ pub fn start(cfg: CoreConfig) -> Result<CoreHandle, StartError> {
     // ---- capture journal replay ----
     let mut cj = CaptureJournal::open(&dirs.capture)
         .map_err(|e| other("Could not open the capture journal", e))?;
-    let replay = cj.replayable(None).unwrap_or_default();
+    // A backup was just restored: what was captured since it was made is added to it.
+    let since = backup::add_since(&dirs);
+    let replay = cj.replayable(since).unwrap_or_default();
     rt.block_on(async {
-        for (seq, cap) in replay {
-            let kind = cap
-                .kind_hint
-                .map(|(k, _)| k)
-                .unwrap_or_else(|| cb_text::capture::heuristic_kind(&cap.text));
-            let title = title_from(&cap.text);
+        for (seq, mut cap) in replay {
+            let (kind, title) = take_in(&mut cap);
             match store
                 .entries()
                 .create_from_capture(cap, seq, kind, title)
@@ -138,12 +150,15 @@ pub fn start(cfg: CoreConfig) -> Result<CoreHandle, StartError> {
         Err(e) => {
             // TODO(prototype): the design reports a missing library instead of creating it.
             tracing::warn!(%e, "library folder missing; creating it");
-            std::fs::create_dir_all(&settings.library_dir)
-                .map_err(|e| other("Could not open the library folder", e))?;
-            Library::open(settings.library_dir.clone())
-                .map_err(|e| other("Could not open the library folder", e))?
+            let folder = settings.library_dir.clone();
+            std::fs::create_dir_all(&folder)
+                .and_then(|()| Library::open(folder.clone()))
+                .map_err(|e| StartError::Essays { folder, error: e.to_string() })?
         }
     };
+    if since.is_some() {
+        backup::settled(&dirs);
+    }
     let journal = RecoveryJournal::open(dirs.recovery.clone())
         .map_err(|e| other("Could not open the recovery folder", e))?;
 
@@ -175,6 +190,10 @@ pub fn start(cfg: CoreConfig) -> Result<CoreHandle, StartError> {
         Arc::new(|_rec| {}), // TODO(prototype): the llm_audit ring.
         &handle,
     );
+    // What is sent in the first moments waits until `fit` knows which models are there.
+    sched.wait_for_models();
+    // A deeper model is loaded only where there is room for it.
+    sched.set_free_ram_probe(Arc::new(cb_ollama_host::free_ram_bytes));
 
     // ---- settings ----
     let settings_tx = tokio::sync::watch::Sender::new(settings.clone());
@@ -233,6 +252,7 @@ pub fn start(cfg: CoreConfig) -> Result<CoreHandle, StartError> {
         events: Arc::clone(&events),
         settings_tx,
         settings_lock: tokio::sync::Mutex::new(()),
+        earlier: tokio::sync::Mutex::new(()),
         settings_store: SettingsStore::new(&dirs),
         secrets: Mutex::new(secrets),
         client,
@@ -243,6 +263,14 @@ pub fn start(cfg: CoreConfig) -> Result<CoreHandle, StartError> {
         enricher,
         dialogue,
         library,
+        former: std::sync::OnceLock::new(),
+        gone_notes: crate::used::GoneNotes::default(),
+        fit: crate::fit::Fit::new(watch.as_ref().map(|w| w.machine).unwrap_or_default()),
+        doc_files: tokio::sync::Mutex::new(()),
+        essay_line: crate::line::Line::default(),
+        new_essays: Mutex::default(),
+        looking: crate::shelf::Looking::default(),
+        known_files: Mutex::default(),
         journal,
         capture_journal: Mutex::new(cj),
         drafts: DraftStore::new(&dirs.capture),
@@ -250,6 +278,32 @@ pub fn start(cfg: CoreConfig) -> Result<CoreHandle, StartError> {
         recovery: Arc::clone(&recovery),
         kill: kill.clone(),
         stopped: AtomicBool::new(false),
+        backup: backup::BackupState::default(),
+        ai_used: quiet::LastUse::default(),
+        lessons: crate::lessons::Lessons::default(),
+        matching: tokio::sync::Mutex::new(()),
+    });
+
+    // Until Ollama has answered, notes wait for it.
+    crate::fit::hold_notes(&core);
+
+    // ---- the essays go to another folder, if that was asked for ----
+    rt.block_on(async {
+        crate::essays_folder::finish(&core).await;
+        let _ = core.former.set(crate::essays_folder::former(&core.store).await);
+        // The older database knows neither the essays written since the backup nor those that came back with it.
+        if since.is_some()
+            && let Err(e) = crate::shelf::look(&core).await
+        {
+            tracing::warn!(%e, "the essays could not be listed after a backup was brought back");
+        }
+        if crate::essays::give_files(&core).await > 0 {
+            startup_notices.push(UserNotice::new(
+                NoticeLevel::Info,
+                "An essay was brought back",
+                "It could not be saved when it was closed. It is on your list of essays now.",
+            ));
+        }
     });
 
     // ---- background wiring ----
@@ -265,14 +319,30 @@ pub fn start(cfg: CoreConfig) -> Result<CoreHandle, StartError> {
         let c = Arc::clone(&core);
         let mut state = c.host.watch();
         handle.spawn(async move {
-            while state.changed().await.is_ok() {
+            let mut was_up = false;
+            loop {
+                let up = matches!(*state.borrow_and_update(), HostState::Owned { .. } | HostState::External { .. });
+                if up && !was_up {
+                    let c = Arc::clone(&c);
+                    tokio::spawn(async move { c.match_notes().await });
+                }
+                was_up = up;
+                if state.changed().await.is_err() {
+                    break;
+                }
                 c.events.emit(CoreEvent::System(crate::api::system_status(&c)));
             }
         });
+        handle.spawn(crate::fit::keep_up(Arc::downgrade(&core)));
         let c = Arc::clone(&core);
         handle.spawn(async move {
             for n in startup_notices {
                 c.events.emit(CoreEvent::Notice(n));
+            }
+            // Before the notes left from last time are taken up.
+            if let Some(watch) = watch {
+                quiet::look(&c, &watch).await;
+                tokio::spawn(quiet::keep_looking(Arc::downgrade(&c), watch));
             }
             match c.enricher.resume_pending().await {
                 Ok(n) if n > 0 => tracing::info!(n, "resumed pending enrichment"),
@@ -284,112 +354,41 @@ pub fn start(cfg: CoreConfig) -> Result<CoreHandle, StartError> {
             {
                 c.events.emit(CoreEvent::RecoveryAvailable(items));
             }
+            // Without the AI, notes are still matched by their words.
+            c.match_notes().await;
         });
     }
 
-    Ok(CoreHandle {
-        api: Arc::new(CoreImpl(core)),
+    handle.spawn(backup::every_day(Arc::downgrade(&core), backup::FIRST_CHECK, backup::CHECK));
+
+    let handle = CoreHandle {
+        api: Arc::new(CoreImpl(Arc::clone(&core))),
         kill,
         recovery,
         runtime: Some(rt),
-    })
-}
-
-/// Backups in `<data>\backups` (or `dirs.backups`), newest first.
-fn list_backups(dirs: &AppDirs) -> Vec<BackupInfo> {
-    let mut out: Vec<BackupInfo> = Vec::new();
-    let Ok(rd) = std::fs::read_dir(&dirs.backups) else {
-        return out;
     };
-    for e in rd.flatten() {
-        let path = e.path();
-        let Ok(meta) = e.metadata() else { continue };
-        if !meta.is_file() {
-            continue;
-        }
-        let name = path
-            .file_stem()
-            .map(|s| s.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        let kind = if name.contains("weekly") {
-            "weekly".to_owned()
-        } else if let Some(i) = name.find("pre-migration") {
-            name[i..].to_owned()
-        } else {
-            "daily".to_owned()
-        };
-        let taken_at = meta
-            .modified()
-            .ok()
-            .and_then(|t| Timestamp::try_from(t).ok())
-            .unwrap_or_else(Timestamp::now);
-        out.push(BackupInfo {
-            path,
-            kind,
-            taken_at,
-            bytes: meta.len(),
-        });
-    }
-    out.sort_by(|a, b| b.taken_at.cmp(&a.taken_at));
-    out
+    Ok((handle, core))
 }
 
 /// Why [`start`] failed.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum StartError {
-    /// The database could not be opened or migrated. `main()` shows a small recovery window instead of the workspace
-    /// (§9.6): Restore from backup / Show data folder / Quit. For `StoreError::NewerSchema` (a DB written by a newer app
-    /// version) it offers only Quit and Show data folder.
+    /// The database could not be opened or migrated. `main()` offers the newest good backup (§9.6), except for
+    /// `StoreError::NewerSchema` (a database written by a newer version of the app), which is sound.
     #[error("the database could not be opened: {error}")]
     Database {
         /// What the store reported.
         error: StoreError,
-        /// Backups found in `<data>\backups`, newest first.
-        backups: Vec<BackupInfo>,
+    },
+    /// The folder the person keeps essays in can't be opened, as when its drive is not connected.
+    #[error("the folder for essays {} could not be opened: {error}", folder.display())]
+    Essays {
+        /// The folder.
+        folder: std::path::PathBuf,
+        /// What Windows reported.
+        error: String,
     },
     /// Any other start-up failure, already phrased for the user.
     #[error("{0}")]
     Other(CoreError),
-}
-
-/// One database backup offered by the recovery window (§5.2, §9.6).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct BackupInfo {
-    /// Absolute path of the backup file in `<data>\backups`.
-    pub path: PathBuf,
-    /// `daily`, `weekly` or `pre-migration-vN`.
-    pub kind: String,
-    /// When the backup was taken.
-    pub taken_at: Timestamp,
-    /// File size in bytes.
-    pub bytes: u64,
-}
-
-/// Synchronous; run off the UI thread before a retry of [`start`]. Renames the current DB (and its `-wal`/`-shm`) to
-/// `commonbook.broken-<timestamp>.sqlite3` (never deleted), then copies `backup` into place. The next [`start`] replays
-/// the capture-journal records newer than the backup (kept 35 days, §4.4), so restoring never loses a capture.
-///
-/// # Errors
-///
-/// A user-facing `CoreError` if the broken DB cannot be moved aside or the backup cannot be copied; the current DB is
-/// left as it was in that case.
-pub fn restore_backup(dirs: &AppDirs, backup: &Path) -> Result<(), CoreError> {
-    let db = dirs.data.join(DB_FILE);
-    let stamp = Timestamp::now().as_second();
-    if db.exists() {
-        let broken = dirs.data.join(format!("commonbook.broken-{stamp}.sqlite3"));
-        std::fs::rename(&db, &broken).ce("Could not move the damaged database aside")?;
-        for suffix in ["-wal", "-shm"] {
-            let side = dirs.data.join(format!("{DB_FILE}{suffix}"));
-            if side.exists() {
-                let _ = std::fs::rename(
-                    &side,
-                    dirs.data
-                        .join(format!("commonbook.broken-{stamp}.sqlite3{suffix}")),
-                );
-            }
-        }
-    }
-    std::fs::copy(backup, &db).ce("Could not copy the backup")?;
-    Ok(())
 }

@@ -646,8 +646,8 @@ mod tests {
                 ],
             ),
             pkg(
-                "app/common-book",
-                "common-book",
+                "app/common",
+                "common",
                 &[
                     ("cb-core", "n", true, &[]),
                     ("cb-ui-kit", "n", true, &[]),
@@ -787,11 +787,11 @@ mod tests {
                     Rule::TestFeatureOutsideDev,
                 )],
             ),
-            ("common-book", ("cb-store", "n", true, &[]), vec![]),
+            ("common", ("cb-store", "n", true, &[]), vec![]),
             (
-                "common-book",
+                "common",
                 ("cb-testkit", "n", true, &[]),
-                vec![v("common-book", "cb-testkit", Rule::DevOnlyAsNormal)],
+                vec![v("common", "cb-testkit", Rule::DevOnlyAsNormal)],
             ),
         ];
         for (name, dep, want) in cases {

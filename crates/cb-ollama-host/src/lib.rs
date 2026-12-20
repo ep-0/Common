@@ -13,7 +13,8 @@
 //! - `child`: [`OwnedChild`] and the "ollama-reaper" thread;
 //! - `spawn`: [`ProcessWrapSpawner`] (`<ollama.exe> serve` in a Job Object, and nothing else);
 //! - `scan`: [`SystemScan`] (tray, installer, exe location, models folder hint, ports);
-//! - `sys`: [`free_disk_bytes`], [`free_ram_bytes`];
+//! - `sys`: [`free_disk_bytes`], [`free_ram_bytes`], [`total_ram_bytes`];
+//! - `pc`: [`pc_state`], whether the PC runs on battery or another program fills the screen;
 //! - `error`: [`HostError`];
 //! - private helpers: `retarget` (moves the shared client on the private-port fallback), `registry` (the installer's
 //!   InstallLocation) and, in tests, `testing` (the scripted machine behind the mock seams).
@@ -25,6 +26,7 @@ mod config;
 mod error;
 mod handle;
 mod kill;
+mod pc;
 #[cfg(windows)]
 mod registry;
 mod resolve;
@@ -46,7 +48,10 @@ pub use resolve::{HostSource, ResolvedHost, resolve_host};
 pub use scan::SystemScan;
 pub use seams::{HostDeps, ModelsDirHint, Prober, ProcessScan, ServerChild, Spawner};
 pub use spawn::ProcessWrapSpawner;
-pub use sys::{free_disk_bytes, free_ram_bytes};
+pub use pc::{PcState, pc_state};
+#[cfg(windows)]
+pub use registry::graphics_memory_bytes;
+pub use sys::{free_disk_bytes, free_ram_bytes, total_ram_bytes};
 
 pub use cb_types::ShutdownReport;
 

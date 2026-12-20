@@ -93,6 +93,10 @@ pub enum EntryOrigin {
     Import {
         format: String,
     },
+    /// Written about a chapter or an idea of the lessons for a book.
+    Lesson {
+        place: crate::LessonPlace,
+    },
 }
 
 /// The essay paragraph that was open when a capture was made.
@@ -479,6 +483,32 @@ pub struct Placement {
     pub kind: InsertKind,
 }
 
+/// Where a note is from, in the words of the person: who said it, in which work, and the place in it. For a web page the
+/// work is its title and the place its address; an address alone stands in `work`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct StatedSource {
+    pub author: Option<String>,
+    pub work: Option<String>,
+    pub place: Option<String>,
+}
+
+impl StatedSource {
+    /// Without blank parts and the space around them.
+    #[must_use]
+    pub fn tidy(self) -> StatedSource {
+        let tidy = |part: Option<String>| part.map(|p| p.trim().to_owned()).filter(|p| !p.is_empty());
+        StatedSource { author: tidy(self.author), work: tidy(self.work), place: tidy(self.place) }
+    }
+
+    /// `Seneca, Letters, 13`; `None` when nothing is said.
+    #[must_use]
+    pub fn in_words(&self) -> Option<String> {
+        let parts: Vec<&str> = [&self.author, &self.work, &self.place].into_iter().flatten().map(String::as_str).collect();
+        (!parts.is_empty()).then(|| parts.join(", "))
+    }
+}
+
 /// Everything the entry page shows.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct EntryDetail {
@@ -492,6 +522,9 @@ pub struct EntryDetail {
     pub stages: Vec<StageView>,
     pub origin: EntryOrigin,
     pub user_source: Option<String>,
+    /// The same, in its parts, when they are known.
+    #[serde(default)]
+    pub source: StatedSource,
     pub placements: Vec<Placement>,
     pub headline: HeadlinePref,
     pub near_duplicates: Vec<NearDuplicate>,
@@ -514,6 +547,9 @@ pub struct EntryPatch {
         skip_serializing_if = "Option::is_none"
     )]
     pub user_source: Option<Option<String>>,
+    /// The source in its parts; also writes `user_source`. Blank parts are unknown.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source: Option<StatedSource>,
     pub pinned: Option<bool>,
     pub archived: Option<bool>,
     pub private: Option<bool>,
@@ -763,6 +799,15 @@ pub struct DraftCapture {
     pub private: bool,
     pub context: Option<CaptureContext>,
     pub pending_id: Option<EntryId>,
+    /// The reading it is about.
+    #[serde(default)]
+    pub source: Option<crate::NoteSource>,
+    /// What came into it from another program.
+    #[serde(default)]
+    pub passage: Option<crate::Passage>,
+    /// The chapter or idea it is about.
+    #[serde(default)]
+    pub lesson: Option<crate::LessonPlace>,
     pub updated_at: Timestamp,
 }
 
@@ -810,6 +855,22 @@ pub struct CollectionView {
     pub name: String,
     pub kind: CollectionKind,
     pub count: u32,
+}
+
+/// A note set aside for an essay.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AsideNote {
+    pub entry: EntrySummary,
+    /// It is in the text of the essay already.
+    pub in_text: bool,
+}
+
+/// The notes set aside for an essay, in the order of the person.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Folio {
+    /// `None` until the first note is set aside.
+    pub id: Option<CollectionId>,
+    pub notes: Vec<AsideNote>,
 }
 
 /// A collection: hand-ordered, a saved query, or the implicit folio of an essay. Serialized with a `"type"` tag whose

@@ -279,15 +279,6 @@ pub(crate) fn guess_lang(text: &str) -> &'static str {
     best.0
 }
 
-/// `lang` when it has a lexicon, else the language guessed from `text`.
-pub(crate) fn lexicon_lang<'a>(lang: &'a str, text: &str) -> &'a str {
-    if LEXICON_LANGS.contains(&lang) {
-        lang
-    } else {
-        guess_lang(text)
-    }
-}
-
 /// The set of content words (lowercase, stopwords removed, lightly stemmed) of `text`.
 pub(crate) fn content_set(text: &str, lang: &str) -> BTreeSet<String> {
     tokens::content_words(text, lang).into_iter().collect()
@@ -405,8 +396,6 @@ mod tests {
         assert_eq!(guess_lang("der Hund und die Katze sind nicht hier"), "de");
         assert_eq!(guess_lang("le chat est sur la table et il dort"), "fr");
         assert_eq!(guess_lang("12345"), "en");
-        assert_eq!(lexicon_lang("de", "the cat"), "de");
-        assert_eq!(lexicon_lang("la", "the cat is here"), "en");
     }
 
     #[test]

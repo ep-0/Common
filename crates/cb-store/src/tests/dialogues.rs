@@ -10,7 +10,7 @@ use super::{add, store};
 use crate::db::now;
 use crate::{DialogueMetaPatch, NewDialogue, StoreError};
 
-fn new_dialogue(seed: Seed, title: &str) -> NewDialogue {
+pub(super) fn new_dialogue(seed: Seed, title: &str) -> NewDialogue {
     NewDialogue {
         id: DialogueId::new(),
         mode: DialogueMode::Socratic,
@@ -26,7 +26,7 @@ fn new_dialogue(seed: Seed, title: &str) -> NewDialogue {
     }
 }
 
-fn turn(n: u32, role: TurnRole, content: &str, status: TurnStatus) -> Turn {
+pub(super) fn turn(n: u32, role: TurnRole, content: &str, status: TurnStatus) -> Turn {
     Turn {
         id: TurnId::new(),
         n,
@@ -39,6 +39,7 @@ fn turn(n: u32, role: TurnRole, content: &str, status: TurnStatus) -> Turn {
         status,
         model: (role == TurnRole::Assistant).then(|| "qwen3.5:9b".into()),
         metrics: None,
+        problem: None,
         created_at: now(),
     }
 }
@@ -97,6 +98,7 @@ async fn a_dialogue_round_trips_through_every_method() {
         None,
         TurnStatus::Complete,
         Some(metrics()),
+        None,
     )
     .await
     .expect("finish");
@@ -137,7 +139,7 @@ async fn a_dialogue_round_trips_through_every_method() {
         Err(StoreError::NotFound)
     );
     assert_eq!(
-        dl.finish_turn(TurnId::new(), "x".into(), None, TurnStatus::Failed, None)
+        dl.finish_turn(TurnId::new(), "x".into(), None, TurnStatus::Failed, None, None)
             .await,
         Err(StoreError::NotFound)
     );
@@ -345,6 +347,66 @@ async fn list_filters_and_orders() {
     assert_eq!((paged.items.len(), paged.total, paged.offset), (1, 3, 1));
 }
 
+/// Answer again: the earlier reply stands until the first whole text of the new one is there, also after a crash.
+#[tokio::test]
+async fn a_reply_gives_way_only_to_a_whole_one() {
+    let (s, _dir) = store();
+    let dl = s.dialogues();
+    let ask = async |old: &str, old_status| {
+        let id = dl.create(new_dialogue(Seed::None, "again")).await.expect("create");
+        let turns = [
+            turn(1, TurnRole::User, "What is a heap?", TurnStatus::Complete),
+            turn(2, TurnRole::Assistant, "Its grains.", TurnStatus::Complete),
+            turn(3, TurnRole::User, "And a pile?", TurnStatus::Complete),
+            turn(4, TurnRole::Assistant, old, old_status),
+            turn(5, TurnRole::Assistant, "", TurnStatus::Streaming),
+        ];
+        for t in &turns {
+            dl.append_turn(id, t.clone()).await.expect("turn");
+        }
+        (id, turns[4].id)
+    };
+    let live = async |id| {
+        let rec = dl.load(id).await.expect("load").expect("exists");
+        let live = rec.turns.iter().filter(|(t, _)| t.status != TurnStatus::Superseded);
+        live.map(|(t, _)| (t.n, t.status)).skip(3).collect::<Vec<_>>()
+    };
+    let finish = async |t, text: &str, status| {
+        dl.finish_turn(t, text.into(), None, status, None, None).await.expect("finished")
+    };
+    use TurnStatus::{Cancelled, Complete, Failed, Partial};
+
+    let (id, new) = ask("The same.", Complete).await;
+    assert_eq!(live(id).await.len(), 2, "both, while the new one is written");
+    assert!(finish(new, "A heap again.", Complete).await);
+    assert_eq!(live(id).await, [(5, Complete)]);
+    assert!(finish(new, "Better said.", Complete).await, "written again");
+    assert_eq!(dl.load(id).await.expect("load").expect("exists").turns[3].1, Some(new));
+
+    // Stopped or failed before that, the new one is the one that goes. A reply that was stopped has words in it, too.
+    for (old, status) in [(Complete, Cancelled), (Complete, Failed), (Cancelled, Partial)] {
+        let (id, new) = ask("The same.", old).await;
+        assert!(!finish(new, "Half a", status).await);
+        assert_eq!(live(id).await, [(4, old)]);
+        let rec = dl.load(id).await.expect("load").expect("exists");
+        assert_eq!(rec.turns[4].0.content, "Half a", "and is kept all the same");
+    }
+    // There was nothing in the earlier one: then the new one says what went wrong.
+    let (id, new) = ask(" ", Failed).await;
+    assert!(finish(new, "", Failed).await);
+    assert_eq!(live(id).await, [(5, Failed)]);
+
+    // The app was closed in the middle: before a whole text, with a saved half, and after one.
+    let (before, _) = ask("The same.", Complete).await;
+    let (half, new) = ask("The same.", Complete).await;
+    dl.checkpoint_turn(new, "Half".into(), None).await.expect("checkpoint");
+    let (after, new) = ask("The same.", Complete).await;
+    finish(new, "A heap again.", Complete).await;
+    dl.repair_interrupted().await.expect("repair");
+    assert_eq!((live(before).await, live(half).await), (vec![(4, Complete)], vec![(4, Complete)]));
+    assert_eq!(live(after).await, [(5, Complete)]);
+}
+
 #[tokio::test]
 async fn repair_interrupted_turns_streaming_into_partial() {
     let (s, _dir) = store();
@@ -369,4 +431,173 @@ async fn repair_interrupted_turns_streaming_into_partial() {
     assert_eq!(rec.turns[0].0.status, TurnStatus::Partial);
     assert_eq!(rec.turns[0].0.content, "half an answ");
     assert_eq!(rec.turns[1].0.status, TurnStatus::Complete);
+}
+
+#[tokio::test]
+async fn only_a_dialogue_without_a_turn_is_removed() {
+    let (s, _dir) = store();
+    let dl = s.dialogues();
+    let empty = dl.create(new_dialogue(Seed::None, "Nothing said")).await.expect("create");
+    let used = dl.create(new_dialogue(Seed::None, "Something said")).await.expect("create");
+    dl.append_turn(used, turn(0, TurnRole::User, "Is time real?", TurnStatus::Complete)).await.expect("append");
+
+    assert!(dl.remove_if_empty(empty).await.expect("remove"));
+    assert!(!dl.remove_if_empty(empty).await.expect("twice"));
+    assert!(!dl.remove_if_empty(used).await.expect("kept"));
+    assert!(dl.load(empty).await.expect("load").is_none());
+    assert!(dl.load(used).await.expect("load").is_some());
+}
+
+fn everything() -> DialogueQuery {
+    DialogueQuery {
+        text: None,
+        include_archived: true,
+        offset: 0,
+        limit: 0,
+    }
+}
+
+/// Deleting only marks the dialogue: it leaves the lists and search, and comes back as it was.
+#[tokio::test]
+async fn a_trashed_dialogue_is_out_of_sight_and_comes_back_whole() {
+    let (s, _dir) = store();
+    let dl = s.dialogues();
+    let (gone, kept) = (
+        dl.create(new_dialogue(Seed::None, "on persistence")).await.expect("create"),
+        dl.create(new_dialogue(Seed::None, "on vagueness")).await.expect("create"),
+    );
+    for (d, text) in [(gone, "a ship is its perdurance"), (kept, "a heap is its perdurance")] {
+        dl.append_turn(d, turn(1, TurnRole::User, text, TurnStatus::Complete)).await.expect("turn");
+    }
+    let before = dl.load(gone).await.expect("load").expect("exists");
+    assert_eq!(dl.trashed().await.expect("trash"), Vec::new());
+
+    dl.trash(gone).await.expect("trash");
+    let listed: Vec<_> = dl.list(everything()).await.expect("list").items.iter().map(|d| d.id).collect();
+    assert_eq!(listed, vec![kept]);
+    let hits = s.search().everything("perdurance".into(), 0).await.expect("search");
+    assert_eq!(hits.len(), 1, "search leaves it out: {hits:?}");
+    let trash = dl.trashed().await.expect("trash");
+    assert_eq!(trash.len(), 1);
+    assert_eq!(trash[0].dialogue, before.summary);
+    let rec = dl.load(gone).await.expect("load").expect("still there");
+    assert_eq!(rec.deleted_at, Some(trash[0].deleted_at));
+    dl.trash(gone).await.expect("again");
+    assert_eq!(dl.trashed().await.expect("trash"), trash, "the first time counts");
+
+    dl.restore(gone).await.expect("restore");
+    assert_eq!(dl.load(gone).await.expect("load"), Some(before), "nothing of it changed");
+    assert_eq!(dl.list(everything()).await.expect("list").items.len(), 2);
+    assert_eq!(s.search().everything("perdurance".into(), 0).await.expect("search").len(), 2);
+    assert_eq!(dl.trash(DialogueId::new()).await, Err(StoreError::NotFound));
+    assert_eq!(dl.restore(DialogueId::new()).await, Err(StoreError::NotFound));
+}
+
+#[tokio::test]
+async fn a_new_name_does_not_move_a_dialogue_in_the_lists() {
+    let (s, _dir) = store();
+    let dl = s.dialogues();
+    let old = dl.create(new_dialogue(Seed::None, "first")).await.expect("create");
+    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    let new = dl.create(new_dialogue(Seed::None, "second")).await.expect("create");
+    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    let patch = DialogueMetaPatch {
+        title: Some("a better name".into()),
+        ..Default::default()
+    };
+    assert_eq!(dl.update_meta(old, patch).await.expect("rename").title, "a better name");
+    let listed: Vec<_> = dl.list(everything()).await.expect("list").items.iter().map(|d| d.id).collect();
+    assert_eq!(listed, vec![new, old]);
+}
+
+#[tokio::test]
+async fn only_a_dialogue_in_the_trash_can_be_purged() {
+    let (s, _dir) = store();
+    let dl = s.dialogues();
+    let mut ids = Vec::new();
+    for title in ["kept", "gone"] {
+        let id = dl.create(new_dialogue(Seed::None, title)).await.expect("create");
+        dl.append_turn(id, turn(1, TurnRole::User, "Zeno walks.", TurnStatus::Complete)).await.expect("turn");
+        ids.push(id);
+    }
+    dl.trash(ids[1]).await.expect("trash");
+    assert_eq!(dl.purge(ids.clone()).await.expect("purge"), vec![ids[1]]);
+    assert!(dl.load(ids[0]).await.expect("load").is_some());
+    assert!(dl.load(ids[1]).await.expect("load").is_none());
+    assert_eq!(s.search().everything("zeno".into(), 0).await.expect("search").len(), 1);
+}
+
+/// A way to discuss was chosen, its opening line stands there, and nothing was said: that is not a dialogue yet.
+#[tokio::test]
+async fn a_dialogue_counts_once_something_was_said() {
+    let (s, _dir) = store();
+    let dl = s.dialogues();
+    let id = dl.create(new_dialogue(Seed::None, "Socratic")).await.expect("create");
+    for t in [
+        turn(1, TurnRole::User, "", TurnStatus::Complete),
+        turn(2, TurnRole::Assistant, "What do you hold?", TurnStatus::Complete),
+    ] {
+        dl.append_turn(id, t).await.expect("turn");
+    }
+    assert_eq!(dl.list(everything()).await.expect("list").items, Vec::new());
+    assert_eq!(s.search().everything("hold".into(), 0).await.expect("search"), Vec::new());
+    dl.append_turn(id, turn(3, TurnRole::User, "That heaps exist.", TurnStatus::Complete)).await.expect("turn");
+    assert_eq!(dl.list(everything()).await.expect("list").items.len(), 1);
+    assert_eq!(s.search().everything("hold".into(), 0).await.expect("search").len(), 1);
+
+    // About a passage, the opening is the model's own work on it: that is kept in sight.
+    let seeded = dl.create(new_dialogue(Seed::Text("a passage".into()), "A passage")).await.expect("create");
+    dl.append_turn(seeded, turn(1, TurnRole::User, "", TurnStatus::Complete)).await.expect("turn");
+    assert_eq!(dl.list(everything()).await.expect("list").items.len(), 2);
+}
+
+#[tokio::test]
+async fn a_failed_reply_keeps_its_text_and_says_why_beside_it() {
+    let (s, _dir) = store();
+    let dl = s.dialogues();
+    let id = dl.create(new_dialogue(Seed::None, "t")).await.expect("create");
+    let a = turn(1, TurnRole::Assistant, "", TurnStatus::Streaming);
+    dl.append_turn(id, a.clone()).await.expect("turn");
+    dl.finish_turn(a.id, "Half of it".into(), None, TurnStatus::Failed, None, Some("It stopped.".into()))
+        .await
+        .expect("finish");
+    let t = dl.load(id).await.expect("load").expect("exists").turns[0].0.clone();
+    assert_eq!((t.content.as_str(), t.problem.as_deref(), t.status), ("Half of it", Some("It stopped."), TurnStatus::Failed));
+    dl.reopen_turn(a.id).await.expect("reopen");
+    let t = dl.load(id).await.expect("load").expect("exists").turns[0].0.clone();
+    assert_eq!((t.content.as_str(), t.problem, t.status), ("Half of it", None, TurnStatus::Streaming));
+}
+
+#[tokio::test]
+async fn a_changed_message_replaces_the_old_exchange_or_nothing_at_all() {
+    let (s, _dir) = store();
+    let dl = s.dialogues();
+    let id = dl.create(new_dialogue(Seed::None, "Holes")).await.expect("create");
+    let said = [
+        turn(1, TurnRole::User, "Are holes things?", TurnStatus::Complete),
+        turn(2, TurnRole::Assistant, "What would one be made of?", TurnStatus::Complete),
+        turn(3, TurnRole::User, "Of nothing.", TurnStatus::Complete),
+        turn(4, TurnRole::Assistant, "Then is it one?", TurnStatus::Complete),
+    ];
+    for t in &said {
+        dl.append_turn(id, t.clone()).await.expect("append");
+    }
+    let live = |rec: &crate::DialogueRecord| -> Vec<String> {
+        let live = rec.turns.iter().filter(|(t, _)| t.status != TurnStatus::Superseded);
+        live.map(|(t, _)| t.content.clone()).collect()
+    };
+
+    // A turn whose number is taken can't be stored, and then the old exchange stands as it was.
+    let clash = turn(4, TurnRole::User, "Of absence.", TurnStatus::Complete);
+    assert!(dl.replace_from(id, 3, clash).await.is_err());
+    assert_eq!(live(&dl.load(id).await.expect("load").expect("exists")).len(), 4);
+
+    let new = turn(5, TurnRole::User, "Of absence.", TurnStatus::Complete);
+    dl.replace_from(id, 3, new.clone()).await.expect("replace");
+    let rec = dl.load(id).await.expect("load").expect("exists");
+    assert_eq!(live(&rec), ["Are holes things?", "What would one be made of?", "Of absence."]);
+    let old: Vec<_> = rec.turns.iter().filter(|(t, _)| t.status == TurnStatus::Superseded).collect();
+    assert_eq!(old.len(), 2, "what was said before is still there");
+    assert_eq!(old[0].0.content, "Of nothing.");
+    assert!(old.iter().all(|(_, by)| *by == Some(new.id)));
 }

@@ -6,18 +6,26 @@ use std::rc::Rc;
 use gpui_kit::{
     App, BorderStyle, Bounds, ContentMask, CursorStyle, DispatchPhase, Element, ElementId, ElementInputHandler, Entity,
     GlobalElementId, Hitbox, HitboxBehavior, InspectorElementId, LayoutId, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, Pixels, ScrollEvent, SharedString, Style, TextAlign, TextRun, Window, fill, font,
+    MouseMoveEvent, MouseUpEvent, Pixels, ScrollEvent, SharedString, Style, TextAlign, TextRun, UnderlineStyle, Window, fill, font,
     point, px, relative, size,
 };
 
 use super::layout::{ITEM_INDENT, Piece, QUOTE_INDENT, slice_runs};
-use super::{Placed, RichTextView, ScrollAnchor};
+use super::{Placed, RichTextEvent, RichTextView, ScrollAnchor};
 use cb_richtext::{Container, ListKind};
 
 /// Horizontal page margin around the text column (unzoomed).
-const MARGIN: f32 = 48.0;
+pub(crate) const MARGIN: f32 = 48.0;
+/// The margin of a page that is so narrow that the text needs the room.
+const SMALL_MARGIN: f32 = 24.0;
 /// Top padding above the first block.
 const TOP: f32 = 32.0;
+
+/// The margin at both sides of the text on a page of this width. It gives way slowly, so that nothing jumps while the
+/// page is made narrower.
+fn margin(width: f32) -> f32 {
+    ((width - 260.) * 0.16).clamp(SMALL_MARGIN, MARGIN)
+}
 
 pub struct DocElement {
     pub view: Entity<RichTextView>,
@@ -25,6 +33,8 @@ pub struct DocElement {
 
 pub struct Prepaint {
     hitbox: Hitbox,
+    /// The numbers of footnotes, which can be clicked.
+    notes: Vec<Hitbox>,
     column_x: Pixels,
 }
 
@@ -60,7 +70,8 @@ impl Element for DocElement {
         let t = &view.typography;
         let blocks = &view.editor.doc.blocks;
         let z = t.zoom;
-        let width = (bounds.size.width - px(2. * MARGIN * z)).min(px(t.measure * z)).max(px(120.));
+        let margin = margin(f32::from(bounds.size.width) / z);
+        let width = (bounds.size.width - px(2. * margin * z)).min(px(t.measure * z)).max(px(120.));
         let column_x = bounds.origin.x + ((bounds.size.width - width) / 2.).max(px(0.));
         let mut sh = view.shared.borrow_mut();
         sh.bounds = Some(bounds);
@@ -70,8 +81,27 @@ impl Element for DocElement {
         let ix_of = |id| blocks.iter().position(|b| b.id == id);
         let mut anchor = sh.scroll.unwrap_or(ScrollAnchor { block: blocks[0].id, offset: px(-TOP * z) });
         let mut ix = ix_of(anchor.block).unwrap_or(0);
+        if let Some(down) = sh.reach.asked.take() {
+            let offset = if sh.reach.is_end(down) {
+                // With the heights these paragraphs really have: the last line is to be where it always is there.
+                ix = n;
+                let mut above = bounds.size.height * 0.5;
+                while ix > 0 && above > px(0.) {
+                    ix -= 1;
+                    above -= sh.layout(&blocks[ix], width, t, &view.palette, window).height;
+                }
+                -above
+            } else {
+                let found = sh.reach.find(down - px(TOP * z));
+                ix = found.0.min(n - 1);
+                found.1
+            };
+            anchor = ScrollAnchor { block: blocks[ix].id, offset };
+            sh.reach.moved = true;
+        }
 
-        // Autoscroll: keep the caret row inside the viewport.
+        // Autoscroll: keep the caret row inside the viewport, or in the middle of it.
+        let centre = std::mem::take(&mut sh.centre);
         if std::mem::take(&mut sh.autoscroll) {
             let head = view.editor.selection().head;
             if let Some(cix) = ix_of(head.block) {
@@ -81,7 +111,8 @@ impl Element for DocElement {
                 let near = sh.visible.first().map_or(0, |v| v.ix).saturating_sub(1)..=sh.visible.last().map_or(0, |v| v.ix) + 1;
                 if !near.contains(&cix) {
                     // Far jump (Ctrl+End, find): put the caret a third of the way down.
-                    anchor = ScrollAnchor { block: head.block, offset: row_y - bounds.size.height / 3. };
+                    let down = if centre { (bounds.size.height - lh) / 2. } else { bounds.size.height / 3. };
+                    anchor = ScrollAnchor { block: head.block, offset: row_y - down };
                     ix = cix;
                 } else {
                     // caret y relative to the viewport top, summing heights between anchor and caret
@@ -96,7 +127,9 @@ impl Element for DocElement {
                         }
                     }
                     let caret_top = y + row_y;
-                    if caret_top < px(0.) {
+                    if centre {
+                        anchor.offset += caret_top - (bounds.size.height - lh) / 2.;
+                    } else if caret_top < px(0.) {
                         anchor.offset += caret_top;
                     } else if caret_top + lh > bounds.size.height {
                         anchor.offset += caret_top + lh - bounds.size.height;
@@ -159,6 +192,9 @@ impl Element for DocElement {
             j += 1;
         }
         sh.visible = visible;
+        // With the heights that were found just now.
+        let heights: Vec<Pixels> = blocks.iter().map(|b| sh.height(b, width, t)).collect();
+        sh.reach.drawn(heights, ix, anchor.offset, px(TOP * z), bounds.size);
         // Drop cache entries for blocks that no longer exist.
         if sh.cache.len() > n * 2 {
             let live: std::collections::HashSet<_> = blocks.iter().map(|b| b.id).collect();
@@ -166,7 +202,9 @@ impl Element for DocElement {
         }
         drop(sh);
         let hitbox = window.insert_hitbox(bounds, HitboxBehavior::Normal);
-        Prepaint { hitbox, column_x }
+        let on_screen = view.note_targets().into_iter().map(|(rect, _)| rect.intersect(&bounds)).filter(|r| !r.is_empty());
+        let notes = on_screen.map(|r| window.insert_hitbox(r, HitboxBehavior::Normal)).collect();
+        Prepaint { hitbox, notes, column_x }
     }
 
     fn paint(
@@ -183,6 +221,9 @@ impl Element for DocElement {
         let focus = self.view.read(cx).focus.clone();
         window.handle_input(&focus, ElementInputHandler::new(bounds, entity.clone()), cx);
         window.set_cursor_style(CursorStyle::IBeam, &pre.hitbox);
+        for note in &pre.notes {
+            window.set_cursor_style(CursorStyle::PointingHand, note);
+        }
         let _ = pre.column_x;
 
         let view = self.view.read(cx);
@@ -200,9 +241,10 @@ impl Element for DocElement {
         let doc = &view.editor.doc;
         let vis: Vec<(cb_richtext::Block, Option<u64>)> =
             visible.iter().map(|v| (doc.blocks[v.ix].clone(), doc.display_number(v.ix))).collect();
+        let misspelled: Vec<_> = vis.iter().map(|(b, _)| view.misspelled(b)).collect();
 
         window.with_content_mask(Some(ContentMask { bounds }), |window| {
-            for (v, (b, number)) in visible.iter().zip(&vis) {
+            for ((v, (b, number)), misspelled) in visible.iter().zip(&vis).zip(&misspelled) {
                 let l = &v.layout;
                 let text_origin = v.origin + l.text_origin;
                 let lh = l.m.line_height;
@@ -331,6 +373,22 @@ impl Element for DocElement {
                     }
                 }
 
+                shared.borrow().numbers.paint(v, b, &t, &p, window, cx);
+
+                // Misspelled words.
+                for r in misspelled {
+                    for (ri, row) in l.rows.iter().enumerate() {
+                        let (s, e) = (r.start.max(row.start), r.end.min(row.end));
+                        if s >= e {
+                            continue;
+                        }
+                        let (x0, x1) = (l.x_for(ri, s), l.x_for(ri, e));
+                        let y = text_origin.y + row.y + lh / 2. + super::spelling::line_below(l.m.font_size);
+                        let line = UnderlineStyle { thickness: px(t.zoom.max(1.)), color: Some(p.squiggle), wavy: true };
+                        window.paint_underline(point(text_origin.x + x0, y), x1 - x0, &line);
+                    }
+                }
+
                 // A Rule or Raw block with the caret on it is selected as a whole (it is atomic).
                 if collapsed && b.id == head.block && b.kind.is_atomic() {
                     let r = Bounds::new(point(text_origin.x - px(4.), v.origin.y + px(2.)), size(l.width - l.m.indent + px(8.), l.height - px(4.)));
@@ -347,8 +405,28 @@ impl Element for DocElement {
             }
         });
 
+        let moved = std::mem::take(&mut self.view.read(cx).shared.borrow_mut().reach.moved);
+        entity.update(cx, |v, cx| {
+            if moved {
+                cx.emit(RichTextEvent::Scrolled);
+            }
+            v.check_spelling(cx);
+        });
+
         // Mouse: hit-test against this frame's geometry (shared.visible).
         let hitbox = pre.hitbox.clone();
+        {
+            // Before the menu opens, which is about the word that was clicked.
+            let (entity, hitbox) = (entity.clone(), hitbox.clone());
+            window.on_mouse_event(move |e: &MouseDownEvent, phase, window, cx| {
+                if phase != DispatchPhase::Capture || e.button != MouseButton::Right || !hitbox.is_hovered(window) {
+                    return;
+                }
+                if !entity.update(cx, |v, cx| v.right_mouse_down(e.position, window, cx)) {
+                    cx.stop_propagation();
+                }
+            });
+        }
         {
             let (entity, shared, hitbox) = (entity.clone(), shared.clone(), hitbox.clone());
             window.on_mouse_event(move |e: &MouseDownEvent, phase, window, cx| {
@@ -358,7 +436,8 @@ impl Element for DocElement {
                 let Some(hit) = shared.borrow().hit_test(e.position) else { return };
                 let pos = e.position;
                 entity.update(cx, |v, cx| {
-                    if !v.click_checkbox(pos, window, cx) {
+                    let plain = e.click_count == 1 && !e.modifiers.shift;
+                    if !v.click_checkbox(pos, window, cx) && !(plain && v.click_note(pos, window, cx)) {
                         v.mouse_down(hit, e.modifiers.shift, e.click_count, window, cx)
                     }
                 });
@@ -385,14 +464,11 @@ impl Element for DocElement {
         {
             let entity = entity.clone();
             window.on_mouse_event(move |e: &ScrollEvent, phase, window, cx| {
-                if phase != DispatchPhase::Bubble || !hitbox.is_hovered(window) {
+                if phase != DispatchPhase::Bubble || !hitbox.should_handle_scroll(window) {
                     return;
                 }
-                let lh = px(25.5);
-                let dy = e.delta.pixel_delta(lh).y;
-                entity.update(cx, |v, cx| v.scroll_by(-dy, cx));
-                // The IME candidate window follows the caret.
-                window.invalidate_character_coordinates();
+                entity.update(cx, |v, cx| v.wheel(e, window, cx));
+                cx.stop_propagation();
             });
         }
         let _ = Rc::strong_count(&shared);

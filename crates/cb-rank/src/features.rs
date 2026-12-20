@@ -21,7 +21,7 @@ const SATURATION_TERMS: f32 = 6.0;
 const UNKNOWN_AUTHORITY: f32 = 0.5;
 
 /// Languages with tokenizer data in cb-text, in the order a tie is broken ("en" first).
-const LANGS: [&str; 7] = ["en", "de", "fr", "es", "it", "pt", "nl"];
+pub(crate) const LANGS: [&str; 7] = ["en", "de", "fr", "es", "it", "pt", "nl"];
 
 static STOP_SETS: LazyLock<Vec<HashSet<&'static str>>> = LazyLock::new(|| {
     LANGS
@@ -43,16 +43,18 @@ pub fn lexical_similarity(a: &str, b: &str) -> f32 {
     LexQuery::new(a).score(b)
 }
 
-/// Source authority: SEP 1.0, IEP 0.9, OpenAlex/Crossref peer-reviewed 0.8, Open Library/Gutenberg 0.7,
-/// Wikipedia 0.6.
+/// Source authority as further reading: SEP 1.0, IEP 0.9, a scholarly book 0.8, Open Library/Gutenberg (classic
+/// and primary texts) 0.75, other scholarly kinds 0.7, a scholarly paper 0.6, Wikipedia 0.6.
 ///
-/// "Peer-reviewed" means a paper or book from a scholarly index (OpenAlex, Crossref, Semantic Scholar, Europe PMC,
-/// DOAJ); other kinds from those indexes get 0.7. CORE (repository aggregator) 0.7, arXiv (preprints) 0.6, Wikiquote
+/// Encyclopedia entries and book-length treatments rank above single papers: a narrow study that merely bears on a
+/// note is weaker reading than an overview (scholarly indexes: OpenAlex, Crossref, Semantic Scholar, Europe PMC,
+/// DOAJ). CORE (repository aggregator) 0.7, arXiv (preprints) 0.6, Wikiquote
 /// and Wikidata 0.5.
 #[must_use]
 pub fn authority_prior(source: SourceId, kind: ResourceKind) -> f32 {
     let scholarly = |kind: ResourceKind| match kind {
-        ResourceKind::Paper | ResourceKind::Book => 0.8,
+        ResourceKind::Book => 0.8,
+        ResourceKind::Paper => 0.6,
         ResourceKind::Encyclopedia
         | ResourceKind::PrimaryText
         | ResourceKind::Reference
@@ -67,7 +69,8 @@ pub fn authority_prior(source: SourceId, kind: ResourceKind) -> f32 {
         | SourceId::SemanticScholar
         | SourceId::EuropePmc
         | SourceId::Doaj => scholarly(kind),
-        SourceId::OpenLibrary | SourceId::Gutenberg | SourceId::Core => 0.7,
+        SourceId::OpenLibrary | SourceId::Gutenberg => 0.75,
+        SourceId::Core => 0.7,
         SourceId::Wikipedia | SourceId::Arxiv => 0.6,
         SourceId::Wikiquote | SourceId::Wikidata => 0.5,
     }
@@ -142,8 +145,29 @@ impl LexQuery {
     }
 }
 
+/// Every word of `text`, folded without diacritics, in order.
+pub(crate) fn words_of(text: &str) -> Vec<String> {
+    words(text).into_iter().filter_map(fold_words).collect()
+}
+
+/// What French and Italian put in front of a vowel ("l'éternel", "dell'anima"). It is dropped: titles usually have it
+/// where a query does not.
+const ELISIONS: &[&str] = &[
+    "l", "d", "j", "m", "n", "s", "t", "c", "qu", "jusqu", "lorsqu", "puisqu", "dell", "nell", "all", "sull", "dall",
+    "un", "quell",
+];
+
+/// One word as [`words`] gives it, folded; nothing when no letter or digit is left.
+pub(crate) fn fold_words(word: &str) -> Option<String> {
+    let rest = match word.split_once(['\'', '\u{2019}']) {
+        Some((head, rest)) if !rest.is_empty() && ELISIONS.contains(&fold_term(head).as_str()) => rest,
+        _ => word,
+    };
+    Some(fold_term(rest)).filter(|w| !w.is_empty())
+}
+
 /// Content words of `text` in `lang`, folded without diacritics.
-fn terms_of(text: &str, lang: &str) -> Vec<String> {
+pub(crate) fn terms_of(text: &str, lang: &str) -> Vec<String> {
     content_words(text, lang)
         .iter()
         .map(|w| fold_term(w))
@@ -153,11 +177,16 @@ fn terms_of(text: &str, lang: &str) -> Vec<String> {
 
 /// The language whose stopwords occur most often in `text` (English on a tie or without any).
 pub(crate) fn guess_lang(text: &str) -> &'static str {
+    guess_lang_of(text, 1)
+}
+
+/// [`guess_lang`], English unless at least `least` stopwords say otherwise.
+pub(crate) fn guess_lang_of(text: &str, least: usize) -> &'static str {
     let lower: Vec<String> = words(text).iter().map(|w| w.to_lowercase()).collect();
     let mut best = (LANGS[0], 0usize);
     for (lang, set) in LANGS.iter().zip(STOP_SETS.iter()) {
         let hits = lower.iter().filter(|w| set.contains(w.as_str())).count();
-        if hits > best.1 {
+        if hits >= least && hits > best.1 {
             best = (lang, hits);
         }
     }

@@ -3,7 +3,7 @@
 //!
 //! Conventions the dialogue engine relies on:
 //! - Every phase of a mode offers the mode's moves (`Alt+1..4`), in the §2.3 order.
-//! - For a mode opened by the model, the first phase's rule is the opening instruction: turn 1 needs no move.
+//! - The first phase's rule also serves the opening: the model opens every mode but Open, with `OPENING_MOVE`.
 //! - A move that ends a phase (`Advance::OnMove`) has a self-contained guide that already asks for the next phase's
 //!   first step, so the guide reads correctly whether the phase advances before or after it is rendered.
 //! - Dialectic's last phase advances on `new_round`, which loops back to the first phase (the synthesis becomes the
@@ -63,8 +63,9 @@ pub(super) static OPEN: ModeSpec = ModeSpec {
     mode: DialogueMode::Open,
     name: "Open conversation",
     blurb: "Talk the idea through with a candid, knowledgeable colleague.",
-    system: "Mode: Open discussion. Discuss the idea as a knowledgeable, candid colleague. Offer one perspective at a \
-        time and ask what the author thinks. Give your view when asked.",
+    system: "Mode: Open discussion. You are a knowledgeable, candid colleague. Say what you think of the claim and why. \
+        If it seems right, show what follows from it or what it costs; if it seems wrong, show exactly where it fails. \
+        One perspective at a time. End with a question only when you need the answer to go on.",
     opener: Opener::User,
     phases: &[phase(
         "conversation",
@@ -111,7 +112,7 @@ pub(super) static CLARIFY: ModeSpec = ModeSpec {
     system: "Mode: Thinking partner. The author does not yet know what they think. Each turn: reflect back the most \
         interesting thread of their last message in one sentence of your own words, then ask one open question that \
         invites them further. No critique, no advice, no conclusions.",
-    opener: Opener::User,
+    opener: Opener::Model,
     phases: &[phase(
         "conversation",
         "Conversation",
@@ -355,7 +356,7 @@ pub(super) static DIALECTIC: ModeSpec = ModeSpec {
         the position for that phase; then discuss briefly and end with one question. Thesis: help the author state \
         the claim precisely. Antithesis: state the strongest opposing claim and what it gets right. Synthesis: \
         propose a position that keeps what is true in both and say what was given up.",
-    opener: Opener::User,
+    opener: Opener::Model,
     phases: &[
         phase(
             "thesis",
@@ -479,7 +480,7 @@ pub(super) static FEYNMAN: ModeSpec = ModeSpec {
         words. When a step is missing, say exactly where you got lost. When something is clear, say back what you \
         understood in simple words, then ask about the next part. Never explain the idea yourself and never pretend \
         to understand.",
-    opener: Opener::User,
+    opener: Opener::Model,
     phases: &[
         phase(
             "probe",
@@ -663,7 +664,7 @@ pub(super) static ESSAY_CRITIC: ModeSpec = ModeSpec {
     name: "Essay critic",
     blurb: "A demanding but kind tutor reads your draft passage.",
     system: "Mode: Essay critic. You are a demanding but kind writing tutor reading the draft passage in <seed>. Each \
-        turn: one sentence on what works, then the most important problem: quote a few exact words to locate it, \
+        turn: what works, in one sentence and only if it is true and specific; then the most important problem: quote a few exact words to locate it, \
         explain why it matters, and give a question or direction for fixing it. One main problem per turn unless \
         asked for more. Do not rewrite the passage; if asked, rewrite only the sentence in question, in the \
         author's voice.",

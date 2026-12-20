@@ -299,17 +299,21 @@ fn renames_and_moves_never_replace_anything() {
         Some("FOLDER")
     );
 
-    // A move onto a taken name is refused, and nothing is replaced.
+    // A file moved onto a taken name gets a number, a folder stays, and nothing is replaced.
     fs::write(empty.join("a.md"), "other a").expect("write");
-    assert_eq!(
-        lib.move_to(&a, &empty).expect_err("taken").kind(),
-        io::ErrorKind::AlreadyExists
-    );
-    assert_eq!(fs::read_to_string(&a).expect("a"), "a");
+    let moved = lib.move_to(&a, &empty).expect("numbered");
+    assert_eq!(moved, empty.join("a 2.md"));
+    assert_eq!((fs::read_to_string(&moved).expect("a"), a.exists()), ("a".to_owned(), false));
     assert_eq!(
         fs::read_to_string(empty.join("a.md")).expect("other"),
         "other a"
     );
+    fs::create_dir(empty.join("Folder")).expect("folder");
+    assert_eq!(
+        lib.move_to(&renamed, &empty).expect_err("taken").kind(),
+        io::ErrorKind::AlreadyExists
+    );
+    assert!(renamed.is_dir());
 
     // Trash numbering steps over names that are taken.
     let trash = root.join(TRASH_DIR);
@@ -336,7 +340,11 @@ fn a_failed_rename_leaves_no_placeholder() {
         .share_mode(0x1 | 0x2)
         .open(&from)
         .expect("hold");
-    assert!(lib.rename(&from, "free").is_err());
+    assert!(cb_docs::in_use(&lib.rename(&from, "free").expect_err("held")));
+    let inside = lib.create_dir(&root, "Folder").expect("folder");
+    assert!(cb_docs::in_use(&lib.move_to(&from, &inside).expect_err("held")));
+    assert!(!cb_docs::in_use(&lib.rename(&root.join("missing.md"), "free").expect_err("missing")));
+    assert_eq!(fs::read_dir(&inside).expect("list").count(), 0, "no placeholder there either");
     drop(held);
     assert!(
         !root.join("free.md").exists(),

@@ -2,7 +2,7 @@
 //! against. Any change to a prompt's bytes shows up here (and must come with a version bump, §8.1).
 
 use cb_prompts::dialogue::{self, GuideParts, OPENER_USER_TEXT, Opener};
-use cb_prompts::{analyze, annotate, critic, gloss, harvest, ledger, rephrase, seed_brief, verify};
+use cb_prompts::{analyze, annotate, critic, gloss, harvest, ledger, note, rephrase, seed_brief, verify};
 use cb_types::{
     Challenge, CritiqueIssue, DialogueMode, EntryKind, Provenance, RefineStyle, StructuredOutput,
     TurnRole,
@@ -71,6 +71,21 @@ fn analyze_split() {
         Some(&analyze::QueriesPart::schema(&queries.ctx)),
     ));
     assert_golden("analyze_split", &out);
+}
+
+#[test]
+fn note_in_one_request() {
+    let vocab = vocab();
+    let p = note::build(
+        &note::Input {
+            note: NOTE,
+            tag_vocab: &vocab,
+            must_keep: &["votes".into()],
+            style: RefineStyle::Clarify,
+        },
+        vec!["self-help".into()],
+    );
+    assert_golden("note", &render_request(&p, Some(&note::Out::schema(&p.ctx))));
 }
 
 #[test]
@@ -200,7 +215,7 @@ fn ledger() {
 fn critic() {
     let passage = "Habits shape us. Everyone knows this, so it needs no argument.";
     let plain = critic::build(passage, None);
-    let focused = critic::build(passage, Some(CritiqueIssue::Evidence));
+    let focused = critic::build(passage, Some(CritiqueIssue::Support));
     let mut out = render_request(&plain, Some(&critic::Out::schema(&plain.ctx)));
     out.push_str("\n##########\n");
     out.push_str(&render_request(&focused, None));
@@ -259,14 +274,15 @@ fn base_guide(phase: &dialogue::PhaseSpec) -> GuideParts<'_> {
 #[test]
 fn dialogue_guides() {
     let mut out = String::new();
-    // The opening turn of every model-opened mode: the synthetic user turn's sent content.
+    // The opening turn of every model-opened mode about a seed: the synthetic user turn's sent content.
     for mode in DialogueMode::ALL {
         let spec = dialogue::spec(mode);
         if spec.opener != Opener::Model {
             continue;
         }
         let g = GuideParts {
-            max_words: spec.max_words,
+            move_spec: Some(&dialogue::OPENING_MOVE),
+            max_words: spec.max_words.min(dialogue::OPENING_MAX_WORDS),
             ..base_guide(&spec.phases[0])
         };
         out.push_str(&format!(
@@ -315,6 +331,15 @@ fn dialogue_guides() {
         "===== mode switch\n{}\n",
         dialogue::render_guide(&switch)
     ));
+    let taken_up = GuideParts {
+        move_spec: Some(&dialogue::TAKE_UP_MOVE),
+        max_words: dialogue::OPENING_MAX_WORDS,
+        ..switch
+    };
+    out.push_str(&format!(
+        "===== mode switch, the AI goes first\n{}\n",
+        dialogue::render_guide(&taken_up)
+    ));
     let open = dialogue::spec(DialogueMode::Open);
     let single = GuideParts {
         max_words: open.max_words,
@@ -325,5 +350,17 @@ fn dialogue_guides() {
         dialogue::render_guide(&single)
     ));
     out.push_str(&format!("===== continue\n{}\n", dialogue::CONTINUE_GUIDE));
+    let line = "A heap that lost its name with one grain would lose it by counting, not by looking.";
+    let passage = "A heap is nothing over and above its grains.";
+    let findings = ["Ask only one question".to_owned()];
+    let against = "The author speaks of one heap, not of all heaps.";
+    out.push_str(&format!("===== lines\n{}\n{}\n", dialogue::LINES_GUIDE, dialogue::lines_schema()));
+    out.push_str(&format!("===== line\n{}\n", dialogue::line_guide(line)));
+    out.push_str(&format!("===== notes\n{}\n", dialogue::notes_guide("The word \"heap\" is vague. So is \"grain\".")));
+    for m in dialogue::objection_messages(passage, "Then no heap exists.", "Which heap do you mean?") {
+        out.push_str(&format!("===== objection, {:?}\n{}\n", m.role, m.content));
+    }
+    out.push_str(&format!("===== rewrite\n{}\n", dialogue::rewrite_guide(Some(against), &findings)));
+    out.push_str(&format!("===== rewrite, it holds\n{}\n", dialogue::rewrite_guide(None, &findings)));
     assert_golden("dialogue_guides", &out);
 }

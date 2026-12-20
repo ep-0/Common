@@ -20,7 +20,7 @@ use cb_types::{
 use futures::FutureExt as _;
 use futures::future::BoxFuture;
 
-pub const UA: &str = "CommonBook/0.0 (+https://example.invalid; desktop app; tests)";
+pub const UA: &str = "Common/0.0 (+https://example.invalid; desktop app; tests)";
 
 pub fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)

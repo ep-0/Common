@@ -47,12 +47,12 @@ fn missing_semantic_and_llm_are_renormalized_away() {
     assert_eq!(f.llm, None);
     assert!(f.lexical > 0.0);
     assert!(approx(f.rrf, 1.0), "the only candidate holds the maximum");
-    assert!(approx(f.authority, 0.8));
+    assert!(approx(f.authority, 0.6));
     assert!(approx(f.impact, 1.0));
     assert!(approx(f.access, 1.0));
     // lexical takes semantic's weight; llm's weight is renormalized away.
     let expected =
-        (0.40 * f.lexical + 0.20 * f.rrf + 0.10 * f.authority + 0.05 * f.impact + 0.05 * f.access)
+        (0.35 * f.lexical + 0.15 * f.rrf + 0.20 * f.authority + 0.05 * f.impact + 0.05 * f.access)
             / 0.80;
     assert!(
         approx(out[0].score, expected),
@@ -310,7 +310,7 @@ fn access_and_authority() {
         &RankWeights::default(),
     );
     let get = |id| out.iter().find(|r| r.resource.id == id).unwrap();
-    let expect = [(1.0, 1.0), (0.7, 1.0), (0.7, 0.0), (0.8, 1.0), (0.6, 1.0)];
+    let expect = [(1.0, 1.0), (0.75, 1.0), (0.75, 0.0), (0.6, 1.0), (0.6, 1.0)];
     for (id, (authority, access)) in ids.into_iter().zip(expect) {
         let f = &get(id).features;
         assert!(approx(f.authority, authority), "{id}: {f:?}");

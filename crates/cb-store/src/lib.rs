@@ -7,10 +7,12 @@
 //! method completes on any executor; its future is `Send`. [`CaptureJournal`] and [`DraftStore`] do blocking file
 //! I/O and return `io::Result`. Feature `test-util` adds `Store::open_temp` for dependents' tests.
 
+mod copy;
 mod db;
 mod draft;
 mod error;
 pub mod fts;
+mod import;
 mod journal;
 mod migrate;
 mod reader;
@@ -20,13 +22,16 @@ mod store;
 mod tests;
 mod writer;
 
+pub use copy::{CopiedDatabase, copy_database};
 pub use draft::DraftStore;
 pub use error::StoreError;
+pub use import::{Added, prepare_import};
 pub use journal::CaptureJournal;
+pub use migrate::refuse_newer;
 pub use repo::{
-    AppMeta, Audit, Catalog, CitationRef, Collections, DialogueMetaPatch, DialogueRecord,
-    Dialogues, Docs, Entries, Maintenance, NewDialogue, QueryLogRepo, Resources, Search,
-    SourceCacheRepo, Stages, VecOwner, VecOwnerKind, Vectors,
+    AppMeta, Audit, Catalog, CitationRef, Collections, CourseRow, DialogueMetaPatch, DialogueRecord,
+    Dialogues, Docs, Entries, FoundDoc, Lessons, ListedDoc, Maintenance, NewDialogue, QueryLogRepo, ReadingList, Resources, Search, Shared,
+    SourceCacheRepo, Stages, StoredWork, VecOwner, VecOwnerKind, Vectors,
 };
 pub use store::{Store, StoreOptions};
 
@@ -73,6 +78,8 @@ mod contract_tests {
         send(e.blocked_tags(val()));
         send(e.delete(val(), val()));
         send(e.purge_deleted_older_than(val()));
+        send(e.trashed());
+        send(e.purge(val()));
         send(e.create_from_capture(val(), val(), val(), val()));
         send(e.set_headline(val(), val()));
         send(e.same_normalized_text(val()));
@@ -111,7 +118,12 @@ mod contract_tests {
         send(d.load(val()));
         send(d.append_turn(val(), val()));
         send(d.checkpoint_turn(val(), val(), val()));
-        send(d.finish_turn(val(), val(), val(), val(), val()));
+        send(d.finish_turn(val(), val(), val(), val(), val(), val()));
+        send(d.reopen_turn(val()));
+        send(d.trash(val()));
+        send(d.restore(val()));
+        send(d.trashed());
+        send(d.purge(val()));
         send(d.supersede(val(), val(), val()));
         send(d.update_meta(val(), val()));
         send(d.save_state(val(), val(), val()));
@@ -125,6 +137,7 @@ mod contract_tests {
         send(doc.by_path(val()));
         send(doc.by_id(val()));
         send(doc.move_path(val(), val()));
+        send(doc.forget_path(val()));
         send(doc.touch_opened(val()));
         send(doc.recent(val()));
         send(doc.forget_recent(val()));

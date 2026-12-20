@@ -41,6 +41,8 @@ struct State {
     open_until: Option<Instant>,
     next_cooldown: Duration,
     last_error: Option<String>,
+    /// The source itself asked for the pause (a 429).
+    asked: bool,
 }
 
 impl Breaker {
@@ -51,6 +53,7 @@ impl Breaker {
                 open_until: None,
                 next_cooldown: BASE_COOLDOWN,
                 last_error: None,
+                asked: false,
             }),
         }
     }
@@ -84,6 +87,18 @@ impl Breaker {
         s.open_until = None;
         s.next_cooldown = BASE_COOLDOWN;
         s.last_error = None;
+        s.asked = false;
+    }
+
+    /// Closes the breaker and forgets its failures, unless the source asked for the pause. For when no source at all
+    /// answered: then the fault is most likely on this side, and the next attempt should not wait for it.
+    pub(crate) fn forget_failures(&self) {
+        let mut s = self.lock();
+        if !s.asked {
+            s.failures = 0;
+            s.open_until = None;
+            s.next_cooldown = BASE_COOLDOWN;
+        }
     }
 
     /// A request failed at `now`; returns the deadline when this failure opened the breaker.
@@ -100,6 +115,10 @@ impl Breaker {
         }
         let mut s = self.lock();
         s.last_error = Some(err.to_string());
+        if s.open_until.is_none_or(|until| now >= until) {
+            s.asked = false;
+        }
+        s.asked |= matches!(err, SourceError::RateLimited { .. });
         let half_open = s.open_until.is_some_and(|until| now >= until);
         let already_open = s.open_until.is_some_and(|until| now < until);
         s.failures = s.failures.saturating_add(1);
@@ -145,6 +164,25 @@ impl Breaker {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test(start_paused = true)]
+    async fn failures_are_forgotten_but_not_a_429() {
+        let t0 = Instant::now();
+        let b = Breaker::new();
+        for _ in 0..3 {
+            b.on_failure(&SourceError::Timeout, t0);
+        }
+        assert!(b.is_open(t0));
+        b.forget_failures();
+        assert!(!b.is_open(t0));
+        assert_eq!(b.on_failure(&SourceError::Timeout, t0), None, "counted from the start again");
+
+        let b = Breaker::new();
+        b.on_failure(&SourceError::RateLimited { retry_after: None }, t0);
+        b.on_failure(&SourceError::Timeout, t0);
+        b.forget_failures();
+        assert!(b.is_open(t0));
+    }
 
     #[tokio::test(start_paused = true)]
     async fn a_single_429_opens_for_retry_after() {

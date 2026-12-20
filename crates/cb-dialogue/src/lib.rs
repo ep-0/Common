@@ -11,11 +11,19 @@
 
 mod assemble;
 mod book;
+mod check;
 mod engine;
 mod error;
+mod lesson;
 mod lint;
+mod passes;
 mod phase;
 mod planner;
+mod progress;
+mod reply;
+mod rewind;
+mod times;
+mod writing;
 
 pub use assemble::{ContextBudget, PromptPlan, StoredTurn, assemble};
 pub use book::BookContext;
@@ -28,7 +36,7 @@ pub use planner::{MovePlan, plan_move};
 #[cfg(test)]
 mod tests {
     use cb_types::{
-        Challenge, DialogueControl, DialogueId, DialogueMode, InsightCandidate, Seed,
+        Challenge, DialogueControl, DialogueId, DialogueMode, InsightCandidate, JobId, Seed,
         StartDialogue, TurnId, TurnOptions,
     };
 
@@ -51,10 +59,15 @@ mod tests {
         assert_send(&e.regenerate(d, TurnOptions::default()));
         assert_send(&e.edit_and_resend(d, t, String::new(), TurnOptions::default()));
         assert_send(&e.continue_reply(d));
+        assert_send(&e.open_in_mode(d, DialogueMode::Open, TurnOptions::default()));
+        assert_send(&e.lesson_say(d, cb_types::LessonSay::Hint));
+        assert_send(&e.delete(d));
+        assert_send(&e.restore(d));
         assert_send(&e.control(d, DialogueControl::NextPhase));
-        assert_send(&e.harvest(d));
+        assert_send(&e.harvest(d, JobId::new()));
+        assert_send(&e.expected_times());
         assert_send(&e.save_insights(d, picks));
-        assert_send(&e.critique(String::new(), 0, None));
+        assert_send(&e.critique(String::new(), 0, None, JobId::new()));
     }
 
     /// Type-checks only (never called): `BookContext` futures are `'static + Send`.
@@ -106,8 +119,15 @@ mod tests {
     fn socratic_planner_and_phases_advance() {
         let spec = cb_prompts::dialogue::spec(DialogueMode::Socratic);
         let mut st = ModeState::new(DialogueMode::Socratic, Challenge::Gentle);
-        let first = plan_move(spec, &st, "", None, cb_types::LengthHint::Normal);
-        assert_eq!(first.move_id, spec.phases[0].moves.first().map(|m| m.id));
+        let plan = |st: &ModeState, said: &str, chosen: Option<&str>| {
+            plan_move(spec, st, said, chosen, cb_types::LengthHint::Normal).move_id
+        };
+        assert_eq!(plan(&st, "I am not sure what a heap is.", None), None, "the first turn needs no move");
+        st.turn = 5;
+        assert_eq!(plan(&st, "Persistence is not identity.", None), None, "no move nobody asked for");
+        assert_eq!(plan(&st, "I don't know.", None), Some("hint"));
+        assert_eq!(plan(&st, "Yes.", Some("counterexample")), Some("counterexample"));
+        st.turn = 0;
         for _ in 0..20 {
             let p = plan_move(
                 spec,

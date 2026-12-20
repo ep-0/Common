@@ -27,7 +27,7 @@ use std::time::Duration;
 use cb_ollama::OllamaClient;
 use cb_types::{
     Attention, CalibrationResult, CoResidencyReport, HostState, JobId, JobOwner, Lane, LaneStatus,
-    LlmAuditRecord, ModelRole, Priority, PromptRequest, StructuredOutput, Timestamp,
+    LlmAuditRecord, ModelProfile, ModelRole, Priority, PromptRequest, StructuredOutput, Timestamp,
 };
 use tokio::sync::{oneshot, watch};
 use tokio::time::Instant;
@@ -40,6 +40,7 @@ use crate::job::{EmbedKind, GenEvent, GenRequest, JobHandle, Validated};
 use crate::profiles::{LanePolicy, ModelProfiles};
 use crate::seams::{Asker, ModelUseSink};
 use events::{EVENT_CAPACITY, EventTx};
+use ladder::Listener;
 use state::{Inner, Job, JobOpts, Signals, State};
 
 /// Live health of one lane's model, from `/api/ps` (polled every 5 s only while a lane is busy) and lane throughput.
@@ -110,6 +111,7 @@ impl Scheduler {
             rt: rt.clone(),
             audit,
             host: host.clone(),
+            choosing: std::sync::atomic::AtomicBool::new(false),
             maint: tokio::sync::Mutex::new(()),
             free_ram: Mutex::new(None),
             prewarming: Mutex::new(std::collections::HashSet::new()),
@@ -156,8 +158,36 @@ impl Scheduler {
         on_text: Box<dyn Fn(&str) + Send + Sync>,
     ) -> Result<Validated<T>, LlmError> {
         self.inner
-            .structured(p, priority, models, owner, Some((field, on_text)))
+            .structured(p, priority, models, owner, Some(Listener::Field(field, on_text)))
             .await
+    }
+
+    /// Like [`Scheduler::structured`], and tells `on` of everything that happens on the way, also when a call is made
+    /// again: so that one can show that the model is at work.
+    pub async fn structured_watched<T: StructuredOutput>(
+        &self,
+        p: PromptRequest,
+        priority: Priority,
+        models: Vec<ModelRole>,
+        owner: JobOwner,
+        on: Box<dyn Fn(&GenEvent) + Send + Sync>,
+    ) -> Result<Validated<T>, LlmError> {
+        self.inner
+            .structured(p, priority, models, owner, Some(Listener::Events(on)))
+            .await
+    }
+
+    /// What a chat role would really run now: the model that was chosen for this PC and the context it is loaded with,
+    /// which need not be what the settings say. `None` for a deeper model nobody has set up, and for embeddings.
+    #[must_use]
+    pub fn profile(&self, role: ModelRole) -> Option<ModelProfile> {
+        let st = self.inner.state();
+        match role {
+            ModelRole::Primary => Some(st.profiles.primary.clone()),
+            ModelRole::Fast => Some(st.profiles.fast.clone()),
+            ModelRole::Deep => st.profiles.deep.clone(),
+            ModelRole::Embedding => None,
+        }
     }
 
     /// Embed lane only (R5: up to 32 texts or a 50 ms window per call). Never serialized behind the 4B.
@@ -247,6 +277,19 @@ impl Scheduler {
         self.inner.update_profiles(p, policy).await;
     }
 
+    /// Keeps work queued until [`Self::models_chosen`], also when Ollama is there: the profiles may name a model that
+    /// is not on this PC.
+    pub fn wait_for_models(&self) {
+        self.inner.choosing.store(true, std::sync::atomic::Ordering::Release);
+    }
+
+    /// The profiles are the ones to work with.
+    pub fn models_chosen(&self) {
+        if self.inner.choosing.swap(false, std::sync::atomic::Ordering::AcqRel) {
+            self.inner.signals.wake.notify_one();
+        }
+    }
+
     /// Cancels everything and refuses new work (`LlmError::ShuttingDown`).
     pub async fn shutdown(&self) {
         self.inner.shutdown().await;
@@ -256,6 +299,13 @@ impl Scheduler {
     /// `per_model` each; foreign models are never touched. Returns the names actually unloaded.
     pub async fn release_models(&self, per_model: Duration) -> Vec<String> {
         self.inner.release_models(per_model).await
+    }
+
+    /// Additive (beyond §4.7): gives the memory back while nothing needs it. With work on any lane, or a model on its
+    /// way in, it does nothing. Only models in "ours" are unloaded, as at quit; the next request loads them again.
+    /// Returns the names actually unloaded, or `None` when there was work.
+    pub async fn free_memory(&self) -> Option<Vec<String>> {
+        self.inner.free_memory().await
     }
 
     /// Additive (beyond §4.7): the free-RAM figure for the Deep RAM gate (§7.3: 12 GB free before loading, unloaded

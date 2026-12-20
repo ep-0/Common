@@ -8,6 +8,7 @@
 //! Layout (all owned by the `docs` unit):
 //! - `library`: [`Library`], [`LibraryNode`], [`ReadText`], [`TRASH_DIR`], [`DOC_EXTENSIONS`]
 //! - `encoding`: [`TextFormat`], [`detect_format`], [`encode`]
+//! - `folders`: what a folder holds, making a vanished one again
 //! - `journal`: [`RecoveryJournal`]
 //! - `external`: [`external_change`], [`content_hash`]
 //! - `error`: [`ExportError`]
@@ -19,11 +20,15 @@ mod docx_out;
 mod encoding;
 mod error;
 mod external;
+mod folders;
 mod front_matter;
 mod fsutil;
 mod journal;
 mod library;
+mod paper;
+mod relocate;
 mod rich;
+mod trash;
 
 pub mod cite;
 pub mod export;
@@ -31,5 +36,6 @@ pub mod export;
 pub use encoding::{TextFormat, detect_format, encode};
 pub use error::ExportError;
 pub use external::{content_hash, external_change};
+pub use fsutil::in_use;
 pub use journal::RecoveryJournal;
 pub use library::{DOC_EXTENSIONS, Library, LibraryNode, ReadText, TRASH_DIR};

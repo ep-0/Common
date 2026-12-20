@@ -4,25 +4,32 @@
 mod bars;
 mod element;
 pub mod layout;
+mod notes;
+mod reveal;
+mod scroll;
+mod spelling;
 pub mod toolbar;
 
 pub use bars::BarKind;
+pub use scroll::TextScroll;
+pub use spelling::Dictionary;
 pub use toolbar::{FormatCommand, ParagraphStyle, ToolbarState, formatting_toolbar};
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+use gpui_kit::component::menu::ContextMenuExt as _;
 use gpui_kit::{
     App, Bounds, ClipboardItem, Context, EntityInputHandler, EventEmitter, FocusHandle, Focusable, InteractiveElement as _,
-    IntoElement, KeyBinding, ParentElement as _, Pixels, Point, Render, Styled as _, Subscription, Task, UTF16Selection,
-    Window, actions, div, point, px, size,
+    IntoElement, KeyBinding, ParentElement as _, Pixels, Point, Render, Role, ScrollEvent, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Subscription, Task, UTF16Selection, Window, actions, div, point, px, size,
 };
 
-use cb_richtext::{Affinity, BlockId, BlockKind, EditIntent, Editor, Marks, Position, Selection, edit::ListChoice};
-use layout::{BlockLayout, Palette, Typography, estimate_height, layout_block_with};
+use cb_richtext::{Affinity, BlockId, BlockKind, EditIntent, Editor, FindOptions, Marks, Position, Selection, edit::ListChoice};
+use layout::{BlockLayout, Palette, Typography, estimate_height, layout_shown};
 
 pub const CONTEXT: &str = "RichText";
 
@@ -34,7 +41,8 @@ actions!(
         ToggleBold, ToggleItalic, ToggleUnderline, ToggleStrikethrough, StyleNormal, StyleTitle, StyleHeading1,
         StyleHeading2, StyleHeading3, BulletedList, NumberedList, Checklist, Undo, Redo, ZoomIn, ZoomOut, ZoomReset,
         CopySelection, CutSelection, PasteClipboard, PastePlainText, PasteAsMarkdown, ToggleQuote, EditLink,
-        ToggleChecked, Find, FindNext, FindPrevious, CloseBar, MoveDocStart, MoveDocEnd
+        ToggleChecked, Find, FindNext, FindPrevious, Replace, ReplaceAll, CloseBar, MoveDocStart, MoveDocEnd,
+        InsertFootnote
     ]
 );
 
@@ -88,22 +96,28 @@ pub fn keymap() -> Vec<KeyBinding> {
         KeyBinding::new("ctrl-=", ZoomIn, c),
         KeyBinding::new("ctrl--", ZoomOut, c),
         KeyBinding::new("ctrl-0", ZoomReset, c),
-        KeyBinding::new("ctrl-c", CopySelection, c),
+        // Menus name the last of them.
         KeyBinding::new("ctrl-insert", CopySelection, c),
-        KeyBinding::new("ctrl-x", CutSelection, c),
+        KeyBinding::new("ctrl-c", CopySelection, c),
         KeyBinding::new("shift-delete", CutSelection, c),
-        KeyBinding::new("ctrl-v", PasteClipboard, c),
+        KeyBinding::new("ctrl-x", CutSelection, c),
         KeyBinding::new("shift-insert", PasteClipboard, c),
+        KeyBinding::new("ctrl-v", PasteClipboard, c),
         KeyBinding::new("ctrl-shift-v", PastePlainText, c),
         KeyBinding::new("ctrl-alt-shift-v", PasteAsMarkdown, c),
         KeyBinding::new("ctrl-shift-.", ToggleQuote, c),
         KeyBinding::new("ctrl-k", EditLink, c),
+        KeyBinding::new("ctrl-alt-f", InsertFootnote, c),
         KeyBinding::new("ctrl-f", Find, c),
+        KeyBinding::new("ctrl-h", Replace, c),
         KeyBinding::new("f3", FindNext, c),
         KeyBinding::new("shift-f3", FindPrevious, c),
         KeyBinding::new("ctrl-home", MoveDocStart, c),
         KeyBinding::new("ctrl-end", MoveDocEnd, c),
         KeyBinding::new("escape", CloseBar, Some(BAR_CONTEXT)),
+        KeyBinding::new("ctrl-f", Find, Some(BAR_CONTEXT)),
+        KeyBinding::new("ctrl-h", Replace, Some(BAR_CONTEXT)),
+        KeyBinding::new("ctrl-alt-enter", ReplaceAll, Some(BAR_CONTEXT)),
         KeyBinding::new("f3", FindNext, Some(BAR_CONTEXT)),
         KeyBinding::new("shift-f3", FindPrevious, Some(BAR_CONTEXT)),
     ]
@@ -115,8 +129,15 @@ pub enum RichTextEvent {
     /// the spell checker wait for it to end; the Margin does not re-query on it).
     Changed { composing: bool },
     SelectionChanged,
+    /// The text was scrolled by hand.
+    Scrolled,
     /// No edit for `IDLE_AFTER` since the last change (never while composing): the autosave hook.
     Idle,
+    /// A word was added to the person's dictionary, or could not be and why.
+    WordLearned(String),
+    WordNotLearned(String, String),
+    /// A word is to be left alone in this text.
+    WordIgnored(String),
 }
 
 /// A block placed in the last frame (window coordinates).
@@ -136,6 +157,16 @@ pub struct ScrollAnchor {
     pub offset: Pixels,
 }
 
+/// How the text is set, beside the colours: what a person chose for all essays.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PageLook {
+    pub font: SharedString,
+    /// Of a normal paragraph, at 100% zoom; headings and the rest go with it.
+    pub size: f32,
+    /// How wide the column is with letters of the normal size. It grows with them.
+    pub measure: f32,
+}
+
 /// State shared between the entity and its element: layout cache and last-frame geometry.
 pub struct Shared {
     pub cache: HashMap<BlockId, Rc<BlockLayout>>,
@@ -144,14 +175,22 @@ pub struct Shared {
     pub column_width: Option<Pixels>,
     pub scroll: Option<ScrollAnchor>,
     pub autoscroll: bool,
+    /// The same, with the caret in the middle.
+    pub centre: bool,
     /// Number of `shape_text` calls, for tests and the bench (cache effectiveness).
     pub shaped: usize,
+    pub numbers: notes::Numbers,
+    /// How much of the text is above the page, how much there is, and where it was asked to go by `TextScroll`.
+    pub(crate) reach: scroll::Reach,
 }
 
 impl Shared {
     pub fn layout(&mut self, b: &cb_richtext::Block, width: Pixels, t: &Typography, p: &Palette, window: &Window) -> Rc<BlockLayout> {
+        let (shown, above) = (self.numbers.shown(b), self.numbers.above(b, t));
         if let Some(l) = self.cache.get(&b.id)
             && l.matches(b, width, t.zoom)
+            && l.above == above
+            && shown.as_ref().is_none_or(|s| *s == *l.text)
         {
             return l.clone();
         }
@@ -159,7 +198,7 @@ impl Shared {
         // The stale entry stays alive until the new layout is built, so its shaped pieces are
         // still in gpui's line-layout cache; its segment ends are offered for reuse.
         let prev = self.cache.get(&b.id).filter(|l| l.zoom == t.zoom).cloned();
-        let l = Rc::new(layout_block_with(b, width, t, p, window, prev.as_deref(), true));
+        let l = Rc::new(layout_shown(b, shown, above, width, t, p, window, prev.as_deref(), true));
         self.cache.insert(b.id, l.clone());
         l
     }
@@ -186,7 +225,7 @@ impl Shared {
     pub fn height(&self, b: &cb_richtext::Block, width: Pixels, t: &Typography) -> Pixels {
         match self.cache.get(&b.id) {
             Some(l) if l.matches(b, width, t.zoom) => l.height,
-            _ => estimate_height(b, width, t),
+            _ => estimate_height(b, width, t) + self.numbers.above(b, t),
         }
     }
 }
@@ -197,6 +236,14 @@ pub struct RichTextView {
     pub shared: Rc<RefCell<Shared>>,
     pub typography: Typography,
     pub palette: Palette,
+    /// The reader's own zoom; `typography.zoom` is this times the app's text size.
+    zoom: f32,
+    /// The size of a normal paragraph, as a part of the usual one.
+    text_size: f32,
+    /// Light or dark Studio colours, once `use_studio_style` was called.
+    studio: Option<bool>,
+    /// What a screen reader calls this text.
+    pub name: SharedString,
     goal_x: Option<Pixels>,
     pub affinity: Affinity,
     /// IME composition: the block it lives in and its byte range there. Any selection change
@@ -204,9 +251,23 @@ pub struct RichTextView {
     marked: Option<(BlockId, Range<usize>)>,
     selecting: bool,
     pub read_only: bool,
+    /// What a right click offers besides cut, copy and paste while something is selected.
+    pub selection_commands: Vec<(gpui_kit::SharedString, Box<dyn gpui_kit::Action>)>,
+    /// Straight quotation marks, "--" and "..." become the proper marks while one types.
+    pub smart_punctuation: bool,
+    /// The line with the caret stays in the middle of the screen while one types and moves by keyboard.
+    pub keep_in_middle: bool,
     /// Find matches painted under the text (set by the find bar).
     pub highlights: Vec<(BlockId, Range<usize>)>,
     bar: Option<bars::Bar>,
+    spelling: Option<spelling::Spelling>,
+    /// Words the spell check leaves alone in this text.
+    ignored_words: HashSet<String>,
+    /// Where the caret was put by typing, until it is moved: that word is not finished.
+    typed_at: Option<Position>,
+    find_options: FindOptions,
+    /// The words last looked for, offered again when the find bar opens.
+    last_find: String,
     saved_version: u64,
     idle: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
@@ -253,17 +314,32 @@ impl RichTextView {
                 column_width: None,
                 scroll: None,
                 autoscroll: false,
+                centre: false,
                 shaped: 0,
+                numbers: notes::Numbers::default(),
+                reach: scroll::Reach::default(),
             })),
             typography: Typography::default(),
             palette: Palette::default(),
+            zoom: 1.0,
+            text_size: 1.0,
+            studio: None,
+            name: "Text".into(),
             goal_x: None,
             affinity: Affinity::Downstream,
             marked: None,
             selecting: false,
             read_only: false,
+            selection_commands: Vec::new(),
+            smart_punctuation: false,
+            keep_in_middle: false,
             highlights: Vec::new(),
             bar: None,
+            spelling: None,
+            ignored_words: HashSet::new(),
+            typed_at: None,
+            find_options: FindOptions::default(),
+            last_find: String::new(),
             saved_version: 0,
             idle: None,
             _subscriptions: vec![blur],
@@ -307,8 +383,9 @@ impl RichTextView {
     fn edited(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.goal_x = None;
         self.affinity = Affinity::Downstream;
-        self.shared.borrow_mut().autoscroll = true;
+        self.follow_caret();
         window.invalidate_character_coordinates();
+        self.typed_at = Some(self.editor.selection().head);
         self.refresh_find(cx);
         let composing = self.marked.is_some();
         if !composing {
@@ -416,25 +493,94 @@ impl RichTextView {
         cx.notify();
     }
 
+    /// Puts the section under `heading` before another heading, or at the end (`None`), and shows it there. The caret
+    /// and the keyboard stay where they are.
+    pub fn move_section(&mut self, heading: BlockId, before: Option<BlockId>, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        self.commit_composition();
+        let moved = !self.read_only && self.editor.move_section(heading, before, Instant::now());
+        self.show_moved(moved, heading, window, cx)
+    }
+
+    /// Moves the section under `heading` past the one before or after it.
+    pub fn shift_section(&mut self, heading: BlockId, down: bool, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        self.commit_composition();
+        let moved = !self.read_only && self.editor.shift_section(heading, down, Instant::now());
+        self.show_moved(moved, heading, window, cx)
+    }
+
+    fn show_moved(&mut self, moved: bool, heading: BlockId, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if moved {
+            self.edited(window, cx);
+            let mut sh = self.shared.borrow_mut();
+            sh.scroll = Some(ScrollAnchor { block: heading, offset: px(0.) });
+            sh.autoscroll = false;
+        }
+        moved
+    }
+
     pub fn zoom(&self) -> f32 {
-        self.typography.zoom
+        self.zoom
     }
 
     /// Document zoom, clamped to 50%..300%.
     pub fn set_zoom(&mut self, zoom: f32, cx: &mut Context<Self>) {
-        self.typography.zoom = (zoom * 10.).round().clamp(5., 30.) / 10.;
+        self.zoom = (zoom * 10.).round().clamp(5., 30.) / 10.;
+        self.follow_theme(cx);
         self.shared.borrow_mut().autoscroll = true;
         cx.notify();
+    }
+
+    /// Sets the text in another font, size or width. What is on screen stays there.
+    pub fn set_look(&mut self, look: PageLook, cx: &mut Context<Self>) {
+        let text_size = look.size / layout::BODY_SIZE;
+        let same = self.typography.body == look.font && self.text_size == text_size && self.typography.measure == look.measure;
+        if same {
+            return;
+        }
+        self.typography.body = look.font;
+        self.typography.measure = look.measure;
+        self.text_size = text_size;
+        self.shared.borrow_mut().cache.clear();
+        cx.notify();
+    }
+
+    /// How wide the column and the margins at its sides are, before the app's text size.
+    pub fn page_width(&self) -> f32 {
+        (self.typography.measure + 2. * element::MARGIN) * self.text_size * self.zoom
+    }
+
+    /// Takes the text size and the light or dark look from the app's theme (checked on every render).
+    fn follow_theme(&mut self, cx: &App) {
+        let Some(theme) = cx.try_global::<gpui_kit::component::Theme>() else {
+            self.typography.zoom = self.zoom * self.text_size;
+            return;
+        };
+        self.typography.zoom = self.zoom * self.text_size * f32::from(theme.font_size) / 16.;
+        let light = !theme.is_dark();
+        if self.studio.is_some_and(|was| was != light) {
+            self.studio = Some(light);
+            self.palette = Palette::studio(light);
+            // Laid-out text carries its colours.
+            self.shared.borrow_mut().cache.clear();
+        }
     }
 
     fn moved(&mut self, keep_goal: bool, window: &mut Window, cx: &mut Context<Self>) {
         if !keep_goal {
             self.goal_x = None;
         }
-        self.shared.borrow_mut().autoscroll = true;
+        self.typed_at = None;
+        self.follow_caret();
         window.invalidate_character_coordinates();
         cx.emit(RichTextEvent::SelectionChanged);
         cx.notify();
+    }
+
+    /// The next frame shows the line with the caret.
+    fn follow_caret(&self) {
+        let mut sh = self.shared.borrow_mut();
+        sh.autoscroll = true;
+        sh.centre = self.keep_in_middle;
     }
 
     fn layout_ix(&self, ix: usize, window: &Window) -> Option<Rc<BlockLayout>> {
@@ -499,12 +645,70 @@ impl RichTextView {
         self.moved(false, window, cx);
     }
 
+    /// The wheel of the mouse was turned over the text, or over the page it is on.
+    pub fn wheel(&mut self, e: &ScrollEvent, window: &mut Window, cx: &mut Context<Self>) {
+        self.scroll_by(-e.delta.pixel_delta(px(25.5)).y, cx);
+        // The IME candidate window follows the caret.
+        window.invalidate_character_coordinates();
+    }
+
+    /// What a scroll bar moves the text by. Whoever uses it draws this view again after it.
+    pub fn scroll_handle(&self) -> TextScroll {
+        TextScroll::new(self.shared.clone())
+    }
+
     pub fn scroll_by(&mut self, dy: Pixels, cx: &mut Context<Self>) {
         let first = self.editor.doc.blocks[0].id;
         let mut sh = self.shared.borrow_mut();
         let a = sh.scroll.unwrap_or(ScrollAnchor { block: first, offset: px(0.) });
         sh.scroll = Some(ScrollAnchor { block: a.block, offset: a.offset + dy });
         drop(sh);
+        cx.emit(RichTextEvent::Scrolled);
+        cx.notify();
+    }
+
+    /// Where someone is in the text: the caret, in bytes from the start, and how many paragraphs are scrolled away
+    /// above, with the part of the next one that is. `go_to_place` takes both, also in a window of another width.
+    pub fn place(&self) -> (usize, f32) {
+        let blocks = &self.editor.doc.blocks;
+        let head = self.editor.selection().head;
+        let before = blocks.iter().take_while(|b| b.id != head.block);
+        let caret = before.map(|b| b.inline.len() + 1).sum::<usize>() + head.offset;
+        let sh = self.shared.borrow();
+        let scrolled = sh.scroll.and_then(|a| {
+            let ix = blocks.iter().position(|b| b.id == a.block)?;
+            let width = sh.column_width.unwrap_or(px(700.));
+            let part = a.offset / sh.height(&blocks[ix], width, &self.typography).max(px(1.));
+            Some((ix as f32 + part).max(0.))
+        });
+        (caret, scrolled.unwrap_or(0.))
+    }
+
+    /// Goes to what `place` said, as near to it as the text goes now. The keyboard stays where it is.
+    pub fn go_to_place(&mut self, caret: usize, scrolled: f32, window: &mut Window, cx: &mut Context<Self>) {
+        self.commit_composition();
+        let blocks = &self.editor.doc.blocks;
+        let (mut left, last) = (caret, blocks.len() - 1);
+        let mut at = Position { block: blocks[last].id, offset: blocks[last].inline.len() };
+        for b in blocks {
+            if left <= b.inline.len() {
+                let offset = (0..=left).rev().find(|o| b.inline.text.is_char_boundary(*o)).unwrap_or(0);
+                at = Position { block: b.id, offset };
+                break;
+            }
+            left -= b.inline.len() + 1;
+        }
+        if scrolled > 0. {
+            let b = &blocks[(scrolled as usize).min(last)];
+            let mut sh = self.shared.borrow_mut();
+            let width = sh.column_width.unwrap_or(px(700.));
+            let offset = sh.height(b, width, &self.typography) * scrolled.fract();
+            sh.scroll = Some(ScrollAnchor { block: b.id, offset });
+        }
+        self.shared.borrow_mut().autoscroll = false;
+        self.editor.set_selection(Selection::caret(at));
+        window.invalidate_character_coordinates();
+        cx.emit(RichTextEvent::SelectionChanged);
         cx.notify();
     }
 
@@ -524,6 +728,8 @@ impl RichTextView {
         self.affinity = hit.2;
         self.selecting = true;
         self.moved(false, window, cx);
+        // The text does not move away under the pointer.
+        self.shared.borrow_mut().centre = false;
     }
 
     fn mouse_drag(&mut self, hit: (BlockId, usize, Affinity), window: &mut Window, cx: &mut Context<Self>) {
@@ -535,6 +741,7 @@ impl RichTextView {
         self.editor.set_selection(Selection { anchor, head: Position { block: hit.0, offset: hit.1 } });
         self.affinity = hit.2;
         self.moved(false, window, cx);
+        self.shared.borrow_mut().centre = false;
     }
 
     /// The block IME ranges are relative to: the composition's block, else the caret block.
@@ -587,11 +794,28 @@ macro_rules! simple {
     }};
 }
 
+/// The same for keys that change the text, which do nothing where it can only be read.
+macro_rules! edits {
+    ($cx:expr, $div:expr, $( $action:ty => |$this:ident, $window:ident, $c:ident| $body:expr ),* $(,)?) => {
+        simple!($cx, $div, $( $action => |$this, $window, $c| if !$this.read_only { $body } ),*)
+    };
+}
+
 impl Render for RichTextView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.follow_theme(cx);
+        self.shared.borrow_mut().numbers.count(&self.editor.doc, self.editor.version());
         let now = Instant::now;
         let bar = self.render_bar(cx);
-        let root = div().id("richtext").key_context(CONTEXT).track_focus(&self.focus).size_full();
+        let root = div()
+            .id("richtext")
+            .key_context(CONTEXT)
+            .track_focus(&self.focus)
+            .role(Role::MultilineTextInput)
+            .aria_label(self.name.clone())
+            .size_full();
+        // The whole text is only put together while a screen reader is connected.
+        let root = if window.is_a11y_active() { root.aria_value(self.editor.doc.plain_text()) } else { root };
         let root = simple!(cx, root,
             MoveLeft => |this, window, cx| { this.editor.move_left(false); this.moved(false, window, cx) },
             MoveRight => |this, window, cx| { this.editor.move_right(false); this.moved(false, window, cx) },
@@ -606,13 +830,40 @@ impl Render for RichTextView {
             MoveLineStart => |this, window, cx| this.move_line_edge(false, window, cx),
             MoveLineEnd => |this, window, cx| this.move_line_edge(true, window, cx),
             SelectAll => |this, window, cx| { this.editor.select_all(); this.moved(false, window, cx) },
+            // Tab outside a list has no meaning in the essay model, nor where the text can only be read: let it propagate.
+            Indent => |this, window, cx| if !this.read_only && this.editor.indent(now()) { this.edited(window, cx) } else { cx.propagate() },
+            Outdent => |this, window, cx| if !this.read_only && this.editor.outdent(now()) { this.edited(window, cx) } else { cx.propagate() },
+            ZoomIn => |this, window, cx| { this.set_zoom(this.zoom + 0.1, cx); this.moved(true, window, cx) },
+            ZoomOut => |this, window, cx| { this.set_zoom(this.zoom - 0.1, cx); this.moved(true, window, cx) },
+            ZoomReset => |this, window, cx| { this.set_zoom(1.0, cx); this.moved(true, window, cx) },
+            CopySelection => |this, _window, cx| { this.copy(cx); },
+            CutSelection => |this, window, cx| this.cut(window, cx),
+            PasteClipboard => |this, window, cx| this.paste(false, false, window, cx),
+            PastePlainText => |this, window, cx| this.paste(true, false, window, cx),
+            PasteAsMarkdown => |this, window, cx| this.paste(true, true, window, cx),
+            ToggleQuote => |this, window, cx| { this.command(FormatCommand::Quote, window, cx); },
+            EditLink => |this, window, cx| this.open_bar(BarKind::Link, window, cx),
+            InsertFootnote => |this, window, cx| { this.insert_footnote(window, cx); },
+            Find => |this, window, cx| this.open_bar(BarKind::Find, window, cx),
+            Replace => |this, window, cx| this.open_replace(window, cx),
+            FindNext => |this, window, cx| this.find_step(true, window, cx),
+            FindPrevious => |this, window, cx| this.find_step(false, window, cx),
+            MoveDocStart => |this, window, cx| {
+                let id = this.editor.doc.blocks[0].id;
+                this.editor.set_selection(Selection::caret(Position { block: id, offset: 0 }));
+                this.moved(false, window, cx)
+            },
+            MoveDocEnd => |this, window, cx| {
+                let p = this.end_of_text();
+                this.editor.set_selection(Selection::caret(p));
+                this.moved(false, window, cx)
+            },
+        );
+        let root = edits!(cx, root,
             Backspace => |this, window, cx| { this.editor.delete_backward(now()); this.edited(window, cx) },
             Delete => |this, window, cx| { this.editor.delete_forward(now()); this.edited(window, cx) },
             Enter => |this, window, cx| { this.editor.split_block(now()); this.edited(window, cx) },
             LineBreak => |this, window, cx| { this.editor.insert_line_break(now()); this.edited(window, cx) },
-            // Tab outside a list has no meaning in the essay model: let it propagate.
-            Indent => |this, window, cx| if this.editor.indent(now()) { this.edited(window, cx) } else { cx.propagate() },
-            Outdent => |this, window, cx| if this.editor.outdent(now()) { this.edited(window, cx) } else { cx.propagate() },
             ToggleBold => |this, window, cx| { this.editor.toggle_mark(Marks::BOLD, now()); this.edited(window, cx) },
             ToggleItalic => |this, window, cx| { this.editor.toggle_mark(Marks::ITALIC, now()); this.edited(window, cx) },
             ToggleUnderline => |this, window, cx| { this.editor.toggle_mark(Marks::UNDERLINE, now()); this.edited(window, cx) },
@@ -627,36 +878,14 @@ impl Render for RichTextView {
             Checklist => |this, window, cx| { this.editor.toggle_list(ListChoice::Checklist, now()); this.edited(window, cx) },
             Undo => |this, window, cx| { this.editor.undo(); this.edited(window, cx) },
             Redo => |this, window, cx| { this.editor.redo(); this.edited(window, cx) },
-            ZoomIn => |this, window, cx| { this.typography.zoom = (this.typography.zoom + 0.1).min(3.0); this.moved(true, window, cx) },
-            ZoomOut => |this, window, cx| { this.typography.zoom = (this.typography.zoom - 0.1).max(0.5); this.moved(true, window, cx) },
-            ZoomReset => |this, window, cx| { this.typography.zoom = 1.0; this.moved(true, window, cx) },
-            CopySelection => |this, _window, cx| { this.copy(cx); },
-            CutSelection => |this, window, cx| this.cut(window, cx),
-            PasteClipboard => |this, window, cx| this.paste(false, false, window, cx),
-            PastePlainText => |this, window, cx| this.paste(true, false, window, cx),
-            PasteAsMarkdown => |this, window, cx| this.paste(true, true, window, cx),
-            ToggleQuote => |this, window, cx| { this.command(FormatCommand::Quote, window, cx); },
-            EditLink => |this, window, cx| this.open_bar(BarKind::Link, window, cx),
             ToggleChecked => |this, window, cx| {
                 let id = this.editor.selection().head.block;
                 if this.editor.toggle_checked_at(id, now()) { this.edited(window, cx) }
             },
-            Find => |this, window, cx| this.open_bar(BarKind::Find, window, cx),
-            FindNext => |this, window, cx| this.find_step(true, window, cx),
-            FindPrevious => |this, window, cx| this.find_step(false, window, cx),
-            MoveDocStart => |this, window, cx| {
-                let id = this.editor.doc.blocks[0].id;
-                this.editor.set_selection(Selection::caret(Position { block: id, offset: 0 }));
-                this.moved(false, window, cx)
-            },
-            MoveDocEnd => |this, window, cx| {
-                let b = this.editor.doc.blocks.last().expect("a document has a block");
-                let p = Position { block: b.id, offset: if b.kind.is_atomic() { 0 } else { b.inline.len() } };
-                this.editor.set_selection(Selection::caret(p));
-                this.moved(false, window, cx)
-            },
         );
-        let root = root.child(element::DocElement { view: cx.entity() });
+        let root = root.on_action(cx.listener(Self::show_menu));
+        let view = cx.entity();
+        let root = root.child(element::DocElement { view: view.clone() }).context_menu(move |menu, _, cx| Self::menu(&view, menu, cx));
         div().relative().size_full().child(root).children(bar)
     }
 }
@@ -706,8 +935,12 @@ impl EntityInputHandler for RichTextView {
         {
             self.select_utf16(r);
         }
-        let intent = if self.editor.is_composing() { EditIntent::Composition } else { EditIntent::Typing };
-        self.editor.insert_text_with(text, intent, Instant::now());
+        let now = Instant::now();
+        match self.editor.is_composing() {
+            true => self.editor.insert_text_with(text, EditIntent::Composition, now),
+            false if self.smart_punctuation => self.editor.type_text(text, now),
+            false => self.editor.insert_text(text, now),
+        }
         self.commit_composition();
         self.edited(window, cx);
     }

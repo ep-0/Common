@@ -306,3 +306,28 @@ async fn snapshots_and_full_text_index() {
         "old text is gone"
     );
 }
+
+#[tokio::test]
+async fn only_versions_nobody_asked_for_are_thinned_out() {
+    let (s, _dir) = store();
+    let d = s.docs();
+    let doc = d.upsert(r"C:\s\essay.md".into(), "Essay".into(), 3).await.expect("doc").id;
+    for (n, why) in [(1, "auto"), (2, "save"), (3, "auto"), (4, "elsewhere"), (5, "auto")] {
+        let added = d.keep_version(doc, format!("version {n}"), why.into()).await.expect("kept");
+        assert!(added.is_some());
+    }
+    let a_month_ago = crate::db::ts(crate::db::now() - jiff::SignedDuration::from_hours(30 * 24));
+    s.write("age", move |tx| {
+        let aged = tx.execute("UPDATE doc_snapshots SET created_at = ?1", [a_month_ago]);
+        aged.map(|_| ()).map_err(crate::db::sql_err)
+    })
+    .await
+    .expect("aged");
+    d.keep_version(doc, "today".into(), "auto".into()).await.expect("kept");
+    let left: Vec<String> = d.snapshots(doc).await.expect("list").into_iter().map(|m| m.reason).collect();
+    assert_eq!(left, ["auto", "auto", "elsewhere", "save"], "the last automatic one of that day stays");
+
+    // The same text is not added again, but it is worth more once the person saves it.
+    assert_eq!(d.keep_version(doc, "today".into(), "save".into()).await.expect("there"), None);
+    assert_eq!(d.snapshots(doc).await.expect("list")[0].reason, "save");
+}

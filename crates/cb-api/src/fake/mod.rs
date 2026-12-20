@@ -12,7 +12,12 @@
 //!   entry and run) with a Notice carrying `NoticeAction::Retry`. Private entries and Offline mode send nothing:
 //!   their network stages (Provenance, Retrieve, Rank, Annotate) end `Skipped("Private")` / `Skipped("Offline")`.
 //! - Dialogue replies stream at `tokens_per_s` words per second; while one streams, send/regenerate/edit/continue
-//!   fail with `CoreError::busy()`.
+//!   fail with `CoreError::busy()`. They go through the steps of their depth: thinking, writing, and from "Think twice"
+//!   on the draft is tested and written again. `expected_times` never changes. What a message has in it changes its
+//!   reply: `[fails]` breaks off, and trying it again works; `[fails again]` is whole and breaks off when it is asked
+//!   for again; `[waits]` and `[loads]` stand in the queue or load for two seconds first; `[stalls]` sends one piece and
+//!   then nothing, until it is stopped or hurried. A changed message with `[only stored]` in it is stored and gets no
+//!   reply, as when the disk is full; the next try works.
 //! - Scripted questions are raised 2 s after start, then one a second. One offering the choices `allow` and `deny`
 //!   stands for the lifecycle gate's question (§7.4): while it is open, `refine` waits as `Waiting(ForeignModel)`
 //!   (unless `models.allow_evict_foreign` decides), and answering runs (`allow`) or fails (`deny`, with a Retry) the
@@ -33,20 +38,26 @@ use cb_types::{DialogueView, EntryDetail, HostState, LibraryNodeView, UserQuesti
 
 use crate::CoreApi;
 
+mod backup;
+mod cite;
 mod collections;
 mod core_impl;
 mod dialogue;
 mod enrich;
 mod entries;
 mod hub;
+mod lessons;
 mod library;
+mod reading;
 mod recovery;
 mod sample;
 mod sched;
 mod settings_edit;
+mod shelf;
 mod state;
 mod system;
 mod text;
+mod trash;
 
 /// What FakeCore starts with and how it behaves.
 #[derive(Clone, Debug)]
@@ -66,6 +77,10 @@ pub struct FakeScript {
     pub questions: Vec<UserQuestion>,
     /// The first n `capture()` calls fail with a retryable `CoreError` (CaptureBar tests).
     pub fail_captures: u32,
+    /// The PC is not plugged in: notes wait for their rewording.
+    pub on_battery: bool,
+    /// Ollama runs without a model the app could use.
+    pub no_models: bool,
 }
 
 /// Implements every `CoreApi` method in memory (the library is an in-memory tree; nothing touches the disk), streams

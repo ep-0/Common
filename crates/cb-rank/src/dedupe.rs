@@ -23,14 +23,14 @@ const FUZZY_TITLE_MIN: f64 = 0.93;
 /// Leading articles removed by [`title_key`] (ASCII-folded; English, French, German, Spanish, Italian, Dutch and
 /// Portuguese). "de" and "i" are left out on purpose: Latin titles ("De Anima") and English ones ("I, Robot") keep
 /// their first word.
-const ARTICLES: &[&str] = &[
+pub(crate) const ARTICLES: &[&str] = &[
     "the", "a", "an", "le", "la", "les", "l", "un", "une", "der", "die", "das", "ein", "eine",
     "el", "los", "las", "il", "lo", "gli", "uno", "una", "het", "een", "o", "os", "um", "uma",
 ];
 
 /// Name suffixes and editorial markers that are never a surname when they end a name ("King, Jr.", "Burka PhD",
 /// "Smith (ed.)").
-const NAME_SUFFIXES: &[&str] = &[
+pub(crate) const NAME_SUFFIXES: &[&str] = &[
     "jr", "sr", "ii", "iii", "iv", "phd", "md", "dphil", "esq", "ed", "eds", "trans", "tr",
 ];
 

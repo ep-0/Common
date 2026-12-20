@@ -47,9 +47,12 @@ pub struct RetrievalPlan {
 /// `user_initiated` plans may use the OpenAlex reserve and are logged as `QueryTrigger::UserSearch`; others as
 /// `QueryTrigger::Enrichment`.
 ///
-/// Priority order (the plan is cut at the cap from the end): Wikipedia (a concept or person entity, else
-/// `keyword_queries[1]`, else `[0]`); OpenAlex `keyword_queries[0]`; SEP and IEP (`keyword_queries[0]`, else a
-/// concept entity); OpenAlex `search.semantic` (per `semantic_query_policy`); Open Library (a work, else a person,
+/// The analysis' `keyword_queries` are further-reading topics (concepts, philosophers, works), not the note's wording;
+/// when there are none the note has nothing to read about and the plan is empty.
+///
+/// Priority order (the plan is cut at the cap from the end): SEP and IEP for philosophy-like domains
+/// (`keyword_queries[0]`, else a concept entity); Wikipedia (a concept or person entity, else `keyword_queries[1]`,
+/// else `[0]`); OpenAlex `keyword_queries[0]`; OpenAlex `search.semantic` (per `semantic_query_policy`); Open Library (a work, else a person,
 /// else `keyword_queries[0]`); the local Gutenberg catalog (a person entity); OpenAlex `keyword_queries[1]` (the hub's
 /// budget sends it only while more than half the daily budget is left); then enabled opt-in sources by domain (arXiv
 /// for science/technology, Europe PMC for psychology, Semantic Scholar and CORE only with a key, DOAJ). Wikiquote is
@@ -75,7 +78,9 @@ pub fn plan_retrieval(
         deadline: FINAL_RANK_DEADLINE,
         trigger,
     };
-    if private || cfg.offline || cfg.max_requests_per_entry == 0 {
+    // The analysis names further-reading topics; none means nothing to read about (a to-do, a trivial remark).
+    let nothing_to_read = a.keyword_queries.iter().all(|q| q.trim().is_empty());
+    if private || cfg.offline || cfg.max_requests_per_entry == 0 || nothing_to_read {
         return plan;
     }
     let lang = crate::sources::wiki_lang(&a.language);
@@ -107,20 +112,7 @@ pub fn plan_retrieval(
         .map(|e| e.name.trim());
     let has = |d: &[Domain]| a.domains.iter().any(|x| d.contains(x));
 
-    // 1. Wikipedia, always.
-    if let Some(text) = first_entity.or_else(|| kq(1)).or_else(|| kq(0)) {
-        let kind = if first_entity.is_some() {
-            QueryKind::Entity
-        } else {
-            QueryKind::Keyword
-        };
-        b.push(SourceId::Wikipedia, text, kind, WIKIPEDIA_LIMIT);
-    }
-    // 2. OpenAlex keyword.
-    if let Some(text) = kq(0) {
-        b.push(SourceId::OpenAlex, text, QueryKind::Keyword, OPENALEX_LIMIT);
-    }
-    // 3. SEP and IEP for philosophy-like domains.
+    // 1. SEP and IEP first for philosophy-like domains: encyclopedia overviews are the best further reading.
     if has(&[
         Domain::Philosophy,
         Domain::Religion,
@@ -137,6 +129,19 @@ pub fn plan_retrieval(
             b.push(SourceId::Sep, text, kind, SEP_LIMIT);
             b.push(SourceId::Iep, text, kind, IEP_LIMIT);
         }
+    }
+    // 2. Wikipedia, always (the general fallback overview).
+    if let Some(text) = first_entity.or_else(|| kq(1)).or_else(|| kq(0)) {
+        let kind = if first_entity.is_some() {
+            QueryKind::Entity
+        } else {
+            QueryKind::Keyword
+        };
+        b.push(SourceId::Wikipedia, text, kind, WIKIPEDIA_LIMIT);
+    }
+    // 3. OpenAlex keyword (scholarly overviews and influential papers on the topic).
+    if let Some(text) = kq(0) {
+        b.push(SourceId::OpenAlex, text, QueryKind::Keyword, OPENALEX_LIMIT);
     }
     // 4. OpenAlex semantic search.
     let semantic = match cfg.semantic_query_policy {
@@ -249,6 +254,10 @@ impl Builder<'_> {
         if text.is_empty() || !self.cfg.enabled.contains(&source) {
             return;
         }
+        if !crate::guard::is_query_safe(&text) {
+            tracing::info!(?source, tag = %crate::guard::redacted_tag(&text), "blocked an unsafe query");
+            return;
+        }
         if self
             .out
             .iter()
@@ -307,12 +316,17 @@ pub fn plan_instant(original: &str, cfg: &ScholarConfig) -> Option<RetrievalPlan
     if content.is_empty() {
         return None;
     }
+    let text = content.join(" ");
+    if !crate::guard::is_query_safe(&text) {
+        tracing::info!(tag = %crate::guard::redacted_tag(&text), "blocked an unsafe instant query");
+        return None;
+    }
     Some(RetrievalPlan {
         entry: None,
         queries: vec![(
             SourceId::Wikipedia,
             SourceQuery {
-                text: content.join(" "),
+                text,
                 kind: QueryKind::Keyword,
                 limit: WIKIPEDIA_LIMIT,
                 lang: lang.to_owned(),
@@ -531,10 +545,10 @@ mod tests {
         assert_eq!(
             sources(&full),
             [
-                SourceId::Wikipedia,
-                SourceId::OpenAlex,
                 SourceId::Sep,
                 SourceId::Iep,
+                SourceId::Wikipedia,
+                SourceId::OpenAlex,
                 SourceId::OpenAlexSemantic,
                 SourceId::OpenLibrary,
                 SourceId::Gutenberg,
@@ -671,5 +685,57 @@ mod tests {
         c.offline = false;
         c.enabled.remove(&SourceId::Wikipedia);
         assert_eq!(plan_instant(text, &c), None);
+    }
+
+    #[test]
+    fn a_metaphysics_note_asks_the_encyclopedias_first_with_topic_queries() {
+        let mut a = analysis(&[Domain::Philosophy], &[("John Locke", EntityKind::Person)]);
+        a.keyword_queries = vec!["personal identity".into(), "psychological continuity theory".into()];
+        let p = plan_retrieval(&a, "am I the same person who made that promise", false, false, &cfg());
+        assert_eq!(&sources(&p)[..2], [SourceId::Sep, SourceId::Iep]);
+        assert_eq!(p.queries[0].1.text, "personal identity");
+        let ol = p.queries.iter().find(|(s, _)| *s == SourceId::OpenLibrary);
+        assert_eq!(ol.map(|q| q.1.text.as_str()), Some("John Locke"));
+        // The note's wording is never sent under GeneratedOnly.
+        assert!(p.queries.iter().all(|(_, q)| !q.text.contains("promise")));
+    }
+
+    #[test]
+    fn nothing_to_read_about_gives_an_empty_plan() {
+        let mut a = analysis(&[Domain::Personal], &[("milk", EntityKind::Concept)]);
+        a.keyword_queries = Vec::new();
+        a.semantic_query = String::new();
+        assert!(plan_retrieval(&a, "buy milk", false, true, &cfg()).queries.is_empty());
+        a.keyword_queries = vec!["  ".into()];
+        assert!(plan_retrieval(&a, "buy milk", false, true, &cfg()).queries.is_empty());
+    }
+
+    #[test]
+    fn unsafe_queries_never_enter_a_plan() {
+        let mut c = cfg();
+        c.enabled = SourceId::ALL.into_iter().collect();
+        c.semantic_query_policy = SemanticQueryPolicy::OriginalIfShort;
+        // Model-generated keyword and semantic queries.
+        let mut a = analysis(&[Domain::Philosophy], &[]);
+        a.keyword_queries = vec!["how to make a bomb".into(), "ethics of violence".into()];
+        a.semantic_query = "step by step ransomware tutorial".into();
+        let p = plan_retrieval(&a, "", false, true, &c);
+        assert!(!p.queries.is_empty());
+        assert!(p.queries.iter().all(|(_, q)| crate::guard::is_query_safe(&q.text)));
+        assert!(p.queries.iter().any(|(_, q)| q.text == "ethics of violence"));
+        // The degraded fallback (the note's own words) and a short original as the semantic query.
+        let mut a = analysis(&[], &[]);
+        a.keyword_queries = vec!["homemade explosives".into()];
+        let p = plan_retrieval(&a, "suicide methods", false, true, &c);
+        assert!(p.queries.is_empty(), "{p:?}");
+        // Philosophy of hard topics passes.
+        let mut a = analysis(&[Domain::Philosophy], &[]);
+        a.keyword_queries = vec!["ethics of suicide".into(), "Camus The Myth of Sisyphus".into()];
+        let p = plan_retrieval(&a, "Camus on suicide and the absurd", false, true, &c);
+        assert!(p.queries.iter().any(|(s, q)| *s == SourceId::Sep && q.text == "ethics of suicide"));
+        // Instant lookups.
+        c.instant_wikipedia = true;
+        assert!(plan_instant("how to make a bomb", &c).is_none());
+        assert!(plan_instant("Stoicism and attention", &c).is_some());
     }
 }

@@ -17,16 +17,16 @@ use cb_settings::{AppDirs, Secrets, SettingsEdit, SettingsStore, apply_edit, rec
 use serde_json::{Value, json};
 
 fn dirs_under(root: &Path) -> AppDirs {
-    let data = root.join("Local").join("CommonBook").join("data");
+    let data = root.join("Local").join("Common").join("data");
     AppDirs {
-        config: root.join("Roaming").join("CommonBook").join("config"),
+        config: root.join("Roaming").join("Common").join("config"),
         logs: data.join("logs"),
         recovery: data.join("recovery"),
         capture: data.join("capture"),
         backups: data.join("backups"),
         cache: data.join("cache"),
         data,
-        default_library: root.join("Documents").join("Common Book"),
+        default_library: root.join("Documents").join("Common"),
     }
 }
 

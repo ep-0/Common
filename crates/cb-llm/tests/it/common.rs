@@ -145,6 +145,7 @@ pub fn policy() -> LanePolicy {
         single_gpu_lane: false,
         pause_cpu_lane_during_dialogue: false,
         single_model_mode: false,
+        fast_on_gpu: false,
         gpu_for_background: GpuBackgroundPolicy::Auto,
         gpu_reservation_secs: 120,
         allow_evict_foreign: None,

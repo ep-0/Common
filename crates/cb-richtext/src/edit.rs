@@ -9,7 +9,7 @@
 //! After any structural step, `Document::normalize` repairs container paths and its repairs are
 //! applied as ordinary steps of the same transaction (§3.2), so undo stays exact.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::ops::Range;
 use std::time::{Duration, Instant};
 
@@ -19,6 +19,18 @@ use std::sync::Arc;
 
 use super::inline::{Inline, Link, LinkKind, Marks, Style};
 use super::{Block, BlockId, BlockKind, Container, ContainerId, Document, HeadingMap, ListItem, ListKind, markdown};
+
+mod bibliography;
+mod find;
+mod notes;
+mod whole;
+mod sections;
+mod typing;
+
+pub use bibliography::{BIBLIOGRAPHY, Work};
+pub use find::FindOptions;
+pub use notes::Fragment;
+pub use sections::Section;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Position {
@@ -85,6 +97,8 @@ pub enum Step {
     /// Replace `removed.len()` whole blocks starting at `index` with `inserted` (snapshots), with
     /// the position map from removed to inserted blocks.
     Blocks { index: usize, removed: Vec<Block>, inserted: Vec<Block>, map: Vec<Seg> },
+    /// Another text altogether (`Editor::replace_text`), so that undo gives back the one before it, byte for byte.
+    Whole { removed: Arc<Document>, inserted: Arc<Document>, map: Vec<Seg> },
 }
 
 impl Step {
@@ -101,6 +115,7 @@ impl Step {
             Step::Blocks { index, removed, inserted, .. } => {
                 doc.blocks.splice(*index..*index + removed.len(), inserted.iter().cloned());
             }
+            Step::Whole { inserted, .. } => whole::put(doc, inserted),
         }
     }
 
@@ -115,6 +130,11 @@ impl Step {
             },
             Step::Blocks { index, removed, inserted, map } => Step::Blocks {
                 index: *index,
+                removed: inserted.clone(),
+                inserted: removed.clone(),
+                map: map.iter().map(Seg::inverted).collect(),
+            },
+            Step::Whole { removed, inserted, map } => Step::Whole {
                 removed: inserted.clone(),
                 inserted: removed.clone(),
                 map: map.iter().map(Seg::inverted).collect(),
@@ -290,6 +310,9 @@ pub struct Editor {
     journal_base: u64,
     composing: Option<u64>,
     next_group: u64,
+    /// The mark changed last while typing, and the last opening single one (`typing.rs`).
+    changed: Option<typing::Changed>,
+    opened: Option<Anchor>,
     /// Run `Document::debug_check` after every transaction (debug builds by default).
     pub check_invariants: bool,
 }
@@ -345,6 +368,8 @@ impl Editor {
             journal_base: 0,
             composing: None,
             next_group: 1,
+            changed: None,
+            opened: None,
             check_invariants: cfg!(debug_assertions),
         };
         ed.sel = Selection::caret(ed.snap(ed.sel.head));
@@ -370,6 +395,7 @@ impl Editor {
         if sel != self.sel {
             self.history.barrier();
             self.pending = None;
+            self.changed = None;
         }
         self.sel = sel;
     }
@@ -482,7 +508,7 @@ impl Editor {
     /// The paragraph containing the caret: (id, text) for "related to this paragraph" queries.
     pub fn caret_paragraph(&self) -> (BlockId, String) {
         let id = self.sel.head.block;
-        (id, self.doc.block(id).map(|b| b.inline.text.clone()).unwrap_or_default())
+        (id, self.doc.block(id).map(|b| b.inline.text.replace(crate::inline::ATOM_CHAR, "")).unwrap_or_default())
     }
 
     // ---------------------------------------------------------------- transaction plumbing
@@ -491,13 +517,19 @@ impl Editor {
         let before = self.sel;
         let mut steps = Vec::new();
         f(self, &mut steps);
+        let tended = self.tend_notes(&mut steps);
         if steps.iter().any(|s| matches!(s, Step::Blocks { .. })) {
             self.normalize_after(&mut steps);
         }
         self.sel = Selection { anchor: self.snap(self.sel.anchor), head: self.snap(self.sel.head) };
         if !steps.is_empty() {
+            // What takes a note with it is an undo step of its own.
+            let intent = if tended && intent != EditIntent::Composition { EditIntent::Other } else { intent };
             let group = if intent == EditIntent::Composition { self.composing } else { None };
             self.history.push(Transaction { steps, before, after: self.sel, intent, time: now, group });
+            if tended {
+                self.history.barrier();
+            }
         }
         if self.check_invariants {
             self.doc.debug_check();
@@ -531,6 +563,13 @@ impl Editor {
                 first_inserted: inserted.first().map(|b| b.id),
                 next: self.doc.blocks.get(index + removed.len()).map(|b| b.id),
                 prev: index.checked_sub(1).and_then(|i| self.doc.blocks.get(i)).map(|b| b.id),
+            },
+            Step::Whole { removed, inserted, map } => MapEntry::Blocks {
+                removed: removed.blocks.iter().map(|b| b.id).collect(),
+                map: map.clone(),
+                first_inserted: inserted.blocks.first().map(|b| b.id),
+                next: None,
+                prev: None,
             },
         };
         step.apply(&mut self.doc);
@@ -636,6 +675,19 @@ impl Editor {
             return;
         }
         let tail = last.inline.slice(e.offset..last.inline.len());
+        if keep_first && (first.kind.is_note() || last.kind.is_note()) {
+            // A note never joins the text, nor another note.
+            let (mut head, mut rest) = (self.touched(&first), self.touched(&last));
+            head.inline = first.inline.slice(0..s.offset);
+            rest.inline = tail;
+            let segs = vec![
+                Seg { from: first.id, lo: 0, hi: s.offset, to: first.id, at: 0 },
+                Seg { from: last.id, lo: e.offset, hi: last.inline.len(), to: last.id, at: 0 },
+            ];
+            self.replace_blocks(steps, si, ei - si + 1, vec![head, rest], segs);
+            self.sel = Selection::caret(s);
+            return;
+        }
         let (mut merged, segs, caret) = if keep_first {
             let mut m = self.touched(&first);
             let mut inl = first.inline.slice(0..s.offset);
@@ -735,14 +787,14 @@ impl Editor {
     /// Shift+Enter: a hard line break inside a paragraph.
     pub fn insert_line_break(&mut self, now: Instant) {
         let kind = self.doc.blocks[self.ix(self.sel.head.block)].kind.clone();
-        if kind != BlockKind::Paragraph {
+        if kind != BlockKind::Paragraph && !kind.is_note() {
             return self.split_block(now);
         }
         self.run(EditIntent::Other, now, |ed, steps| {
             ed.delete_selection(steps);
             let p = ed.sel.head;
             let b = &ed.doc.blocks[ed.ix(p.block)];
-            if b.kind != BlockKind::Paragraph {
+            if b.kind != BlockKind::Paragraph && !b.kind.is_note() {
                 return ed.split_here(steps, false);
             }
             let style = b.inline.typing_style(p.offset);
@@ -755,7 +807,10 @@ impl Editor {
     pub fn split_block(&mut self, now: Instant) {
         self.run(EditIntent::Other, now, |ed, steps| {
             ed.delete_selection(steps);
-            ed.split_here(steps, false);
+            match ed.note_at_caret() {
+                Some(note) => ed.leave_note(steps, &note),
+                None => ed.split_here(steps, false),
+            }
         });
     }
 
@@ -766,6 +821,12 @@ impl Editor {
         match b.kind {
             BlockKind::Code { .. } => {
                 self.text_step(steps, p.block, p.offset..p.offset, Inline::plain("\n"));
+                self.sel = Selection::caret(Position { block: p.block, offset: p.offset + 1 });
+                return;
+            }
+            BlockKind::Note(_) => {
+                let style = b.inline.typing_style(p.offset);
+                self.text_step(steps, p.block, p.offset..p.offset, Inline::styled("\n", style));
                 self.sel = Selection::caret(Position { block: p.block, offset: p.offset + 1 });
                 return;
             }
@@ -833,6 +894,9 @@ impl Editor {
     // ---------------------------------------------------------------- deleting
 
     pub fn delete_backward(&mut self, now: Instant) {
+        if self.give_back() {
+            return;
+        }
         let intent = if self.sel.is_collapsed() { EditIntent::Backspace } else { EditIntent::Other };
         self.run(intent, now, |ed, steps| {
             if !ed.sel.is_collapsed() {
@@ -850,6 +914,9 @@ impl Editor {
                 ed.text_step(steps, p.block, prev..p.offset, Inline::default());
                 ed.sel = Selection::caret(Position { block: p.block, offset: prev });
                 return;
+            }
+            if let BlockKind::Note(label) = &b.kind {
+                return ed.backspace_at_note(steps, ix, &crate::notes::note_key(label));
             }
             // At the start of a block: first remove the list bullet or quote (Word), then merge.
             if b.kind.is_textual() {
@@ -938,6 +1005,14 @@ impl Editor {
     /// does not merge with text (the caret moves instead); an empty paragraph is simply removed.
     fn join(&mut self, steps: &mut Vec<Step>, a: usize, b: usize, backward: bool) {
         let (ab, bb) = (self.doc.blocks[a].clone(), self.doc.blocks[b].clone());
+        if ab.kind.is_note() || bb.kind.is_note() {
+            // A note joins nothing. An empty paragraph after it can go.
+            if backward && bb.inline.is_empty() {
+                self.replace_blocks(steps, b, 1, vec![], vec![]);
+                self.sel = Selection::caret(Position { block: ab.id, offset: ab.inline.len() });
+            }
+            return;
+        }
         let other = if backward { &ab } else { &bb };
         if other.kind.is_atomic() {
             self.sel = Selection::caret(Position { block: other.id, offset: 0 });
@@ -1060,7 +1135,7 @@ impl Editor {
             for (id, _) in ed.selected_ranges() {
                 let ix = ed.ix(id);
                 let b = &ed.doc.blocks[ix];
-                if !b.kind.is_textual() || b.kind == kind {
+                if !b.kind.is_textual() || b.kind.is_note() || b.kind == kind {
                     continue;
                 }
                 let task = b.list_item().is_some_and(|i| i.checked.is_some());
@@ -1097,7 +1172,7 @@ impl Editor {
             })
         };
         let ids: Vec<BlockId> = self.selected_ranges().into_iter().map(|(id, _)| id).collect();
-        let textual: Vec<BlockId> = ids.iter().copied().filter(|id| self.doc.block(*id).is_some_and(|b| b.kind.is_textual())).collect();
+        let textual: Vec<BlockId> = ids.iter().copied().filter(|id| self.doc.block(*id).is_some_and(|b| b.kind.is_textual() && !b.kind.is_note())).collect();
         if textual.is_empty() {
             return;
         }
@@ -1269,7 +1344,7 @@ impl Editor {
         if new.is_empty() {
             return at;
         }
-        self.run(EditIntent::Other, now, |ed, steps| ed.insert_blocks_in(steps, at, new));
+        self.run(EditIntent::Other, now, |ed, steps| ed.insert_fragment_in(steps, at, new));
         self.history.barrier();
         self.sel.head
     }
@@ -1359,6 +1434,9 @@ impl Editor {
             return ed.paragraph_after_atomic(steps, inline);
         }
         let mut inline = inline;
+        if b.kind.is_note() {
+            inline = notes::without_marks(&inline);
+        }
         if b.kind.is_code() {
             inline = Inline::plain(&inline.source_text());
         } else if b.kind != BlockKind::Paragraph {
@@ -1545,14 +1623,17 @@ impl Editor {
 
     /// True when every block touched by the selection is inside a block quote.
     pub fn in_quote(&self) -> bool {
-        self.selected_ranges().iter().all(|(id, _)| self.doc.block(*id).is_some_and(|b| b.path.first().is_some_and(Container::is_quote)))
+        let ranges = self.selected_ranges();
+        let mut blocks = ranges.iter().filter_map(|(id, _)| self.doc.block(*id)).filter(|b| !b.kind.is_note()).peekable();
+        blocks.peek().is_some() && blocks.all(|b| b.path.first().is_some_and(Container::is_quote))
     }
 
     /// Block quote toggle (one undo step). On: the touched blocks, extended to whole top-level
     /// items so a list item is never split, move into one new quote. Off (every touched block is
     /// already quoted): the outermost quote is removed from them; `normalize` splits the rest.
     pub fn toggle_quote(&mut self, now: Instant) {
-        let ids: Vec<BlockId> = self.selected_ranges().into_iter().map(|(id, _)| id).collect();
+        let ids = self.selected_ranges().into_iter().map(|(id, _)| id);
+        let ids: Vec<BlockId> = ids.filter(|id| self.doc.block(*id).is_some_and(|b| !b.kind.is_note())).collect();
         let (Some(first), Some(last)) = (ids.first(), ids.last()) else { return };
         let n = self.doc.blocks.len();
         let (mut si, mut ei) = (self.ix(*first), self.ix(*last));
@@ -1568,6 +1649,9 @@ impl Editor {
         self.run(EditIntent::Other, now, |ed, steps| {
             let q = Container::Quote { id: ed.doc.fresh_cid() };
             for i in si..=ei {
+                if ed.doc.blocks[i].kind.is_note() {
+                    continue;
+                }
                 let q = q.clone();
                 ed.update_block(steps, i, |b| {
                     if off {
@@ -1599,7 +1683,9 @@ impl Editor {
             .map(str::trim)
             .filter(|u| !u.is_empty())
             .map(|u| Arc::new(Link { url: u.to_string(), title: String::new(), kind: LinkKind::Inline }));
-        let relink = |s: &Style| Style { link: link.clone(), ..s.clone() };
+        // Markdown has no footnote mark inside a link.
+        let is_mark = |s: &Style| s.atom.as_deref().and_then(crate::notes::mark_label).is_some();
+        let relink = |s: &Style| if is_mark(s) { s.clone() } else { Style { link: link.clone(), ..s.clone() } };
         if self.sel.is_collapsed() {
             let p = self.sel.head;
             let b = &self.doc.blocks[self.ix(p.block)];
@@ -1685,6 +1771,18 @@ impl Editor {
         if blocks.is_empty() {
             return String::new();
         }
+        // The marks bring their notes; words out of a note alone are ordinary text.
+        let marks: HashSet<String> = blocks.iter().flat_map(|b| crate::notes::marks_in(&b.inline)).map(|m| m.1).collect();
+        let label = |b: &Block| b.note_label().map(crate::notes::note_key);
+        for b in blocks.iter_mut().filter(|b| b.kind.is_note()) {
+            if label(b).is_none_or(|l| !marks.contains(&l)) {
+                b.kind = BlockKind::Paragraph;
+            }
+        }
+        let have: HashSet<String> = blocks.iter().filter_map(label).collect();
+        for b in self.doc.blocks.iter().filter(|b| label(b).is_some_and(|l| marks.contains(&l) && !have.contains(&l))) {
+            blocks.push(Block { dirty: true, src: None, ..b.clone() });
+        }
         let n = blocks.len();
         let mut doc = Document::from_parts(
             blocks,
@@ -1717,21 +1815,17 @@ impl Editor {
         if blocks.is_empty() || (blocks.len() == 1 && blocks[0].0 == BlockKind::Paragraph && blocks[0].2.is_empty()) {
             return;
         }
-        self.history.barrier();
-        if blocks.len() == 1 && blocks[0].0 == BlockKind::Paragraph && blocks[0].1.is_empty() {
-            let inline = markdown::citations_to_atoms(&blocks.remove(0).2);
-            self.run(EditIntent::Other, now, |ed, steps| {
-                ed.delete_selection(steps);
-                let at = ed.sel.head;
-                ed.insert_inline_in(steps, at, inline);
-            });
-        } else {
-            self.run(EditIntent::Other, now, |ed, steps| {
-                ed.delete_selection(steps);
-                let at = ed.sel.head;
-                ed.insert_blocks_in(steps, at, blocks);
-            });
+        for (kind, _, inline) in &mut blocks {
+            if kind.is_textual() {
+                *inline = markdown::citations_to_atoms(inline);
+            }
         }
+        self.history.barrier();
+        self.run(EditIntent::Other, now, |ed, steps| {
+            ed.delete_selection(steps);
+            let at = ed.sel.head;
+            ed.insert_fragment_in(steps, at, blocks);
+        });
         self.history.barrier();
     }
 
@@ -1744,29 +1838,6 @@ impl Editor {
         self.history.barrier();
         self.insert_text_with(text, EditIntent::Other, now);
         self.history.barrier();
-    }
-
-    /// Matches of `query` in block texts, ASCII case-insensitive, in document order. Rule and Raw
-    /// blocks are skipped. TODO(prototype): Unicode case folding, whole word, regex, replace.
-    pub fn find(&self, query: &str) -> Vec<(BlockId, Range<usize>)> {
-        let mut out = Vec::new();
-        if query.is_empty() {
-            return out;
-        }
-        let q = query.to_ascii_lowercase();
-        for b in &self.doc.blocks {
-            if b.kind.is_atomic() {
-                continue;
-            }
-            let t = b.inline.text.to_ascii_lowercase();
-            let mut from = 0;
-            while let Some(i) = t[from..].find(&q) {
-                let s = from + i;
-                out.push((b.id, s..s + q.len()));
-                from = s + q.len();
-            }
-        }
-        out
     }
 
     pub fn active_state(&self) -> ActiveState {
@@ -1787,7 +1858,7 @@ impl Editor {
             can_undo: self.history.can_undo(),
             can_redo: self.history.can_redo(),
             title_allowed: ix == self.doc.title_slot() && b.path.is_empty() && self.doc.heading_map == HeadingMap::TitleFirst,
-            headings_allowed: b.kind.is_textual() && !task,
+            headings_allowed: b.kind.is_textual() && !b.kind.is_note() && !task,
         }
     }
 }

@@ -170,7 +170,9 @@ id_blob!(
     cb_types::TurnId,
     cb_types::DocId,
     cb_types::RunId,
-    cb_types::CollectionId
+    cb_types::CollectionId,
+    cb_types::CuttingId,
+    cb_types::CourseId
 );
 
 /// The serde string of a unit enum variant (its database value).

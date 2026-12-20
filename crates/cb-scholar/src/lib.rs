@@ -18,7 +18,10 @@ use serde::{Deserialize, Serialize};
 mod breaker;
 mod budget;
 mod cache;
+pub mod guard;
 pub mod gutenberg;
+/// The further-reading link policy (lives in cb-types so the UI can re-check links without depending on cb-scholar).
+pub use cb_types::links;
 mod hub;
 mod pacer;
 pub mod parse;

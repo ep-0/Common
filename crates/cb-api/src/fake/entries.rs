@@ -9,8 +9,8 @@ use cb_types::{
     EntryDetail, EntryId, EntryKind, EntryPatch, EntryQuery, EntrySort, EntryStatus, EntrySummary,
     Facets, HeadlinePref, InsertFormat, InsertPayload, InsertTarget, NearDuplicate, OriginalText,
     Page, Placement, PlacementFilter, Provenance, RankedResource, RefinementId, RefinementKind,
-    RefinementStatus, ResourceId, SearchHit, SearchHitKind, SortDir, StageSet, Suggestion,
-    SuggestionState, SuggestionWhy, TagView, TextAuthor, Timestamp, Visibility,
+    RefinementStatus, ResourceId, SearchHit, SearchHitKind, SortDir, StageSet, StatedSource,
+    Suggestion,     SuggestionState, SuggestionWhy, TagView, TextAuthor, Timestamp, Visibility,
 };
 
 use super::state::{FakeEntry, Fx, KeyOwner, State, normalize_tag, not_found, refused};
@@ -105,10 +105,23 @@ impl State {
         if c.text.trim().is_empty() {
             return Err(refused("Nothing to keep", "The note is empty."));
         }
+        let mut c = c;
         let id = c.id;
-        let kind = c
+        let mut kind = c
             .kind_hint
             .map_or_else(|| heuristic_kind(&c.text), |(k, _)| k);
+        if let Some(q) = cb_text::quotation::read(&c.text)
+            && (kind.is_verbatim() || (q.whole && c.kind_hint.is_none()))
+            && c.author.is_none()
+            && c.work.is_none()
+        {
+            if !kind.is_verbatim() {
+                kind = EntryKind::Quote;
+            }
+            c.user_source = c.user_source.or(q.source());
+            let place = q.place_or_address();
+            (c.author, c.work, c.locator) = (q.author, q.work, place);
+        }
         let title = text::title_from(&c.text);
         let base = text::base_key(
             c.author.as_deref(),
@@ -180,6 +193,7 @@ impl State {
             stages: Vec::new(),
             origin: c.origin,
             user_source: c.user_source,
+            source: StatedSource::default(),
             placements: Vec::new(),
             headline: HeadlinePref::Auto,
             near_duplicates: Vec::new(),
@@ -420,6 +434,7 @@ impl State {
             || !p.tags_add.is_empty()
             || !p.tags_remove.is_empty()
             || p.user_source.is_some()
+            || p.source.is_some()
             || p.pinned.is_some()
             || p.archived.is_some()
             || p.private.is_some()
@@ -433,12 +448,9 @@ impl State {
         }
         for raw in &p.tags_remove {
             let want = normalize_tag(raw);
-            let model_tag = s
-                .tags
-                .iter()
-                .any(|t| normalize_tag(&t.name) == want && t.provenance == Provenance::Model);
+            let had = s.tags.len();
             s.tags.retain(|t| normalize_tag(&t.name) != want);
-            if model_tag {
+            if s.tags.len() < had {
                 e.blocked_tags.insert(want);
             }
         }
@@ -449,17 +461,22 @@ impl State {
                 continue;
             }
             e.blocked_tags.remove(&want);
-            if !s.tags.iter().any(|t| normalize_tag(&t.name) == want) {
-                s.tags.push(TagView {
+            match s.tags.iter_mut().find(|t| normalize_tag(&t.name) == want) {
+                Some(theirs) => theirs.provenance = Provenance::User,
+                None => s.tags.push(TagView {
                     name: name.to_owned(),
                     provenance: Provenance::User,
-                });
+                }),
             }
         }
         if let Some(source) = p.user_source {
             e.detail.user_source = source
                 .map(|v| v.trim().to_owned())
                 .filter(|v| !v.is_empty());
+            (e.work, e.locator) = (None, None);
+        }
+        if let Some(source) = p.source {
+            set_source(e, source);
         }
         let s = &mut e.detail.summary;
         if let Some(v) = p.pinned {
@@ -499,12 +516,31 @@ impl State {
         let auto = self.settings.enrichment.auto_enrich;
         let e = self.entry_mut(id)?;
         let version = e.original_version() + 1;
+        // What was only read off the old text goes along with the new one.
+        let old = e.original();
+        if e.detail.summary.title == text::title_from(&old) {
+            e.detail.summary.title = text::title_from(&new_text);
+        }
+        let named = |t: &str| {
+            cb_text::quotation::read(t).map(|q| {
+                let place = q.place_or_address();
+                StatedSource { author: q.author, work: q.work, place }
+            })
+        };
+        if let (Some(was), Some(now)) = (named(&old), named(&new_text))
+            && was == source_of(e)
+            && now != was
+        {
+            set_source(e, now);
+        }
         e.detail.originals.push(OriginalText {
             version,
             text: new_text,
             author: TextAuthor::User,
             created_at: Timestamp::now(),
         });
+        // Their words are what the note shows from now on.
+        e.detail.headline = HeadlinePref::Original;
         e.touch(true);
         refresh_headline(e, refined_when_ok);
         fx.emit(CoreEvent::EntryUpdated(e.detail.summary.clone()));
@@ -584,6 +620,7 @@ impl State {
                 e.detail.summary.archived = false;
                 e.touch(false);
                 fx.emit(CoreEvent::EntryUpdated(e.detail.summary.clone()));
+                fx.emit(CoreEvent::EntryRestored(id));
             }
         }
         Ok(())
@@ -729,7 +766,7 @@ impl State {
     }
 
     /// The source's stored key, assigned on its first citation (and the source saved for the entry).
-    fn resource_key(
+    pub(super) fn resource_key(
         &mut self,
         entry: EntryId,
         res: ResourceId,
@@ -835,7 +872,7 @@ impl State {
         }
     }
 
-    /// Houses the entry in `doc` (placement + folio) and takes it out of the Inbox.
+    /// Houses the entry in `doc` and takes it out of the Inbox.
     pub(super) fn record_insertion(
         &mut self,
         doc: DocId,
@@ -865,12 +902,6 @@ impl State {
                 recount(e);
                 e.touch(true);
                 fx.emit(CoreEvent::EntryUpdated(e.detail.summary.clone()));
-                let folio = self.folio_for_doc(doc, &meta.title);
-                if let Some(c) = self.collections.iter_mut().find(|c| c.id == folio)
-                    && !c.members.contains(&id)
-                {
-                    c.members.push(id);
-                }
             }
             InsertTarget::Resource { entry, resource } => {
                 let e = self.entry_mut(entry)?;
@@ -943,7 +974,7 @@ impl State {
                 });
             }
         }
-        for d in self.dialogues.values() {
+        for d in self.dialogues.values().filter(|d| d.is_listed()) {
             for t in &d.view.turns {
                 if let Some(score) = score(&text::casefold(&t.content), &terms) {
                     hits.push(SearchHit {
@@ -1009,21 +1040,28 @@ impl State {
     }
 }
 
-/// The payload for an entry target. Quotes are the original verbatim (the analysed quote span when it is an exact
-/// substring of the current original).
-fn entry_payload(e: &FakeEntry, format: InsertFormat, style: CiteStyle) -> InsertPayload {
-    let s = &e.detail.summary;
-    let key = s.cite_key.clone();
+/// The words of a quotation as the note has them.
+pub(super) fn quote_of(e: &FakeEntry) -> String {
     let original = e.original();
-    let quote = e
-        .detail
+    e.detail
         .analysis
         .as_ref()
         .filter(|a| a.original_version == e.original_version())
         .and_then(|a| a.quote.as_ref())
         .map(|q| q.text.clone())
         .filter(|q| !q.is_empty() && original.contains(q.as_str()))
-        .unwrap_or_else(|| original.trim().to_owned());
+        .or_else(|| cb_text::quotation::read(&original).map(|q| original[q.words].trim().to_owned()).filter(|q| !q.is_empty()))
+        .or_else(|| cb_text::quotation::marked(&original).map(|words| original[words].to_owned()))
+        .unwrap_or_else(|| original.trim().to_owned())
+}
+
+/// The payload for an entry target. Quotes are the original verbatim (the analysed quote span when it is an exact
+/// substring of the current original).
+fn entry_payload(e: &FakeEntry, format: InsertFormat, style: CiteStyle) -> InsertPayload {
+    let s = &e.detail.summary;
+    let key = s.cite_key.clone();
+    let original = e.original();
+    let quote = quote_of(e);
     let attribution = attribution_line(e, style);
     let (text, cite_key, footnote) = match format {
         InsertFormat::BlockQuote => {
@@ -1139,14 +1177,28 @@ fn attribution_line(e: &FakeEntry, style: CiteStyle) -> Option<String> {
 }
 
 /// Picks the headline: the refined text when the preference (or Auto with an ok rewrite) says so.
+/// Who said it, in which work and where, as far as they are known.
+pub(super) fn source_of(e: &FakeEntry) -> StatedSource {
+    StatedSource { author: e.detail.summary.author.clone(), work: e.work.clone(), place: e.locator.clone() }
+}
+
+fn set_source(e: &mut FakeEntry, source: StatedSource) {
+    let source = source.tidy();
+    e.detail.user_source =
+        cb_text::quotation::source_in_words(&source, &source_of(e), e.detail.user_source.as_deref());
+    (e.detail.attribution, e.detail.summary.attribution) = (None, None);
+    (e.detail.summary.author, e.work, e.locator) = (source.author, source.work, source.place);
+}
+
 pub(super) fn refresh_headline(e: &mut FakeEntry, refined_when_ok: bool) {
     let original = e.original();
     let version = e.original_version();
     let verbatim = e.detail.summary.kind.is_verbatim();
     let refined = match e.detail.headline {
+        _ if verbatim => None,
         HeadlinePref::Original => None,
         HeadlinePref::Refinement(rid) => refinement_text(e, rid),
-        HeadlinePref::Auto if refined_when_ok && !verbatim => e
+        HeadlinePref::Auto if refined_when_ok => e
             .detail
             .refinements
             .iter()

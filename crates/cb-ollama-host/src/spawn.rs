@@ -90,8 +90,9 @@ pub(crate) fn ensure_ollama_exe(exe: &Path) -> io::Result<()> {
         Ok(())
     } else {
         Err(io::Error::other(HostError::SpawnFailed(format!(
-            "refusing to run {}: Common Book only ever starts {OLLAMA_EXE} {SERVE_ARG}",
-            exe.display()
+            "refusing to run {}: {} only ever starts {OLLAMA_EXE} {SERVE_ARG}",
+            exe.display(),
+            cb_types::APP_NAME
         ))))
     }
 }

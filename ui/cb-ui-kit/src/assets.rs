@@ -7,7 +7,11 @@ use gpui_kit::{AssetSource, Result, SharedString};
 
 gpui_kit::assets::icon_assets!(
     pub ExtraIcons,
-    [MessagesSquare, Sparkles, X, Clock, Quote, ListOrdered, ListTodo, List, Bold, Italic, Underline, Link, Send]
+    [
+        MessagesSquare, Feather, X, Clock, Quote, ListOrdered, ListChecks, List, Bold, Italic, Underline, Strikethrough,
+        Link, TextQuote, Trash,
+        Link, TextQuote, Superscript, BookMarked,
+    ]
 );
 
 pub struct StudioAssets;

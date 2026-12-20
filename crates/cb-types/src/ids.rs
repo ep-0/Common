@@ -72,6 +72,8 @@ id!(
     DialogueId,
     /// One turn of a dialogue.
     TurnId,
+    /// The lessons for one book.
+    CourseId,
     /// A document (essay) in the library; it survives rename, move and Save As.
     DocId,
     /// A scheduled or transient job (enrichment, pull, search, ...); also the handle for `NoticeAction::Retry`.
@@ -82,6 +84,8 @@ id!(
     CollectionId,
     /// A question core asked the user (`CoreEvent::Question`).
     QuestionId,
+    /// A passage put aside with an essay.
+    CuttingId,
 );
 
 #[cfg(test)]

@@ -9,12 +9,13 @@
 pub mod edit;
 pub mod inline;
 pub mod markdown;
+pub mod notes;
 
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::sync::Arc;
 
-pub use edit::{Affinity, EditIntent, Editor, Position, Selection, Step, Transaction};
+pub use edit::{Affinity, EditIntent, Editor, FindOptions, Position, Selection, Step, Transaction};
 pub use inline::{Inline, Link, LinkKind, Marks, RefForm, Run, Style};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -37,11 +38,16 @@ pub enum BlockKind {
     Rule,
     /// Unsupported Markdown kept verbatim. Its text is the source with container prefixes removed.
     Raw,
+    /// The text of a footnote, with its label. One paragraph at the top level; any other is Raw.
+    Note(Arc<str>),
 }
 
 impl BlockKind {
     pub fn is_textual(&self) -> bool {
-        matches!(self, BlockKind::Paragraph | BlockKind::Title | BlockKind::Heading(_))
+        matches!(self, BlockKind::Paragraph | BlockKind::Title | BlockKind::Heading(_) | BlockKind::Note(_))
+    }
+    pub fn is_note(&self) -> bool {
+        matches!(self, BlockKind::Note(_))
     }
     /// Rule and Raw blocks are selected as a whole: their only caret position is offset 0 and no
     /// Text step ever targets them (I3).
@@ -405,9 +411,9 @@ impl Document {
         Some(start + count)
     }
 
-    /// Index of the first non-Raw block (where a Title may live).
+    /// Index of the first block of the text itself (where a Title may live).
     pub fn title_slot(&self) -> usize {
-        self.blocks.iter().position(|b| b.kind != BlockKind::Raw).unwrap_or(0)
+        self.blocks.iter().position(|b| b.kind != BlockKind::Raw && !b.kind.is_note()).unwrap_or(0)
     }
 
     /// Structural repairs that make every path expressible in Markdown, for the top-level runs
@@ -486,6 +492,9 @@ impl Document {
                 }
                 seen.insert(c2.id());
                 out.push(c2);
+            }
+            if kind.is_note() {
+                out.clear();
             }
             // I9: `checked` only on a Paragraph directly inside its item.
             let last = out.len().saturating_sub(1);
@@ -579,6 +588,7 @@ impl Document {
                     b.inline.runs.iter().all(|r| r.style == Style::plain()),
                     "I3: Raw text is plain source"
                 ),
+                BlockKind::Note(_) => assert!(b.path.is_empty(), "a note is in no list and no quote"),
                 BlockKind::Title | BlockKind::Heading(_) => {
                     assert!(!b.inline.text.contains('\n'), "I4: no hard breaks in headings")
                 }

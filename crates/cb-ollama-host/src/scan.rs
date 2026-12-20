@@ -439,7 +439,7 @@ mod tests {
         let _ = scan.tray_installed();
         let _ = scan.models_dir_hint();
         assert!(!process_running(
-            "certainly-not-running-commonbook-test.exe"
+            "certainly-not-running-common-test.exe"
         ));
     }
 }

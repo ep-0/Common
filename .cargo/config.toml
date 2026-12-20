@@ -2,7 +2,7 @@
 # Project contact URL compiled into the User-Agent (cb_settings::PROJECT_URL = env!("CB_PROJECT_URL")); the build fails
 # without it. PLACEHOLDER: replace with the real project page before any release or live network test, so scholarly
 # sources (Wikimedia in particular) can reach the maintainer. It must never carry an email address.
-CB_PROJECT_URL = "https://example.invalid/common-book"
+CB_PROJECT_URL = "https://example.invalid/common"
 
 [alias]
 xtask = "run --package xtask --"

@@ -125,11 +125,11 @@ pub(crate) fn problems(s: &Settings) -> Vec<Problem> {
     );
 
     if let Some(hotkey) = &s.capture.global_hotkey
-        && !is_label(hotkey, 64, false)
+        && cb_types::Shortcut::parse(hotkey).is_none()
     {
         out.add(
             "/capture/global_hotkey",
-            "must be a shortcut like win-shift-j (no spaces)",
+            "must be a shortcut like ctrl-alt-j: one key with two of ctrl, alt, shift and win",
         );
     }
 
@@ -346,7 +346,7 @@ mod tests {
 
     fn valid() -> Settings {
         Settings {
-            library_dir: PathBuf::from(r"C:\Users\me\Documents\Common Book"),
+            library_dir: PathBuf::from(r"C:\Users\me\Documents\Common"),
             ..Settings::default()
         }
     }
@@ -585,7 +585,7 @@ mod tests {
             ..ModelProfile::recommended_deep()
         });
         s.models.ollama_exe = Some(PathBuf::from(r"\\?\D:\Tools\Ollama\OLLAMA.EXE"));
-        s.library_dir = PathBuf::from(r"\\nas\home\Common Book");
+        s.library_dir = PathBuf::from(r"\\nas\home\Common");
         assert_eq!(
             problems(&s),
             vec![],

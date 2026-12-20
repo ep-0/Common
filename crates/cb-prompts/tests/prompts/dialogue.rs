@@ -143,15 +143,7 @@ fn mode_table_details() {
         .into_iter()
         .filter(|m| dialogue::spec(*m).opener == Opener::User)
         .collect();
-    assert_eq!(
-        user_opened,
-        [
-            DialogueMode::Open,
-            DialogueMode::Clarify,
-            DialogueMode::Dialectic,
-            DialogueMode::Feynman
-        ]
-    );
+    assert_eq!(user_opened, [DialogueMode::Open], "choosing any other mode begins it");
     let essay = dialogue::spec(DialogueMode::EssayCritic);
     let focus: Vec<&str> = essay.phases[0].moves.iter().map(|m| m.id).collect();
     assert_eq!(
@@ -353,7 +345,9 @@ fn opener_turn_renders() {
             );
         }
     }
-    assert!(!CONSOLIDATE_MOVE.guide.is_empty());
+    for m in [CONSOLIDATE_MOVE, dialogue::OPENING_MOVE, dialogue::TAKE_UP_MOVE] {
+        assert!(!m.guide.is_empty() && !m.guide.contains('\n') && !m.guide.contains("  "), "{m:?}");
+    }
     assert_eq!(
         dialogue::CONTINUE_GUIDE,
         "<guide>Continue exactly where you stopped. Do not repeat.</guide>"

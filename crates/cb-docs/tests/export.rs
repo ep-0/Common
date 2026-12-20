@@ -6,7 +6,7 @@ use cb_types::{
     AttributionStatus, CiteStyle, DocId, EntryDetail, EntryId, EntryKind, EntryOrigin, EntryStatus,
     EntrySummary, HeadlinePref, InsertKind, LinkKind, OriginalText, Placement, Provenance,
     QuoteAttribution, RefineStyle, Refinement, RefinementId, RefinementKind, RefinementStatus,
-    RelatedEntry, TagView, TextAuthor, Timestamp,
+    RelatedEntry, StatedSource, TagView, TextAuthor, Timestamp,
 };
 use docx_rs::{DocumentChild, ParagraphChild, RunChild};
 
@@ -406,6 +406,7 @@ fn detail(kind: EntryKind, text: &str) -> EntryDetail {
         stages: Vec::new(),
         origin: EntryOrigin::QuickCapture,
         user_source: Some("Letters, book 1".into()),
+        source: StatedSource::default(),
         placements: vec![Placement {
             doc: DocId::new(),
             doc_title: "On Fear".into(),
@@ -479,4 +480,62 @@ fn entry_markdown_keeps_the_original_verbatim() {
     let mut original_only = thought.clone();
     original_only.headline = HeadlinePref::Original;
     assert!(!entry_markdown(&original_only).contains("## Refined"));
+}
+
+#[test]
+fn the_title_goes_above_a_text_without_one() {
+    use cb_docs::export::with_title;
+    assert_eq!(with_title("Some words.", "What is *time*?"), "# What is \\*time\\*?\n\nSome words.");
+    assert_eq!(with_title("## A section\n", "On time"), "# On time\n\n## A section\n");
+    assert_eq!(with_title("# Time\n\nSome words.", "On time"), "# Time\n\nSome words.", "it has one");
+    assert_eq!(with_title("Some words.", "Untitled"), "Some words.", "nobody named it");
+}
+
+/// Underlined text, and emphasis inside a word, which the editor writes as tags.
+#[test]
+fn formatting_written_as_tags_is_kept() {
+    let md = "An <u>under*lined*</u> w<strong>or</strong>d, <script>alert(1)</script> and <u class=\"x\">this</u>.\n";
+    let page = html(md, &[], CiteStyle::Chicago);
+    assert!(page.contains("<u>under<em>lined</em></u> w<strong>or</strong>d"), "{page}");
+    assert!(!page.contains("<script>") && !page.contains("class="), "{page}");
+
+    let doc = docx_rs::read_docx(&docx(md, &[], CiteStyle::Chicago).expect("docx")).expect("re-opens");
+    let Some(DocumentChild::Paragraph(p)) = doc.document.children.first() else {
+        panic!("a paragraph");
+    };
+    let runs: Vec<(String, bool, bool, bool)> = p
+        .children
+        .iter()
+        .filter_map(|c| match c {
+            ParagraphChild::Run(r) => Some(r),
+            _ => None,
+        })
+        .map(|r| {
+            let how = &r.run_property;
+            let text = r.children.iter().map(|c| match c {
+                RunChild::Text(t) => t.text.as_str(),
+                _ => "",
+            });
+            (text.collect(), how.underline.is_some(), how.italic.is_some(), how.bold.is_some())
+        })
+        .collect();
+    let has = |text: &str, underline, italic, bold| {
+        assert!(runs.contains(&(text.to_owned(), underline, italic, bold)), "{text}: {runs:?}");
+    };
+    has("under", true, false, false);
+    has("lined", true, true, false);
+    has("or", false, false, true);
+}
+
+/// The bibliography of the essay itself takes the place of the automatic one, and the notes come last.
+#[test]
+fn an_essay_with_its_own_bibliography_gets_no_second_one() {
+    let md = "# On time\n\nShort[^1], as they say [@seneca-letters-13].\n\n## Bibliography\n\nSeneca. *Letters*.\n\n[^1]: Seneca, 13.\n";
+    let items = bib();
+    let page = html(md, &items, CiteStyle::Chicago);
+    assert_eq!(page.matches("class=\"references\"").count(), 1, "{page}");
+    assert!(!page.contains(">References<") && !page.contains("#ref-"), "{page}");
+    let (own, notes) = (page.find("Bibliography").expect("a heading"), page.find("class=\"footnotes\"").expect("notes"));
+    assert!(own < notes && page[own..notes].contains("</section>"), "{page}");
+    assert!(!markdown_with_bib(md, &items, CiteStyle::Chicago).contains("## References"));
 }

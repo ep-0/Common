@@ -20,11 +20,12 @@ use windows_sys::Win32::Security::Cryptography::{
 
 use crate::error::SettingsError;
 
-/// Mixed into every blob; changing it makes existing `secrets.bin` files unreadable.
+/// Mixed into every blob; changing it makes existing `secrets.bin` files unreadable, so it keeps the product's first
+/// name.
 const ENTROPY: &[u8] = b"CommonBook/secrets.bin/v1";
 
 /// Stored in the blob in clear text (not secret).
-const DESCRIPTION: &str = "Common Book API keys";
+const DESCRIPTION: &str = concat!(cb_types::app_name!(), " API keys");
 
 /// A byte buffer that is overwritten with zeros when dropped (best effort: the compiler is kept from eliding the
 /// writes, but copies made elsewhere, e.g. by a serializer, are not covered).

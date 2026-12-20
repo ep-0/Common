@@ -125,6 +125,24 @@ impl Stages<'_> {
             .await
     }
 
+    /// The live entries to link to related ones, newest first: `all`, or only those whose Link stage was never done.
+    pub async fn to_link(&self, all: bool) -> Result<Vec<EntryId>, StoreError> {
+        self.store
+            .read(move |conn| {
+                let mut stmt = conn
+                    .prepare_cached(
+                        "SELECT e.id FROM entries e WHERE e.deleted_at IS NULL AND (?1 OR NOT EXISTS
+                           (SELECT 1 FROM stage_status s WHERE s.entry_id = e.id AND s.stage = 'link'
+                            AND s.original_version = e.current_version AND s.state_tag = 'done'))
+                         ORDER BY e.seq DESC",
+                    )
+                    .db()?;
+                let rows = stmt.query_map([all], |r| get_id::<EntryId>(r, 0)).db()?;
+                rows.collect::<rusqlite::Result<_>>().db()
+            })
+            .await
+    }
+
     /// Stages to resume after a restart: state queued | running | waiting.
     ///
     /// Stages of trashed entries are left out; oldest first.

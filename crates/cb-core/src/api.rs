@@ -10,7 +10,7 @@ use cb_api::{CoreApi, CoreError, Pending, RecoveryRegistry, StreamHandle};
 use cb_dialogue::{DialogueEngine, DialogueError};
 use cb_docs::{Library, LibraryNode, RecoveryJournal};
 use cb_enrich::Enricher;
-use cb_llm::Scheduler;
+use cb_llm::{LlmError, Scheduler};
 use cb_ollama::OllamaClient;
 use cb_ollama_host::{HostHandle, KillSwitch};
 use cb_scholar::ScholarHub;
@@ -18,20 +18,24 @@ use cb_semantic::SemanticIndex;
 use cb_settings::{AppDirs, SettingsStore};
 use cb_store::{CaptureJournal, DraftStore, Store};
 use cb_types::{
-    Attention, CalibrationResult, Capture, CiteStyle, CiteTargetView, CollectionId, CollectionKind,
-    CollectionView, CoreEvent, CritiqueComment, CritiqueIssue, DeleteMode, DialogueControl,
-    DialogueId, DialogueQuery, DialogueSummary, DialogueView, DocId, DraftCapture, EntryDetail,
-    EntryId, EntryPatch, EntryQuery, EntrySummary, EventSink, ExportFormat, Facets, HarvestResult,
+    Attention, Bibliography, CalibrationResult, Capture, CiteStyle, CiteTargetView, CollectionId, CollectionKind,
+    CollectionView, CoreEvent, CourseId, CourseSummary, CourseView, CritiqueComment, CritiqueIssue, DeleteMode, Depth, DialogueControl,
+    DialogueId, DialogueMode, DialogueQuery, DialogueSummary, DialogueView, DocId, DraftCapture, EntryDetail,
+    EntryId, EntryKind, EntryPatch, EntryQuery, EntrySummary, EventSink, ExportFormat, Facets, FolderContents, Folio, HarvestResult,
     HeadlinePref, InsertFormat, InsertPayload, InsertTarget, InsightCandidate, JobId,
-    LibraryNodeView, LoadedInfo, MachineFacts, ModelRole, ModelStatus, OpenedDoc, Page, Priority,
+    LessonPlace, LessonRef, LessonSay, LessonsCheck, LessonsFrom, LibraryNodeView, LoadedInfo, MachineFacts, ModelRole, ModelStatus, OpenedDoc, Page, Priority,
     PullProgressView, QuestionId, RankedResource, RecentDoc, RecoveryChoice, RecoveryItem,
-    RefineStyle, ResourceId, SaveReason, SavedDoc, SearchHit, SearchHitKind, Secrets,
-    SecretsPatch, SecretsStatus, Settings, SettingsEdit, ShutdownReport, SnapshotMeta,
-    SpellConfig, Stage, StageSet, StartDialogue, Suggestion, SuggestionState, SystemStatus,
-    TextAuthor, TurnId, TurnOptions,
+    RefineStyle, Resource, ResourceId, SaveReason, SavedDoc, SearchHit, SearchHitKind, Secrets,
+    SecretsPatch, SecretsStatus, SessionState, Settings, SettingsEdit, Shelf, ShutdownReport, SnapshotMeta,
+    SpellConfig, Stage, StageSet, StartDialogue, StatedSource, Suggestion, SuggestionState, SystemStatus,
+    TextAuthor, TrashItem, TrashRef, TrashedDialogue, TurnId, TurnOptions, WorkRef,
 };
 
 use crate::adapters::{Hub, Questions};
+use crate::{essays, lessons, shelf, trash, versions};
+
+/// Why an essay can only be read.
+pub(crate) const LOSSY: &str = "Some characters could not be read; saving is disabled.";
 
 /// Error title for features the prototype does not offer yet.
 const NOT_IN_PROTOTYPE: &str = "Not available in this prototype";
@@ -47,18 +51,29 @@ impl<T, E: std::fmt::Display> Ce<T> for Result<T, E> {
     }
 }
 
-fn dlg<T>(r: Result<T, DialogueError>) -> Result<T, CoreError> {
+pub(crate) fn dlg<T>(r: Result<T, DialogueError>) -> Result<T, CoreError> {
     r.map_err(|e| match e {
         DialogueError::Busy { .. } => CoreError::busy(),
+        DialogueError::Llm(LlmError::ContextOverflow { .. }) => CoreError::new(
+            "Too long for the AI to take in",
+            "Send a shorter message, or start a new dialogue.",
+            false,
+        ),
+        DialogueError::Llm(LlmError::Unavailable(_)) | DialogueError::ModelUnavailable(_) => {
+            CoreError::new("The local AI isn't running", "See Local AI in Settings.", true)
+        }
+        DialogueError::Llm(LlmError::Invalid { .. } | LlmError::Truncated | LlmError::Ollama(_)) => {
+            CoreError::new("The AI gave no usable answer", "Try again.", true)
+        }
         other => CoreError::new("Dialogue", other.to_string(), true),
     })
 }
 
-fn not_found(what: &str) -> CoreError {
+pub(crate) fn not_found(what: &str) -> CoreError {
     CoreError::new(format!("{what} not found"), "", false)
 }
 
-fn unavailable(what: &str) -> CoreError {
+pub(crate) fn unavailable(what: &str) -> CoreError {
     CoreError::new(NOT_IN_PROTOTYPE, what, false)
 }
 
@@ -70,6 +85,8 @@ pub(crate) struct Core {
     pub(crate) events: Arc<Hub>,
     pub(crate) settings_tx: tokio::sync::watch::Sender<Settings>,
     pub(crate) settings_lock: tokio::sync::Mutex<()>,
+    /// Held while the note of the day is chosen.
+    pub(crate) earlier: tokio::sync::Mutex<()>,
     pub(crate) settings_store: SettingsStore,
     pub(crate) secrets: Mutex<Secrets>,
     pub(crate) client: OllamaClient,
@@ -80,6 +97,20 @@ pub(crate) struct Core {
     pub(crate) enricher: Enricher,
     pub(crate) dialogue: DialogueEngine,
     pub(crate) library: Library,
+    /// The folders essays were left in when they were kept elsewhere from then on (`essays_folder`).
+    pub(crate) former: std::sync::OnceLock<Vec<Library>>,
+    pub(crate) gone_notes: crate::used::GoneNotes,
+    pub(crate) fit: crate::fit::Fit,
+    /// Held while an essay's file is written or moved. A save that looked the path up before a rename would otherwise
+    /// write the old file again, and the list would have the essay twice.
+    pub(crate) doc_files: tokio::sync::Mutex<()>,
+    /// Essays are read and written in the order it was asked for.
+    pub(crate) essay_line: crate::line::Line,
+    /// The essays made by `save_new_doc`, by the id the caller made up.
+    pub(crate) new_essays: Mutex<std::collections::HashMap<DocId, DocId>>,
+    pub(crate) looking: shelf::Looking,
+    /// What the files of the opened essays had in them last.
+    pub(crate) known_files: versions::KnownFiles,
     pub(crate) journal: RecoveryJournal,
     pub(crate) capture_journal: Mutex<CaptureJournal>,
     pub(crate) drafts: DraftStore,
@@ -87,6 +118,11 @@ pub(crate) struct Core {
     pub(crate) recovery: Arc<dyn RecoveryRegistry>,
     pub(crate) kill: KillSwitch,
     pub(crate) stopped: AtomicBool,
+    pub(crate) backup: crate::backup::BackupState,
+    pub(crate) ai_used: crate::quiet::LastUse,
+    pub(crate) lessons: lessons::Lessons,
+    /// Held while notes are matched with each other ([`Core::match_notes`]).
+    pub(crate) matching: tokio::sync::Mutex<()>,
 }
 
 impl Core {
@@ -94,11 +130,34 @@ impl Core {
         self.settings_tx.borrow().clone()
     }
 
-    fn emit(&self, e: CoreEvent) {
+    pub(crate) fn emit(&self, e: CoreEvent) {
         self.events.emit(e);
     }
 
-    async fn emit_summary(&self, id: EntryId) {
+    /// Finds related notes for those that have none yet. Once the small model that matches by meaning is there, it
+    /// first reads the notes it has not seen, and then every note is matched anew. Takes a while; nothing waits for it.
+    pub(crate) async fn match_notes(&self) {
+        let _one_at_a_time = self.matching.lock().await;
+        let mut read = 0;
+        if let Some(model) = self.settings().models.embedding.map(|e| e.name)
+            && self.client.tags().await.is_ok_and(|all| all.iter().any(|m| m.name == model))
+        {
+            if let Err(e) = self.semantic.validate_dims().await {
+                tracing::warn!(%e, "could not check the size of the vectors");
+            }
+            match self.semantic.backfill(Box::new(|_, _| {})).await {
+                Ok(n) => read = n,
+                Err(e) => tracing::warn!(%e, "could not read all notes for matching them by meaning"),
+            }
+        }
+        match self.enricher.relate(read > 0).await {
+            Ok(n) if n > 0 => tracing::info!(n, read, "looked for related notes"),
+            Ok(_) => {}
+            Err(e) => tracing::warn!(%e, "could not look for related notes"),
+        }
+    }
+
+    pub(crate) async fn emit_summary(&self, id: EntryId) {
         if let Ok(Some(s)) = self.store.entries().summary(id).await {
             self.emit(CoreEvent::EntryUpdated(s));
         }
@@ -111,32 +170,13 @@ impl Core {
             .clone()
     }
 
-    async fn doc_meta(&self, doc: DocId) -> Result<cb_types::DocMeta, CoreError> {
+    pub(crate) async fn doc_meta(&self, doc: DocId) -> Result<cb_types::DocMeta, CoreError> {
         self.store
             .docs()
             .by_id(doc)
             .await
             .ce("Could not read the document list")?
             .ok_or_else(|| not_found("Document"))
-    }
-
-    /// Records path moves in the store and tells the UI, the journal and the recovery registry.
-    async fn moved(&self, from: PathBuf, to: PathBuf, trashed: bool) {
-        match self.store.docs().move_path(from, to).await {
-            Ok(moves) => {
-                for (doc, from, to) in moves {
-                    self.recovery.moved(doc, to.clone());
-                    let _ = self.journal.moved(doc, &to);
-                    self.emit(CoreEvent::DocMoved {
-                        doc,
-                        from,
-                        to,
-                        trashed,
-                    });
-                }
-            }
-            Err(e) => tracing::warn!(%e, "could not record a path move"),
-        }
     }
 }
 
@@ -161,14 +201,86 @@ pub(crate) fn title_from(text: &str) -> String {
     t
 }
 
-fn word_count(text: &str) -> u32 {
-    u32::try_from(text.split_whitespace().count()).unwrap_or(u32::MAX)
+/// What can be told about a note without the AI: its kind and a first title, and for a quotation who said it and
+/// where, which goes into the empty fields of `cap`. The text is left as it is.
+pub(crate) fn take_in(cap: &mut Capture) -> (EntryKind, String) {
+    let guess = cb_text::capture::heuristic_kind(&cap.text);
+    let chosen = cap.kind_hint.map(|(k, _)| k);
+    let quotation = cb_text::quotation::read(&cap.text)
+        .filter(|q| chosen.map_or(q.whole || guess.is_verbatim(), EntryKind::is_verbatim));
+    let Some(q) = quotation else {
+        return (chosen.unwrap_or(guess), title_from(cap.text.trim_start().trim_start_matches('\u{201C}')));
+    };
+    let (source, place) = (q.source(), q.place_or_address());
+    if cap.author.is_none() && cap.work.is_none() {
+        (cap.author, cap.work, cap.locator) = (q.author, q.work, place);
+        if cap.user_source.is_none() {
+            cap.user_source = source;
+        }
+    }
+    let kind = chosen.unwrap_or(if guess.is_verbatim() { guess } else { EntryKind::Quote });
+    let title = if q.whole || q.address.is_some() { title_from(&cap.text[q.words]) } else { title_from(&cap.text) };
+    (kind, title)
 }
 
-fn doc_title(p: &Path) -> String {
-    p.file_stem()
-        .map(|s| s.to_string_lossy().into_owned())
-        .unwrap_or_default()
+/// A first title for `text`, and the source that stands in it.
+fn read_off(text: &str) -> (String, Option<StatedSource>) {
+    let Some(q) = cb_text::quotation::read(text) else { return (title_from(text), None) };
+    let place = q.place_or_address();
+    let title = if q.whole || q.address.is_some() { title_from(&text[q.words]) } else { title_from(text) };
+    (title, Some(StatedSource { author: q.author, work: q.work, place }))
+}
+
+#[cfg(test)]
+mod take_in_tests {
+    use super::*;
+
+    #[test]
+    fn the_source_of_a_quotation_is_filled_in_and_nothing_they_gave_is_changed() {
+        let note = |text: &str| Capture {
+            id: EntryId::new(),
+            text: text.into(),
+            origin: cb_types::EntryOrigin::QuickCapture,
+            kind_hint: None,
+            author: None,
+            work: None,
+            locator: None,
+            user_source: None,
+            tags: vec![],
+            private: false,
+            enrich: true,
+            context: None,
+        };
+        let text = "We suffer more often in imagination than in reality.\n\u{2014} Seneca, *Letters*, 13";
+        let mut cap = note(text);
+        let (kind, title) = take_in(&mut cap);
+        assert_eq!((kind, cap.text.as_str()), (EntryKind::Quote, text));
+        assert_eq!(title, "We suffer more often in imagination than in reality.");
+        let source = (cap.author.as_deref(), cap.work.as_deref(), cap.locator.as_deref());
+        assert_eq!(source, (Some("Seneca"), Some("Letters"), Some("13")));
+
+        let mut cap = note(text);
+        cap.author = Some("Lucilius".into());
+        take_in(&mut cap);
+        assert_eq!((cap.author.as_deref(), cap.work), (Some("Lucilius"), None));
+
+        // A passage from a web page, with a thought below it.
+        let page = "https://plato.stanford.edu/entries/identity-personal/";
+        let mut cap = note(&format!("\u{201C}What does it take to persist?\u{201D}\n\u{2014} Personal Identity, {page}\n\nOr nothing?"));
+        cap.kind_hint = Some((EntryKind::Excerpt, cb_types::Provenance::Heuristic));
+        assert_eq!(take_in(&mut cap), (EntryKind::Excerpt, "What does it take to persist?".into()));
+        assert_eq!((cap.author, cap.work.as_deref()), (None, Some("Personal Identity")));
+        assert_eq!(cap.locator.as_deref(), Some(page), "or the address would go when the note is edited");
+        assert_eq!(cap.user_source, Some(format!("Personal Identity, {page}")));
+
+        let mut cap = note("Identity is not what matters in survival (Parfit, Reasons and Persons)");
+        assert!(!take_in(&mut cap).0.is_verbatim());
+        assert_eq!(cap.author, None);
+    }
+}
+
+pub(crate) fn word_count(text: &str) -> u32 {
+    u32::try_from(text.split_whitespace().count()).unwrap_or(u32::MAX)
 }
 
 fn is_markdown(p: &Path) -> bool {
@@ -233,6 +345,28 @@ impl CoreImpl {
         pending
     }
 
+    /// The same for work that ends when nobody waits for it any more: the model is let go at once.
+    fn go_while_wanted<T, F, Fut>(&self, f: F) -> Pending<T>
+    where
+        T: Send + 'static,
+        F: FnOnce(Arc<Core>) -> Fut,
+        Fut: Future<Output = Result<T, CoreError>> + Send + 'static,
+    {
+        if self.0.stopped.load(Ordering::Acquire) {
+            return Pending::ready(Err(CoreError::core_stopped()));
+        }
+        let (mut res, pending) = Pending::channel();
+        let fut = f(Arc::clone(&self.0));
+        self.0.rt.spawn(async move {
+            let r = tokio::select! {
+                r = cb_api::guard::guarded(fut) => r.unwrap_or_else(|m| Err(CoreError::internal(m))),
+                () = res.canceled() => return,
+            };
+            res.resolve(r);
+        });
+        pending
+    }
+
     /// A stream that yields one error item: for features the prototype lacks.
     fn unavailable_stream(what: &str) -> StreamHandle<PullProgressView> {
         let (tx, rx) = async_channel::bounded(1);
@@ -257,13 +391,9 @@ impl CoreApi for CoreImpl {
 
     // ---- capture and entries ----
 
-    fn capture(&self, cap: Capture) -> Pending<EntrySummary> {
+    fn capture(&self, mut cap: Capture) -> Pending<EntrySummary> {
         self.go(move |c| async move {
-            let kind = cap
-                .kind_hint
-                .map(|(k, _)| k)
-                .unwrap_or_else(|| cb_text::capture::heuristic_kind(&cap.text));
-            let title = title_from(&cap.text);
+            let (kind, title) = take_in(&mut cap);
             let seq = c
                 .capture_journal
                 .lock()
@@ -323,11 +453,11 @@ impl CoreApi for CoreImpl {
 
     fn entry_detail(&self, id: EntryId) -> Pending<Option<EntryDetail>> {
         self.go(move |c| async move {
-            c.store
-                .entries()
-                .detail(id)
-                .await
-                .ce("Could not read the entry")
+            let detail = c.store.entries().detail(id).await.ce("Could not read the entry")?;
+            Ok(match detail {
+                Some(d) => Some(crate::used::without_deleted(&c, d).await),
+                None => None,
+            })
         })
     }
 
@@ -343,12 +473,21 @@ impl CoreApi for CoreImpl {
 
     fn edit_original(&self, id: EntryId, text: String) -> Pending<u32> {
         self.go(move |c| async move {
+            let before = c.store.entries().detail(id).await.ce("Could not read the entry")?;
+            let (title, source) = read_off(&text);
             let v = c
                 .store
                 .entries()
                 .add_original(id, text, TextAuthor::User)
                 .await
                 .ce("Could not save the edit")?;
+            // A source that was read off the old text follows the new one; what the person gave by hand stays, also when
+            // it is written at this moment, so the store compares the two.
+            let read_before = before.and_then(|d| read_off(&d.originals.iter().max_by_key(|o| o.version)?.text).1);
+            let source = read_before.zip(source).filter(|(old, now)| old != now);
+            if let Err(e) = c.store.entries().follow_text(id, title, source).await {
+                tracing::warn!(error = %e, "the title and the source of an edited note are the old ones");
+            }
             c.emit_summary(id).await;
             if c.settings().enrichment.auto_enrich {
                 c.enricher.rerun(
@@ -375,6 +514,12 @@ impl CoreApi for CoreImpl {
 
     fn refine(&self, id: EntryId, style: RefineStyle) -> Pending<()> {
         self.go(move |c| async move {
+            // Asked for, so it is to be seen: an edited note shows the person's own words until then.
+            c.store
+                .entries()
+                .set_headline(id, HeadlinePref::Auto)
+                .await
+                .ce("Could not update the entry")?;
             c.enricher.refine(id, style);
             Ok(())
         })
@@ -382,6 +527,7 @@ impl CoreApi for CoreImpl {
 
     fn patch_entry(&self, id: EntryId, p: EntryPatch) -> Pending<EntrySummary> {
         self.go(move |c| async move {
+            let private = p.private;
             let s = c
                 .store
                 .entries()
@@ -389,6 +535,19 @@ impl CoreApi for CoreImpl {
                 .await
                 .ce("Could not update the entry")?;
             c.emit(CoreEvent::EntryUpdated(s.clone()));
+            match private {
+                Some(true) => {
+                    // A search that is under way began before the note was private. The rest of the work goes on.
+                    c.enricher.cancel(id);
+                    if c.settings().enrichment.auto_enrich {
+                        c.enricher.rerun(id, StageSet(StageSet::ALL.0 & !StageSet::of(Stage::Capture).0), false);
+                    }
+                }
+                Some(false) => {
+                    c.enricher.rerun(id, StageSet::of(Stage::Retrieve).union(StageSet::of(Stage::Rank)), true);
+                }
+                None => {}
+            }
             Ok(s)
         })
     }
@@ -418,7 +577,13 @@ impl CoreApi for CoreImpl {
                 .delete(id, mode)
                 .await
                 .ce("Could not delete the entry")?;
-            c.emit(CoreEvent::EntryRemoved(id));
+            match mode {
+                DeleteMode::Restore => {
+                    c.emit_summary(id).await;
+                    c.emit(CoreEvent::EntryRestored(id));
+                }
+                DeleteMode::Archive | DeleteMode::SoftDelete => c.emit(CoreEvent::EntryRemoved(id)),
+            }
             Ok(())
         })
     }
@@ -487,9 +652,13 @@ impl CoreApi for CoreImpl {
                     job: j,
                     resources,
                     is_final,
+                    reached,
                 } = ev
                     && j == job
                 {
+                    if !reached {
+                        break; // Ending without a list is how a failed search is told (see `CoreApi`).
+                    }
                     if tx.send(resources).await.is_err() || is_final {
                         break;
                     }
@@ -531,11 +700,27 @@ impl CoreApi for CoreImpl {
                         .map(|o| o.text.clone())
                         .unwrap_or_default();
                     let author = d.summary.author.clone();
+                    // The words without the source that was typed after them, which is set apart here.
+                    let quotation = cb_text::quotation::read(&original).filter(|q| q.whole);
+                    let quoted = cb_docs::cite::quote_text(&d);
+                    let (words, source) = match &quotation {
+                        // An author they corrected since counts more than the one in the text.
+                        Some(q) if author.is_none() || author == q.author => {
+                            (&original[q.words.clone()], q.source_markdown())
+                        }
+                        Some(q) => (&original[q.words.clone()], author),
+                        // Nothing the person wrote above or below a quotation is part of it.
+                        None if d.summary.kind.is_verbatim() => (quoted.as_str(), author),
+                        None => (original.as_str(), author),
+                    };
                     payload.text = match format {
                         InsertFormat::BlockQuote => {
-                            cb_docs::cite::quote_block(&original, author.as_deref())
+                            cb_docs::cite::quote_block(words, source.as_deref())
                         }
-                        InsertFormat::InlineQuote => format!("\u{201c}{original}\u{201d}"),
+                        InsertFormat::InlineQuote => match source.filter(|_| quotation.is_some()) {
+                            Some(s) => format!("\u{201c}{words}\u{201d} ({s})"),
+                            None => format!("\u{201c}{words}\u{201d}"),
+                        },
                         InsertFormat::Link | InsertFormat::CitationKey => {
                             format!("[{}](cb://entry/{})", d.summary.title, id.0)
                         }
@@ -576,6 +761,24 @@ impl CoreApi for CoreImpl {
         })
     }
 
+    fn insert_cited(&self, target: InsertTarget, format: InsertFormat, before: Vec<String>) -> Pending<InsertPayload> {
+        self.go(move |c| async move {
+            if let Some(cited) = crate::citing::payload(&c, target, format, &before).await? {
+                return Ok(cited);
+            }
+            let style = c.settings().editor.cite_style;
+            CoreImpl(c).format_insert(target, format, style).await
+        })
+    }
+
+    fn cite_reading(&self, reading: Resource, before: Vec<String>) -> Pending<String> {
+        self.go(move |c| async move { crate::citing::reading(&c, reading, &before).await })
+    }
+
+    fn bibliography(&self, doc: DocId, text: String) -> Pending<Bibliography> {
+        self.go(move |c| async move { crate::citing::bibliography(&c, doc, &text).await })
+    }
+
     fn complete_titles(&self, prefix: String, limit: u32) -> Pending<Vec<(EntryId, String)>> {
         self.go(move |c| async move {
             let hits = c
@@ -607,11 +810,17 @@ impl CoreApi for CoreImpl {
 
     fn search_everything(&self, q: String, limit: u32) -> Pending<Vec<SearchHit>> {
         self.go(move |c| async move {
-            c.store
-                .search()
-                .everything(q, limit)
-                .await
-                .ce("Search failed")
+            let mut hits = c.store.search().everything(q, limit).await.ce("Search failed")?;
+            let mut deleted = Vec::new();
+            for hit in &hits {
+                if let SearchHitKind::Doc(d) = hit.kind
+                    && c.doc_meta(d).await.is_ok_and(|m| c.library_of(&m.path).in_trash(&m.path))
+                {
+                    deleted.push(d);
+                }
+            }
+            hits.retain(|h| !matches!(h.kind, SearchHitKind::Doc(d) if deleted.contains(&d)));
+            Ok(hits)
         })
     }
 
@@ -672,7 +881,9 @@ impl CoreApi for CoreImpl {
                 .collections()
                 .add(cid, e)
                 .await
-                .ce("Could not add to the collection")
+                .ce("Could not add to the collection")?;
+            c.emit_summary(e).await;
+            Ok(())
         })
     }
 
@@ -682,7 +893,9 @@ impl CoreApi for CoreImpl {
                 .collections()
                 .remove_entry(cid, e)
                 .await
-                .ce("Could not remove from the collection")
+                .ce("Could not remove from the collection")?;
+            c.emit_summary(e).await;
+            Ok(())
         })
     }
 
@@ -701,6 +914,12 @@ impl CoreApi for CoreImpl {
         })
     }
 
+    fn folio(&self, doc: DocId) -> Pending<Folio> {
+        self.go(move |c| async move {
+            c.store.collections().folio(doc).await.ce("Could not read the notes set aside")
+        })
+    }
+
     // ---- documents and the library ----
 
     fn library_tree(&self) -> Pending<Vec<LibraryNodeView>> {
@@ -716,61 +935,115 @@ impl CoreApi for CoreImpl {
     }
 
     fn open_doc(&self, path: PathBuf) -> Pending<OpenedDoc> {
-        self.go(move |c| async move { open_doc(&c, path).await })
+        let mut turn = self.0.essay_line.join();
+        self.go(move |c| async move {
+            turn.come().await;
+            let _files = c.doc_files.lock().await;
+            let is_new = matches!(c.store.docs().by_path(path.clone()).await, Ok(None));
+            let opened = open_doc(&c, path, None).await?;
+            if is_new && cb_types::title::is_untitled(&opened.meta.title) {
+                essays::not_ours(&c, opened.meta.id).await;
+            }
+            Ok(opened)
+        })
+    }
+
+    fn open_essay(&self, doc: DocId) -> Pending<OpenedDoc> {
+        let mut turn = self.0.essay_line.join();
+        self.go(move |c| async move {
+            turn.come().await;
+            let _files = c.doc_files.lock().await;
+            let path = essays::found(&c, doc).await?.path;
+            versions::forget(&c, doc);
+            open_doc(&c, path, None).await
+        })
     }
 
     fn new_doc(&self, dir: Option<PathBuf>, title: String) -> Pending<OpenedDoc> {
+        let mut turn = self.0.essay_line.join();
         self.go(move |c| async move {
+            turn.come().await;
+            let _files = c.doc_files.lock().await;
             let dir = dir.unwrap_or_else(|| c.library.root().to_path_buf());
             let p = c
                 .library
                 .create(&dir, &title)
                 .ce("Could not create the document")?;
-            open_doc(&c, p).await
+            essays::make_room(&c, &p).await;
+            open_doc(&c, p, Some(title)).await
         })
     }
 
-    fn create_folder(&self, parent: PathBuf, name: String) -> Pending<PathBuf> {
+    fn shelf(&self) -> Pending<Shelf> {
+        self.go(move |c| async move { shelf::look(&c).await })
+    }
+
+    fn draft_in(&self, draft: DocId, dir: PathBuf) -> Pending<()> {
+        // Asked for right before the first save, or before the folder gets another name.
+        let mut turn = self.0.essay_line.join();
         self.go(move |c| async move {
-            c.library
-                .create_dir(&parent, &name)
-                .ce("Could not create the folder")
+            turn.come().await;
+            shelf::draft_in(&c, draft, dir);
+            Ok(())
+        })
+    }
+
+    fn folder_contents(&self, dir: PathBuf) -> Pending<FolderContents> {
+        self.go(move |c| async move { shelf::contents(&c, dir).await })
+    }
+
+    fn create_folder(&self, parent: PathBuf, name: String) -> Pending<PathBuf> {
+        let mut turn = self.0.essay_line.join();
+        self.go(move |c| async move {
+            turn.come().await;
+            let _files = c.doc_files.lock().await;
+            shelf::make_folder(&c, &parent, &name)
         })
     }
 
     fn rename_path(&self, from: PathBuf, to_name: String) -> Pending<PathBuf> {
+        let mut turn = self.0.essay_line.join();
         self.go(move |c| async move {
-            let to = c.library.rename(&from, &to_name).ce("Could not rename")?;
-            c.moved(from, to.clone(), false).await;
-            Ok(to)
+            turn.come().await;
+            let _files = c.doc_files.lock().await;
+            shelf::rename(&c, from, &to_name).await
         })
     }
 
     fn move_path(&self, from: PathBuf, to_dir: PathBuf) -> Pending<PathBuf> {
+        let mut turn = self.0.essay_line.join();
         self.go(move |c| async move {
-            let to = c.library.move_to(&from, &to_dir).ce("Could not move")?;
-            c.moved(from, to.clone(), false).await;
-            Ok(to)
+            turn.come().await;
+            let _files = c.doc_files.lock().await;
+            shelf::move_to(&c, from, &to_dir).await
         })
     }
 
     fn trash_path(&self, path: PathBuf) -> Pending<PathBuf> {
+        let mut turn = self.0.essay_line.join();
         self.go(move |c| async move {
-            let to = c.library.trash(&path).ce("Could not move to the trash")?;
-            c.moved(path, to.clone(), true).await;
-            Ok(to)
+            turn.come().await;
+            let _files = c.doc_files.lock().await;
+            trash::throw_away(&c, path).await
         })
     }
 
     fn recent_docs(&self, limit: u32) -> Pending<Vec<RecentDoc>> {
         self.go(move |c| async move {
+            // What is in the trash is not listed, and does not count towards the limit.
+            let (fetch, keep) = match limit {
+                0 => (0, usize::MAX),
+                n => (u32::MAX, usize::try_from(n).unwrap_or(usize::MAX)),
+            };
             Ok(c
                 .store
                 .docs()
-                .recent(limit)
+                .recent(fetch)
                 .await
                 .ce("Could not read recent documents")?
                 .into_iter()
+                .filter(|(meta, _)| !c.library_of(&meta.path).in_trash(&meta.path))
+                .take(keep)
                 .map(|(meta, at)| RecentDoc {
                     exists: meta.path.exists(),
                     meta,
@@ -791,35 +1064,84 @@ impl CoreApi for CoreImpl {
     }
 
     fn save_doc(&self, doc: DocId, text: String, reason: SaveReason) -> Pending<SavedDoc> {
+        let mut turn = self.0.essay_line.join();
         self.go(move |c| async move {
-            let meta = c.doc_meta(doc).await?;
-            save_to(&c, doc, &meta.path, text, reason == SaveReason::Explicit).await
+            turn.come().await;
+            let _files = c.doc_files.lock().await;
+            essays::save(&c, doc, text, reason).await
+        })
+    }
+
+    fn save_new_doc(&self, draft: DocId, text: String, reason: SaveReason) -> Pending<SavedDoc> {
+        let mut turn = self.0.essay_line.join();
+        self.go(move |c| async move {
+            turn.come().await;
+            let _files = c.doc_files.lock().await;
+            essays::save_new(&c, draft, text, reason).await
+        })
+    }
+
+    fn name_after_text(&self, doc: DocId, title: String) -> Pending<()> {
+        let mut turn = self.0.essay_line.join();
+        self.go(move |c| async move {
+            turn.come().await;
+            let _files = c.doc_files.lock().await;
+            essays::name_after_text(&c, doc, &title).await
+        })
+    }
+
+    fn close_doc(&self, doc: DocId, unsaved: Option<String>, title: Option<String>) -> Pending<()> {
+        let mut turn = self.0.essay_line.join();
+        self.go(move |c| async move {
+            turn.come().await;
+            let _files = c.doc_files.lock().await;
+            essays::close(&c, doc, unsaved, title).await
         })
     }
 
     fn save_doc_as(&self, doc: DocId, text: String, dest: PathBuf) -> Pending<SavedDoc> {
+        let mut turn = self.0.essay_line.join();
         self.go(move |c| async move {
+            turn.come().await;
+            let _files = c.doc_files.lock().await;
             let meta = c.doc_meta(doc).await?;
             c.library
                 .write_atomic(&dest, &text)
                 .ce("Could not save the document")?;
-            c.moved(meta.path, dest.clone(), false).await;
-            save_to(&c, doc, &dest, text, true).await
+            essays::record(&c, meta.path, dest.clone(), None, false).await;
+            let title = essays::title_at(&dest, Some(&meta.title));
+            save_to(&c, doc, &dest, title, text, SaveReason::Explicit).await
         })
     }
 
-    fn check_external_change(&self, _doc: DocId) -> Pending<Option<String>> {
-        // TODO(prototype): compare the file with the hash of the last save (cb_docs::external_change).
-        Pending::ready(Ok(None))
+    fn text_in_file(&self, doc: DocId) -> Pending<cb_types::FileText> {
+        let mut turn = self.0.essay_line.join();
+        self.go(move |c| async move {
+            turn.come().await;
+            let _files = c.doc_files.lock().await;
+            versions::text_in_file(&c, doc).await
+        })
+    }
+
+    fn took_text(&self, doc: DocId, text: String, before: String) -> Pending<()> {
+        let mut turn = self.0.essay_line.join();
+        self.go(move |c| async move {
+            turn.come().await;
+            let _files = c.doc_files.lock().await;
+            versions::took(&c, doc, text, before).await
+        })
     }
 
     fn record_insertion(&self, doc: DocId, payload: InsertPayload) -> Pending<()> {
         self.go(move |c| async move {
+            let (InsertTarget::Entry(entry) | InsertTarget::Resource { entry, .. }) = payload.target;
             c.store
                 .docs()
                 .record_citation(doc, payload)
                 .await
-                .ce("Could not record the insertion")
+                .ce("Could not record the insertion")?;
+            c.emit_summary(entry).await;
+            Ok(())
         })
     }
 
@@ -829,39 +1151,12 @@ impl CoreApi for CoreImpl {
         text: String,
         fmt: ExportFormat,
         dest: PathBuf,
-    ) -> Pending<()> {
-        self.go(move |c| async move {
-            let meta = c.doc_meta(doc).await?;
-            let style = c.settings().editor.cite_style;
-            // TODO(prototype): the bibliography from the document's citations.
-            let bytes: Vec<u8> = match fmt {
-                ExportFormat::Markdown => {
-                    cb_docs::export::markdown_with_bib(&text, &[], style).into_bytes()
-                }
-                ExportFormat::Html => {
-                    cb_docs::export::html_page(&text, &[], style, &meta.title).into_bytes()
-                }
-                ExportFormat::Docx => {
-                    cb_docs::export::docx(&text, &[], style).ce("Could not export")?
-                }
-                #[expect(unreachable_patterns, reason = "future formats")]
-                _ => return Err(unavailable("this export format")),
-            };
-            cb_settings::fsx::atomic_write(&dest, &bytes).ce("Could not write the export")
-        })
+    ) -> Pending<PathBuf> {
+        self.go(move |c| async move { crate::export::export(&c, doc, &text, fmt, dest).await })
     }
 
     fn print_doc(&self, doc: DocId, text: String) -> Pending<PathBuf> {
-        self.go(move |c| async move {
-            let meta = c.doc_meta(doc).await?;
-            let style = c.settings().editor.cite_style;
-            let html = cb_docs::export::print_html(&text, &[], style, &meta.title);
-            let dir = c.dirs.cache.join("print");
-            std::fs::create_dir_all(&dir).ce("Could not prepare printing")?;
-            let p = dir.join(format!("{}.html", doc.0));
-            cb_settings::fsx::atomic_write(&p, html.as_bytes()).ce("Could not prepare printing")?;
-            Ok(p)
-        })
+        self.go(move |c| async move { crate::export::print(&c, doc, &text).await })
     }
 
     fn snapshots(&self, doc: DocId) -> Pending<Vec<SnapshotMeta>> {
@@ -876,20 +1171,10 @@ impl CoreApi for CoreImpl {
 
     fn snapshot_now(&self, doc: DocId, text: String) -> Pending<SnapshotMeta> {
         self.go(move |c| async move {
-            let id = c
-                .store
-                .docs()
-                .snapshot(doc, text, "manual".into())
-                .await
-                .ce("Could not save a version")?;
-            c.store
-                .docs()
-                .snapshots(doc)
-                .await
-                .ce("Could not read versions")?
-                .into_iter()
-                .find(|s| s.id == id)
-                .ok_or_else(|| not_found("Version"))
+            versions::keep(&c, doc, text, cb_types::kept::MANUAL).await?;
+            // Its text is that of the last one, whether it was added now or there already.
+            let all = c.store.docs().snapshots(doc).await.ce("Could not read versions")?;
+            all.into_iter().next().ok_or_else(|| not_found("Version"))
         })
     }
 
@@ -909,14 +1194,28 @@ impl CoreApi for CoreImpl {
     }
 
     fn resolve_recovery(&self, doc: DocId, choice: RecoveryChoice) -> Pending<Option<String>> {
+        let mut turn = self.0.essay_line.join();
         self.go(move |c| async move {
-            let text = match choice {
-                RecoveryChoice::Restore => c.journal.read(doc).ce("Could not read recovery")?,
-                RecoveryChoice::Discard => None,
-            };
-            c.journal.clear(doc).ce("Could not clear recovery")?;
-            Ok(text)
+            turn.come().await;
+            let _files = c.doc_files.lock().await;
+            versions::resolve(&c, doc, choice).await
         })
+    }
+
+    fn put_aside(&self, doc: DocId, text: String) -> Pending<cb_types::Cutting> {
+        self.go(move |c| async move { c.store.docs().put_aside(doc, text).await.ce("Could not put it aside") })
+    }
+
+    fn cuttings(&self, doc: DocId) -> Pending<Vec<cb_types::Cutting>> {
+        self.go(move |c| async move { c.store.docs().cuttings(doc).await.ce("Could not read what is put aside") })
+    }
+
+    fn delete_cutting(&self, id: cb_types::CuttingId) -> Pending<()> {
+        self.go(move |c| async move { c.store.docs().mark_cutting(id, true).await.ce("Could not delete it") })
+    }
+
+    fn restore_cutting(&self, id: cb_types::CuttingId) -> Pending<()> {
+        self.go(move |c| async move { c.store.docs().mark_cutting(id, false).await.ce("Could not bring it back") })
     }
 
     fn spell_config(&self) -> Pending<SpellConfig> {
@@ -929,10 +1228,35 @@ impl CoreApi for CoreImpl {
         })
     }
 
+    fn ignored_words(&self, doc: DocId) -> Pending<Vec<String>> {
+        self.go(move |c| async move { essays::ignored_words(&c, doc).await })
+    }
+
+    fn ignore_word(&self, doc: DocId, word: String) -> Pending<()> {
+        self.go(move |c| async move { essays::ignore_word(&c, doc, word).await })
+    }
+
+    fn session(&self) -> Pending<SessionState> {
+        self.go(|c| async move { Ok(crate::sessions::last(&c).await) })
+    }
+
+    fn save_session(&self, session: SessionState) -> Pending<()> {
+        // After the essays asked for before: one that got its file only now has an id to remember it by.
+        let mut turn = self.0.essay_line.join();
+        self.go(move |c| async move {
+            turn.come().await;
+            crate::sessions::save(&c, session)
+        })
+    }
+
     // ---- dialogue ----
 
     fn start_dialogue(&self, s: StartDialogue) -> Pending<DialogueView> {
         self.go(move |c| async move { dlg(c.dialogue.start(s).await) })
+    }
+
+    fn discuss_point(&self, s: StartDialogue, point: String) -> Pending<DialogueView> {
+        self.go(move |c| async move { dlg(c.dialogue.start_from_point(s, point).await) })
     }
 
     fn dialogue(&self, id: DialogueId) -> Pending<DialogueView> {
@@ -978,12 +1302,94 @@ impl CoreApi for CoreImpl {
         })
     }
 
+    fn hurry_turn(&self, id: DialogueId) -> Pending<()> {
+        self.go(move |c| async move {
+            c.dialogue.hurry(id);
+            Ok(())
+        })
+    }
+
+    fn expected_times(&self) -> Pending<Vec<(Depth, u32)>> {
+        self.go(move |c| async move { Ok(c.dialogue.expected_times().await) })
+    }
+
     fn dialogue_control(&self, id: DialogueId, ctl: DialogueControl) -> Pending<()> {
         self.go(move |c| async move { dlg(c.dialogue.control(id, ctl).await) })
     }
 
-    fn harvest(&self, id: DialogueId) -> Pending<HarvestResult> {
-        self.go(move |c| async move { dlg(c.dialogue.harvest(id).await) })
+    fn open_in_mode(&self, id: DialogueId, mode: DialogueMode, o: TurnOptions) -> Pending<DialogueView> {
+        self.go(move |c| async move { dlg(c.dialogue.open_in_mode(id, mode, o).await) })
+    }
+
+    fn delete_dialogue(&self, id: DialogueId) -> Pending<()> {
+        self.go(move |c| async move { dlg(c.dialogue.delete(id).await) })
+    }
+
+    fn restore_dialogue(&self, id: DialogueId) -> Pending<()> {
+        self.go(move |c| async move { dlg(c.dialogue.restore(id).await) })
+    }
+
+    fn deleted_dialogues(&self) -> Pending<Vec<TrashedDialogue>> {
+        self.go(move |c| async move { c.store.dialogues().trashed().await.ce("Could not read the trash") })
+    }
+
+    fn trash(&self) -> Pending<Vec<TrashItem>> {
+        self.go(move |c| async move { trash::list(&c).await })
+    }
+
+    fn restore_from_trash(&self, what: TrashRef) -> Pending<()> {
+        let mut turn = self.0.essay_line.join();
+        self.go(move |c| async move {
+            turn.come().await;
+            trash::restore(&c, what).await
+        })
+    }
+
+    fn delete_for_good(&self, what: Vec<TrashRef>) -> Pending<u32> {
+        // The last words of an essay that was closed are in its file by then.
+        let mut turn = self.0.essay_line.join();
+        self.go(move |c| async move {
+            turn.come().await;
+            trash::delete_for_good(&c, what).await
+        })
+    }
+
+    fn reading_list(&self) -> Pending<Vec<cb_types::ReadingItem>> {
+        self.go(move |c| async move { c.store.reading_list().all().await.ce("Could not read the reading list") })
+    }
+
+    fn put_on_reading_list(&self, item: cb_types::ReadingItem) -> Pending<ResourceId> {
+        self.go(move |c| async move {
+            let id = c.store.reading_list().put(item).await.ce("Could not change the reading list")?;
+            c.emit(CoreEvent::ReadingListChanged);
+            Ok(id)
+        })
+    }
+
+    fn remove_from_reading_list(&self, id: ResourceId) -> Pending<()> {
+        self.go(move |c| async move {
+            c.store.reading_list().remove(id).await.ce("Could not change the reading list")?;
+            c.emit(CoreEvent::ReadingListChanged);
+            Ok(())
+        })
+    }
+
+    fn earlier_note(&self, another: bool) -> Pending<Option<cb_types::EarlierNote>> {
+        self.go(move |c| async move { crate::earlier::note(&c, another).await })
+    }
+
+    fn hide_earlier_note(&self) -> Pending<()> {
+        self.go(move |c| async move { crate::earlier::hide(&c).await })
+    }
+
+    fn harvest(&self, id: DialogueId, job: JobId) -> Pending<HarvestResult> {
+        self.go_while_wanted(move |c| async move {
+            let mut found = dlg(c.dialogue.harvest(id, job).await)?;
+            // What was kept is not offered again.
+            let kept = c.store.entries().texts_kept_of(id).await.ce("Could not read the notes of this dialogue")?;
+            found.insights.retain(|p| !p.is_among(&kept));
+            Ok(found)
+        })
     }
 
     fn save_insights(&self, id: DialogueId, picks: Vec<InsightCandidate>) -> Pending<Vec<EntryId>> {
@@ -993,6 +1399,8 @@ impl CoreApi for CoreImpl {
                 if let Ok(Some(s)) = c.store.entries().summary(*e).await {
                     c.emit(CoreEvent::EntryCreated(s));
                 }
+                // So it is found by what it means, too. Nothing about it goes online.
+                c.enricher.rerun(*e, StageSet::of(Stage::Embed).union(StageSet::of(Stage::Link)), false);
             }
             Ok(ids)
         })
@@ -1003,8 +1411,65 @@ impl CoreApi for CoreImpl {
         passage: String,
         base_offset: usize,
         focus: Option<CritiqueIssue>,
+        job: JobId,
     ) -> Pending<Vec<CritiqueComment>> {
-        self.go(move |c| async move { dlg(c.dialogue.critique(passage, base_offset, focus).await) })
+        self.go_while_wanted(move |c| async move {
+            dlg(c.dialogue.critique(passage, base_offset, focus, job).await)
+        })
+    }
+
+    // ---- lessons ----
+
+    fn courses(&self) -> Pending<Vec<CourseSummary>> {
+        self.go(move |c| async move { lessons::all(&c).await })
+    }
+
+    fn course(&self, id: CourseId) -> Pending<CourseView> {
+        self.go(move |c| async move { lessons::one(&c, id).await })
+    }
+
+    fn check_lessons(&self, from: LessonsFrom) -> Pending<LessonsCheck> {
+        self.go(move |c| async move { lessons::check(&c, from).await })
+    }
+
+    fn add_lessons(&self, text: String, update: Option<CourseId>) -> Pending<CourseId> {
+        self.go(move |c| async move { lessons::add(&c, text, update).await })
+    }
+
+    fn lessons_before(&self, id: CourseId) -> Pending<()> {
+        self.go(move |c| async move { lessons::before(&c, id).await })
+    }
+
+    fn save_lessons_copy(&self, id: CourseId, dest: PathBuf) -> Pending<()> {
+        self.go(move |c| async move { lessons::save_copy(&c, id, dest).await })
+    }
+
+    fn remove_lessons(&self, id: CourseId) -> Pending<()> {
+        self.go(move |c| async move { lessons::remove(&c, id).await })
+    }
+
+    fn leave_off(&self, at: LessonRef) -> Pending<()> {
+        self.go(move |c| async move { lessons::leave_off(&c, at).await })
+    }
+
+    fn discuss_idea(&self, at: LessonRef, again: bool) -> Pending<DialogueView> {
+        self.go(move |c| async move { lessons::discuss(&c, at, again).await })
+    }
+
+    fn lesson_say(&self, id: DialogueId, say: LessonSay) -> Pending<DialogueView> {
+        self.go(move |c| async move { lessons::say(&c, id, say).await })
+    }
+
+    fn begin_lesson_essay(&self, at: LessonRef, title: String) -> Pending<DocId> {
+        let mut turn = self.0.essay_line.join();
+        self.go(move |c| async move {
+            turn.come().await;
+            lessons::begin_essay(&c, at, title).await
+        })
+    }
+
+    fn lesson_of(&self, what: WorkRef) -> Pending<Option<LessonPlace>> {
+        self.go(move |c| async move { lessons::place_of(&c, what).await })
     }
 
     // ---- questions and retries ----
@@ -1032,7 +1497,7 @@ impl CoreApi for CoreImpl {
 
     fn model_inventory(&self) -> Pending<Vec<ModelStatus>> {
         self.go(|c| async move {
-            let s = c.settings();
+            let s = c.fit.fitted(&c.settings());
             let role_of = |name: &str| -> Option<ModelRole> {
                 if name == s.models.primary.name {
                     Some(ModelRole::Primary)
@@ -1074,7 +1539,21 @@ impl CoreApi for CoreImpl {
     fn pull_model(&self, name: String) -> StreamHandle<PullProgressView> {
         use futures::StreamExt;
         let (tx, rx) = async_channel::unbounded();
+        let settings = self.0.settings();
+        if settings.network.offline {
+            let why = "Offline mode is on. Turn it off in Settings to get this.";
+            let _ = tx.try_send(pull_view("offline".into(), true, Some(why.into())));
+            return StreamHandle::new(rx, Arc::new(|| {}));
+        }
+        let matches_notes = settings.models.embedding.is_some_and(|e| e.name == name);
+        let core = Arc::clone(&self.0);
         let cancel = tokio_util::sync::CancellationToken::new();
+        if self.0.settings().network.offline {
+            let why = "Offline mode is on. Turn it off in Settings to download models.";
+            let _ = tx.try_send(pull_view("failed".into(), true, Some(why.into())));
+            return StreamHandle::new(rx, Arc::new(|| {}));
+        }
+        let c = Arc::clone(&self.0);
         let mut stream = self.0.client.pull(&name, cancel.clone());
         self.0.rt.spawn(async move {
             while let Some(item) = stream.next().await {
@@ -1099,7 +1578,12 @@ impl CoreApi for CoreImpl {
                     return;
                 }
             }
+            // Used from now on.
+            crate::fit::look(&c).await;
             let _ = tx.send(pull_view("success".into(), true, None)).await;
+            if matches_notes {
+                core.match_notes().await;
+            }
         });
         StreamHandle::new(rx, Arc::new(move || cancel.cancel()))
     }
@@ -1130,6 +1614,7 @@ impl CoreApi for CoreImpl {
         if !self.0.stopped.load(Ordering::Acquire) {
             let _g = self.0.rt.enter();
             self.0.sched.prewarm(role);
+            self.0.ai_used.now();
         }
     }
 
@@ -1143,21 +1628,18 @@ impl CoreApi for CoreImpl {
     }
 
     fn update_settings(&self, edit: SettingsEdit) -> Pending<Arc<Settings>> {
+        self.go(move |c| async move { update_settings(&c, edit).await })
+    }
+
+    fn essays_folder(&self) -> Pending<cb_types::EssaysFolder> {
+        self.go(|c| async move { Ok(crate::essays_folder::view(&c).await) })
+    }
+
+    fn keep_essays_in(&self, folder: PathBuf, move_them: bool) -> Pending<cb_types::EssaysFolder> {
         self.go(move |c| async move {
-            let _serial = c.settings_lock.lock().await;
-            let cur = c.settings();
-            let new = cb_settings::apply_edit(&cur, &edit, &c.dirs).ce("Invalid setting")?;
-            c.settings_store
-                .save(&new)
-                .ce("Could not save settings")?;
-            c.settings_tx.send_replace(new.clone());
-            c.enricher.pause(new.enrichment.paused);
-            c.hub.set_config(scholar_cfg(&new, c.secrets()));
-            let (p, policy) = crate::start::profiles_for(&new, &c.host);
-            c.sched.update_profiles(p, policy).await;
-            let arc = Arc::new(new);
-            c.emit(CoreEvent::SettingsChanged(Arc::clone(&arc)));
-            Ok(arc)
+            let edit = crate::essays_folder::ask(&c, folder, move_them).await?;
+            update_settings(&c, edit).await?;
+            Ok(crate::essays_folder::view(&c).await)
         })
     }
 
@@ -1194,8 +1676,34 @@ impl CoreApi for CoreImpl {
     fn retry_ollama(&self) -> Pending<()> {
         self.go(|c| async move {
             c.host.retry_now().await;
+            crate::fit::look(&c).await;
             Ok(())
         })
+    }
+
+    // ---- backups ----
+
+    fn backups(&self) -> Pending<cb_types::Backups> {
+        self.go(|c| async move { Ok(crate::backup::view(&c)) })
+    }
+
+    fn back_up_now(&self) -> Pending<()> {
+        self.go(|c| async move {
+            let made = crate::backup::back_up(&c, cb_types::BackupKind::ByHand).await;
+            made.map_err(|e| CoreError::new("Couldn't make a backup", e.why(), true))
+        })
+    }
+
+    fn restore_at_next_start(&self, backup: Option<String>) -> Pending<()> {
+        self.go(move |c| async move {
+            crate::backup::ask(&c.dirs, backup).ce("Couldn't prepare the restore")?;
+            c.emit(CoreEvent::BackupsChanged);
+            Ok(())
+        })
+    }
+
+    fn bring_in_notes(&self, folder: PathBuf) -> Pending<cb_types::BroughtIn> {
+        self.go(move |c| async move { crate::bring_in::bring_in(&c, folder).await })
     }
 
     // ---- lifecycle ----
@@ -1214,6 +1722,27 @@ impl CoreApi for CoreImpl {
     }
 }
 
+async fn update_settings(c: &Core, edit: SettingsEdit) -> Result<Arc<Settings>, CoreError> {
+    let _serial = c.settings_lock.lock().await;
+    let cur = c.settings();
+    let new = cb_settings::apply_edit(&cur, &edit, &c.dirs).ce("Invalid setting")?;
+    c.settings_store.save(&new).ce("Could not save settings")?;
+    c.settings_tx.send_replace(new.clone());
+    c.enricher.pause(new.enrichment.paused);
+    c.hub.set_config(scholar_cfg(&new, c.secrets()));
+    if cur.network.offline && !new.network.offline {
+        match c.enricher.resume_offline().await {
+            Ok(n) => tracing::info!(n, "looking for the reading of notes written offline"),
+            Err(e) => tracing::warn!(%e, "could not resume notes written offline"),
+        }
+    }
+    let (p, policy) = crate::start::profiles_for(&c.fit.fitted(&new), &c.host);
+    c.sched.update_profiles(p, policy).await;
+    let arc = Arc::new(new);
+    c.emit(CoreEvent::SettingsChanged(Arc::clone(&arc)));
+    Ok(arc)
+}
+
 pub(crate) fn system_status(c: &Core) -> SystemStatus {
     let s = c.settings();
     SystemStatus {
@@ -1222,15 +1751,19 @@ pub(crate) fn system_status(c: &Core) -> SystemStatus {
         network_enabled: !s.network.offline,
         sources: c.hub.health(),
         dialogue_active: false,
+        missing_model: c.fit.missing(&s),
     }
 }
 
-async fn open_doc(c: &Core, path: PathBuf) -> Result<OpenedDoc, CoreError> {
+/// `named` is the title of an essay just made; another one has the title kept for it.
+pub(crate) async fn open_doc(c: &Core, path: PathBuf, named: Option<String>) -> Result<OpenedDoc, CoreError> {
     let read = c.library.read(&path).ce("Could not open the document")?;
+    let known = c.store.docs().by_path(path.clone()).await.ce("Could not open the document")?;
+    let title = essays::title_at(&path, named.or(known.map(|m| m.title)).as_deref());
     let meta = c
         .store
         .docs()
-        .upsert(path.clone(), doc_title(&path), word_count(&read.text))
+        .upsert(path.clone(), title, word_count(&read.text))
         .await
         .ce("Could not open the document")?;
     let _ = c.store.docs().touch_opened(meta.id).await;
@@ -1238,11 +1771,11 @@ async fn open_doc(c: &Core, path: PathBuf) -> Result<OpenedDoc, CoreError> {
         .journal
         .pending()
         .ok()
-        .and_then(|v| v.into_iter().find(|r| r.doc == meta.id));
+        .and_then(|v| v.into_iter().find(|r| r.doc == meta.id))
+        .filter(|r| r.journal_text != read.text && !r.journal_text.trim().is_empty());
+    versions::opened(c, meta.id, &read.text, recovery.as_ref().map(|r| r.journal_text.clone()));
     Ok(OpenedDoc {
-        read_only: read
-            .lossy
-            .then(|| "Some characters could not be read; saving is disabled.".to_owned()),
+        read_only: read.lossy.then(|| LOSSY.to_owned()),
         markdown: is_markdown(&path),
         text: read.text,
         recovery,
@@ -1250,17 +1783,22 @@ async fn open_doc(c: &Core, path: PathBuf) -> Result<OpenedDoc, CoreError> {
     })
 }
 
-async fn save_to(
+/// Writes `text` to the essay's file, unless another program changed that.
+pub(crate) async fn save_to(
     c: &Core,
     doc: DocId,
     path: &Path,
+    title: String,
     text: String,
-    snapshot: bool,
+    reason: SaveReason,
 ) -> Result<SavedDoc, CoreError> {
-    c.library
-        .write_atomic(path, &text)
-        .ce("Could not save the document")?;
-    let title = doc_title(path);
+    if versions::before_writing(c, doc, path, &text, reason).await?
+        && let Err(e) = c.library_of(path).remake_folder_of(path).and_then(|()| c.library.write_atomic(path, &text))
+    {
+        versions::not_written(c, doc, path, &text).await;
+        return Err(e).ce("Could not save the document");
+    }
+    let snapshot = versions::written(c, doc, &text, reason).await && reason == SaveReason::Explicit;
     let meta = c
         .store
         .docs()
@@ -1268,13 +1806,7 @@ async fn save_to(
         .await
         .ce("Could not save the document")?;
     let _ = c.store.docs().index_text(doc, title, text.clone()).await;
-    let _ = c.journal.clear(doc);
-    let snapshot = snapshot
-        && c.store
-            .docs()
-            .snapshot(doc, text, "save".into())
-            .await
-            .is_ok();
+    crate::used::look(c, doc, &text).await;
     Ok(SavedDoc { meta, snapshot })
 }
 
@@ -1282,6 +1814,13 @@ async fn save_to(
 async fn shutdown(c: &Core, budget: Duration) -> ShutdownReport {
     let started = Instant::now();
     c.enricher.pause(true);
+    // An essay saved as the window closed is written before anything stops.
+    let mut turn = c.essay_line.join();
+    let _ = tokio::time::timeout(budget / 4, async {
+        turn.come().await;
+        drop(c.doc_files.lock().await);
+    })
+    .await;
     let unload_budget = budget / 2;
     let unloaded = tokio::time::timeout(
         unload_budget,

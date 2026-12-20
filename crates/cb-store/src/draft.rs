@@ -127,6 +127,9 @@ mod tests {
                 doc_title: "Essay".to_owned(),
             }),
             pending_id: Some(EntryId::new()),
+            source: None,
+            passage: None,
+            lesson: None,
             updated_at: Timestamp::now(),
         }
     }

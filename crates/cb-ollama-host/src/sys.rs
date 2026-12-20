@@ -42,6 +42,15 @@ pub fn free_ram_bytes() -> u64 {
     }
 }
 
+/// All physical memory in bytes (0 if it cannot be read).
+#[must_use]
+pub fn total_ram_bytes() -> u64 {
+    System::new().map_or(0, |mut system| {
+        system.refresh_memory_specifics(MemoryRefreshKind::nothing().with_ram());
+        system.total_memory()
+    })
+}
+
 /// The nearest existing ancestor of `path` (itself included), made absolute without a `\\?\` prefix.
 fn existing_ancestor(path: &Path) -> Option<PathBuf> {
     let absolute = std::path::absolute(path).ok()?;

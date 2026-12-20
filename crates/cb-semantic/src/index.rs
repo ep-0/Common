@@ -232,6 +232,12 @@ impl SemanticIndex {
         self.key().is_some()
     }
 
+    /// Whether `entry` has been read by the embedding model, so that it can be matched by meaning.
+    #[must_use]
+    pub fn knows(&self, entry: EntryId) -> bool {
+        self.entry_vector(entry).is_some()
+    }
+
     /// The active key: (embedding model, dimensions). `None` when disabled.
     #[must_use]
     pub fn key(&self) -> Option<(String /* model */, u32 /* dims */)> {

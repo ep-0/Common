@@ -273,12 +273,18 @@ impl State {
             (Lane::Gpu, ModelRole::Fast) if self.policy.single_model_mode => {
                 Some(self.profiles.primary.clone())
             }
-            (Lane::Gpu, ModelRole::Deep) => self.profiles.deep.clone(),
-            (Lane::Cpu, ModelRole::Fast) if !self.policy.single_model_mode => {
+            (Lane::Gpu, ModelRole::Fast) if self.policy.fast_on_gpu => {
                 Some(self.profiles.fast.clone())
             }
+            (Lane::Gpu, ModelRole::Deep) => self.profiles.deep.clone(),
+            (Lane::Cpu, ModelRole::Fast) if self.cpu_lane() => Some(self.profiles.fast.clone()),
             _ => None,
         }
+    }
+
+    /// Whether the Fast model has a lane of its own on the processor.
+    pub fn cpu_lane(&self) -> bool {
+        !self.policy.single_model_mode && !self.policy.fast_on_gpu
     }
 
     /// The chat or embed model a lane hosts now (status, health), with its `num_ctx`.
@@ -295,7 +301,8 @@ impl State {
                     self.profiles.primary.num_ctx,
                 )),
             },
-            Lane::Cpu => (!self.policy.single_model_mode)
+            Lane::Cpu => self
+                .cpu_lane()
                 .then(|| (self.profiles.fast.name.clone(), self.profiles.fast.num_ctx)),
             Lane::Embed => self
                 .profiles
@@ -320,10 +327,13 @@ impl State {
 
     /// R2a: 2 s after an Interactive job, and while Composing.
     pub fn r2a(&self, now: Instant) -> bool {
-        matches!(self.attention, Attention::Composing { .. })
-            || self
-                .last_interactive_end
-                .is_some_and(|t| now < t + ANTICIPATORY_YIELD)
+        matches!(self.attention, Attention::Composing { .. }) || self.just_answered(now)
+    }
+
+    /// The first half of R2a: an Interactive job ended a moment ago, and another may follow it.
+    pub fn just_answered(&self, now: Instant) -> bool {
+        self.last_interactive_end
+            .is_some_and(|t| now < t + ANTICIPATORY_YIELD)
     }
 
     pub fn gpu_for_background(&self) -> GpuBackgroundPolicy {
@@ -370,6 +380,8 @@ pub(super) struct Inner {
     pub rt: tokio::runtime::Handle,
     pub audit: Arc<dyn Fn(LlmAuditRecord) + Send + Sync>,
     pub host: watch::Receiver<HostState>,
+    /// Which models there are on this PC is still being found out.
+    pub choosing: std::sync::atomic::AtomicBool,
     /// Serializes calibration, the probe, Deep entry and exit, `update_profiles` and `release_models`.
     pub maint: tokio::sync::Mutex<()>,
     pub free_ram: Mutex<Option<FreeRamProbe>>,
@@ -386,7 +398,7 @@ impl Drop for Inner {
 /// What the host watch says about dispatching (§8.10: a down host makes stages wait, not fail, in cb-enrich).
 pub(super) enum HostGate {
     Ready,
-    /// Probing or Starting: keep jobs queued.
+    /// Probing or Starting, or the models are not chosen yet: keep jobs queued.
     Wait,
     /// Not installed, unreachable or stopping: fail queued work.
     Down(LlmError),
@@ -399,6 +411,11 @@ impl Inner {
 
     pub fn host_gate(&self) -> HostGate {
         match &*self.host.borrow() {
+            HostState::External { .. } | HostState::Owned { .. }
+                if self.choosing.load(std::sync::atomic::Ordering::Acquire) =>
+            {
+                HostGate::Wait
+            }
             HostState::External { .. } | HostState::Owned { .. } => HostGate::Ready,
             HostState::Probing | HostState::Starting { .. } => HostGate::Wait,
             HostState::NotInstalled => {

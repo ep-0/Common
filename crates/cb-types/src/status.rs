@@ -119,6 +119,10 @@ pub enum WaitReason {
     ForeignModel {
         model: String,
     },
+    /// The PC is not plugged in (`enrichment.pause_when_busy`).
+    OnBattery,
+    /// Another program fills the screen (`enrichment.pause_when_busy`).
+    FullScreen,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -215,6 +219,9 @@ pub struct SystemStatus {
     pub network_enabled: bool,
     pub sources: Vec<SourceHealth>,
     pub dialogue_active: bool,
+    /// Ollama runs, but none of its models can do the work here: the one to install.
+    #[serde(default)]
+    pub missing_model: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -442,6 +449,8 @@ mod tests {
             StageState::Waiting(WaitReason::Offline),
             StageState::Waiting(WaitReason::Queued { position: 3 }),
             StageState::Waiting(WaitReason::Paused),
+            StageState::Waiting(WaitReason::OnBattery),
+            StageState::Waiting(WaitReason::FullScreen),
             StageState::Waiting(WaitReason::ForeignModel {
                 model: "qwen3.5:4b".into(),
             }),
@@ -518,6 +527,7 @@ mod tests {
                 last_error: None,
             }],
             dialogue_active: true,
+            missing_model: Some("qwen3.5:4b".into()),
         });
         let calibration = CalibrationResult {
             model: "qwen3.5:9b".into(),
@@ -594,7 +604,7 @@ mod tests {
         round_trip(&UserQuestion {
             id: QuestionId::new(),
             title: "Another app has qwen3.5:9b loaded".into(),
-            body: "Unload it and load Common Book's copy?".into(),
+            body: "Unload it and load Common's copy?".into(),
             choices: vec![
                 ("unload".into(), "Unload".into()),
                 ("keep".into(), "Keep".into()),

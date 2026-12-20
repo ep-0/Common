@@ -163,12 +163,12 @@ impl HostHandle {
 
     /// Additive (not in §4.6; recorded as a contract-change request): the notices the host raises besides its state,
     /// for cb-core to forward as `CoreEvent::Notice`:
-    /// - Info "Ollama runs on a private port": "Port 11434 is used by another program; Common Book runs its own Ollama
+    /// - Info "Ollama runs on a private port": "Port 11434 is used by another program; Common runs its own Ollama
     ///   on <port>" (§7.1 port check; once per session);
     /// - Info "Your models may be in the Ollama app" with §7.1 step 2's guidance text and `NoticeAction::StartOllama`
     ///   ("Check again"): our server lists none of the configured models, no custom folder of the tray was found
     ///   (`ModelsDirHint::Default`) and the tray is installed but not running;
-    /// - Info "Common Book recovered from an internal error": the supervisor was restarted after a panic (§4.6).
+    /// - Info "Common recovered from an internal error": the supervisor was restarted after a panic (§4.6).
     ///
     /// The first call returns a receiver that also holds the notices raised since [`HostHandle::start`] (at most 16;
     /// a slow receiver loses the oldest, `RecvError::Lagged`); later calls see only newer ones.

@@ -20,8 +20,13 @@ use crate::job::{DoneReasonT, GenEvent, GenOutcome, GenRequest, Validated};
 use crate::partial_json::PartialJsonString;
 use crate::repair::local_json_repair;
 
-/// The streamed field and its callback (`structured_streaming`).
-pub(super) type TextSink = (&'static str, Box<dyn Fn(&str) + Send + Sync>);
+/// Who hears of a structured call while it runs.
+pub(super) enum Listener {
+    /// The text of one field, as it is written by the first attempt (`structured_streaming`).
+    Field(&'static str, Box<dyn Fn(&str) + Send + Sync>),
+    /// Every event of every attempt (`structured_watched`).
+    Events(Box<dyn Fn(&GenEvent) + Send + Sync>),
+}
 
 /// The feedback message of rung 3: the validator's specific issues, nothing generic.
 pub(crate) fn feedback_message(issues: &[ValidationIssue]) -> String {
@@ -79,30 +84,41 @@ fn issue_strings(issues: &[ValidationIssue]) -> Vec<String> {
 }
 
 impl Inner {
-    /// Submits one attempt and waits for it; with `sink`, streams the field while it is generated (a `Restarted`
-    /// job stops streaming: the final value arrives with the result).
+    /// Submits one attempt and waits for it, telling `listener` what comes. A field is streamed while it is generated (a
+    /// `Restarted` job stops streaming: the final value arrives with the result).
     async fn attempt(
         self: &Arc<Self>,
         req: GenRequest,
         opts: JobOpts,
-        sink: Option<&TextSink>,
+        listener: Option<&Listener>,
     ) -> Result<GenOutcome, LlmError> {
         let handle = self.submit(req, opts);
-        if let Some((field, on_text)) = sink {
-            let mut extractor = PartialJsonString::new(field);
-            let mut live = true;
-            while let Ok(ev) = handle.events.recv().await {
-                match ev {
-                    GenEvent::Content(d) if live => {
-                        if let Some(text) = extractor.push(&d) {
-                            on_text(&text);
+        match listener {
+            Some(Listener::Field(field, on_text)) => {
+                let mut extractor = PartialJsonString::new(field);
+                let mut live = true;
+                while let Ok(ev) = handle.events.recv().await {
+                    match ev {
+                        GenEvent::Content(d) if live => {
+                            if let Some(text) = extractor.push(&d) {
+                                on_text(&text);
+                            }
                         }
+                        GenEvent::Restarted { .. } => live = false,
+                        GenEvent::Done(_) => break,
+                        _ => {}
                     }
-                    GenEvent::Restarted { .. } => live = false,
-                    GenEvent::Done(_) => break,
-                    _ => {}
                 }
             }
+            Some(Listener::Events(on)) => {
+                while let Ok(ev) = handle.events.recv().await {
+                    on(&ev);
+                    if matches!(ev, GenEvent::Done(_)) {
+                        break;
+                    }
+                }
+            }
+            None => {}
         }
         handle.finish().await
     }
@@ -113,7 +129,7 @@ impl Inner {
         priority: Priority,
         models: Vec<ModelRole>,
         owner: JobOwner,
-        sink: Option<TextSink>,
+        listener: Option<Listener>,
     ) -> Result<Validated<T>, LlmError> {
         let schema = T::schema(&p.ctx);
         let opts = JobOpts {
@@ -127,7 +143,7 @@ impl Inner {
         let mut length_retried = false;
         let mut feedback_sent = false;
         let mut metrics = GenMetrics::default();
-        let mut sink = sink;
+        let mut listener = listener;
         let fallback_model = self.state().profiles.fast.name.clone();
         loop {
             attempts = attempts.saturating_add(1);
@@ -142,8 +158,7 @@ impl Inner {
                 family: p.family,
                 owner,
             };
-            // Only the first attempt streams: later attempts would re-send text the consumer already has.
-            let out = match self.attempt(req, opts, sink.as_ref()).await {
+            let out = match self.attempt(req, opts, listener.as_ref()).await {
                 Ok(o) => o,
                 Err(e) => {
                     self.audit_attempt(
@@ -161,7 +176,8 @@ impl Inner {
                     return Err(e);
                 }
             };
-            sink = None;
+            // Only the first attempt streams a field: later ones would send text again that the consumer already has.
+            listener = listener.filter(|l| matches!(l, Listener::Events(_)));
             add_metrics(&mut metrics, &out.metrics);
             let audit = |outcome: &str, issues: Vec<String>| {
                 self.audit_attempt(

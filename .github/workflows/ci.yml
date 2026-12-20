@@ -1,4 +1,4 @@
-# CI for Common Book (DESIGN §13 "Done means"). Everything here is also runnable locally:
+# CI for Common (DESIGN §13 "Done means"). Everything here is also runnable locally:
 #   cargo xtask ci            fmt --check, clippy -D warnings, tests, check-dag, check-contracts
 #   cargo xtask bench-guard   §10 editor budgets and the 20% regression limit
 # Live tests stay off (CB_LIVE_OLLAMA and CB_LIVE_NET are not set), so no job needs Ollama or the network beyond

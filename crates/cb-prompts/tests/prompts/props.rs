@@ -64,15 +64,13 @@ proptest! {
                 .into_iter()
                 .map(|quote| CommentOut {
                     quote,
-                    issue: "clarity".into(),
-                    comment: "Unclear.".into(),
-                    suggestion: String::new(),
+                    issue: "premise".into(),
+                    comment: "Why?".into(),
                 })
                 .collect(),
-            overall: String::new(),
         };
         out.validate(&p.ctx);
-        prop_assert!(out.comments.len() <= 8);
+        prop_assert!(out.comments.len() <= 3);
         for c in &out.comments {
             prop_assert!(passage.contains(&c.quote));
         }

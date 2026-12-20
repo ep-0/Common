@@ -47,9 +47,9 @@ pub(crate) fn stem(path: &str) -> String {
     }
 }
 
-const DOC_COLS: &str = "id, path, title, word_count, updated_at";
+pub(super) const DOC_COLS: &str = "id, path, title, word_count, updated_at";
 
-fn doc_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<DocMeta> {
+pub(super) fn doc_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<DocMeta> {
     let path: String = r.get(1)?;
     let title: Option<String> = r.get(2)?;
     Ok(DocMeta {
@@ -65,7 +65,7 @@ fn doc_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<DocMeta> {
 
 /// The document at `path`, compared by [`path_key`]: case-insensitively (Unicode) and with `/` equal to `\`
 /// (Windows file names). The same key decides `upsert`, `move_path` and the UNIQUE index, so a file has one row.
-fn by_path_conn(conn: &Connection, path: &str) -> Result<Option<DocMeta>, StoreError> {
+pub(super) fn by_path_conn(conn: &Connection, path: &str) -> Result<Option<DocMeta>, StoreError> {
     conn.prepare_cached(&format!(
         "SELECT {DOC_COLS} FROM documents WHERE path_key = ?1"
     ))
@@ -73,13 +73,13 @@ fn by_path_conn(conn: &Connection, path: &str) -> Result<Option<DocMeta>, StoreE
     .db()
 }
 
-fn by_id_conn(conn: &Connection, doc: DocId) -> Result<Option<DocMeta>, StoreError> {
+pub(super) fn by_id_conn(conn: &Connection, doc: DocId) -> Result<Option<DocMeta>, StoreError> {
     conn.prepare_cached(&format!("SELECT {DOC_COLS} FROM documents WHERE id = ?1"))
         .and_then(|mut s| s.query_row([doc.blob()], doc_row).optional())
         .db()
 }
 
-fn require_doc(conn: &Connection, doc: DocId) -> Result<(), StoreError> {
+pub(super) fn require_doc(conn: &Connection, doc: DocId) -> Result<(), StoreError> {
     let ok: bool = conn
         .prepare_cached("SELECT EXISTS(SELECT 1 FROM documents WHERE id = ?1)")
         .and_then(|mut s| s.query_row([doc.blob()], |r| r.get(0)))
@@ -167,6 +167,36 @@ impl Docs<'_> {
         let to = path_str(&to);
         self.store
             .write("docs.move_path", move |tx| move_path_tx(tx, &from, &to))
+            .await
+    }
+
+    /// Forgets the document at `path` (or every document in that folder) with its earlier versions: the file is deleted
+    /// for good. A folio becomes a manual collection, so the notes in it stay together. Returns the documents.
+    pub async fn forget_path(&self, path: PathBuf) -> Result<Vec<DocId>, StoreError> {
+        let path = path_str(&path);
+        self.store
+            .write("docs.forget_path", move |tx| {
+                let all: Vec<(DocId, String)> = {
+                    let mut stmt = tx.prepare_cached("SELECT id, path FROM documents").db()?;
+                    let rows = stmt.query_map([], |r| Ok((get_id(r, 0)?, r.get(1)?))).db()?;
+                    rows.collect::<rusqlite::Result<_>>().db()?
+                };
+                let mut gone = Vec::new();
+                for (doc, at) in all {
+                    if moved_path(&at, &path, &path).is_none() {
+                        continue;
+                    }
+                    super::lessons::drop_own_folio(tx, doc)?;
+                    tx.execute(
+                        "UPDATE collections SET kind = 'manual', doc_id = NULL WHERE kind = 'folio' AND doc_id = ?1",
+                        [doc.blob()],
+                    )
+                    .db()?;
+                    tx.execute("DELETE FROM documents WHERE id = ?1", [doc.blob()]).db()?;
+                    gone.push(doc);
+                }
+                Ok(gone)
+            })
             .await
     }
 
@@ -373,6 +403,27 @@ impl Docs<'_> {
             .await
     }
 
+    /// Every use recorded for `doc`, with the stored paragraph of the note_text rows.
+    pub async fn uses(&self, doc: DocId) -> Result<Vec<(CitationRef, Option<String>)>, StoreError> {
+        self.store
+            .read(move |conn| {
+                let mut stmt = conn
+                    .prepare_cached(
+                        "SELECT entry_id, resource_id, insert_kind, cite_key, note_text FROM doc_citations
+                         WHERE doc_id = ?1 ORDER BY id",
+                    )
+                    .db()?;
+                let rows = stmt
+                    .query_map([doc.blob()], |r| {
+                        let (entry, resource) = (get_id(r, 0)?, get_opt_id(r, 1)?);
+                        Ok((CitationRef { entry, resource, kind: get_enum(r, 2)?, cite_key: r.get(3)? }, r.get(4)?))
+                    })
+                    .db()?;
+                rows.collect::<rusqlite::Result<_>>().db()
+            })
+            .await
+    }
+
     /// (entry, stored paragraph) of every note_text row of `doc`: the input to the alignment above.
     pub async fn note_texts(&self, doc: DocId) -> Result<Vec<(EntryId, String)>, StoreError> {
         self.store
@@ -529,7 +580,7 @@ pub(crate) fn path_key(p: &str) -> String {
 
 /// The path a moved document gets, or `None` when `path` is neither `from` nor inside the folder `from`. Case and
 /// the kind of separator do not matter; the part of `path` below `from` keeps its spelling.
-fn moved_path(path: &str, from: &str, to: &str) -> Option<String> {
+pub(super) fn moved_path(path: &str, from: &str, to: &str) -> Option<String> {
     let from_trim = from.trim_end_matches(is_sep);
     if from_trim.is_empty() {
         return None;
@@ -598,8 +649,8 @@ fn move_path_tx(
         .collect())
 }
 
-/// Removes document `gone`, replaced by document `by` (Save As over it): its snapshots move to `by`, its folio becomes a
-/// manual collection, and the row goes with its citations (cascade) and its full-text row (trigger
+/// Removes document `gone`, replaced by document `by` (Save As over it): its snapshots and what was put aside with it move
+/// to `by`, its folio becomes a manual collection, and the row goes with its citations (cascade) and its full-text row (trigger
 /// `doc_fts_documents_ad`).
 fn retire_replaced(conn: &Connection, gone: DocId, by: DocId) -> Result<(), StoreError> {
     conn.execute(
@@ -607,6 +658,10 @@ fn retire_replaced(conn: &Connection, gone: DocId, by: DocId) -> Result<(), Stor
         params![gone.blob(), by.blob()],
     )
     .db()?;
+    conn.execute("UPDATE cuttings SET doc_id = ?2 WHERE doc_id = ?1", params![gone.blob(), by.blob()])
+        .db()?;
+    conn.execute("UPDATE OR IGNORE course_essays SET doc_id = ?2 WHERE doc_id = ?1", params![gone.blob(), by.blob()])
+        .db()?;
     conn.execute(
         "UPDATE collections SET kind = 'manual', doc_id = NULL WHERE kind = 'folio' AND doc_id = ?1",
         [gone.blob()],

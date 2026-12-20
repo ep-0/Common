@@ -9,8 +9,8 @@ use std::time::Duration;
 
 use cb_api::{CoreApi, fake};
 use cb_types::{
-    CiteStyle, CollectionKind, CoreEvent, ExportFormat, InsertFormat, InsertTarget,
-    LibraryNodeView, RecoveryChoice, SaveReason,
+    CiteStyle, CollectionKind, CoreEvent, ExportFormat, Folio, InsertFormat, InsertTarget,
+    LibraryNodeView, RecoveryChoice, SaveReason, kept,
 };
 use common::{capture, err, get, wait_for};
 
@@ -158,12 +158,10 @@ fn moves_keep_the_docid_emit_doc_moved_and_dedupe_names() {
     assert!(t.is_some());
     assert!(find(&get(api.library_tree()), &trashed_path).is_none());
     assert!(get(api.library_tree()).iter().all(|n| n.name != ".trash"));
-    let recent = get(api.recent_docs(0));
-    let entry = recent
-        .iter()
-        .find(|r| r.meta.id == doc)
-        .expect("still recent");
-    assert_eq!(entry.meta.path, trashed_path);
+    let recent = |id| get(api.recent_docs(0)).into_iter().find(|r| r.meta.id == id);
+    assert!(recent(doc).is_none(), "what is in the trash is not listed");
+    let back = get(api.move_path(trashed_path, essays));
+    assert_eq!(recent(doc).expect("listed again").meta.path, back);
 }
 
 #[test]
@@ -172,7 +170,7 @@ fn saves_snapshots_and_external_changes() {
     let path = root.join("Reading log.md");
     let opened = get(api.open_doc(path.clone()));
     let doc = opened.meta.id;
-    assert_eq!(get(api.check_external_change(doc)), None);
+    assert!(!get(api.text_in_file(doc)).changed);
     let auto = get(api.save_doc(
         doc,
         "# Reading log\n\nOne book.\n".into(),
@@ -193,11 +191,12 @@ fn saves_snapshots_and_external_changes() {
     ));
     assert!(!same.snapshot, "an unchanged text takes no second snapshot");
     let snaps = get(api.snapshots(doc));
-    assert_eq!(snaps.len(), 1);
+    assert_eq!(snaps.iter().map(|s| s.reason.as_str()).collect::<Vec<_>>(), [kept::SAVED, kept::OPENED]);
     assert_eq!(
         get(api.snapshot_text(doc, snaps[0].id)),
         "# Reading log\n\nTwo books.\n"
     );
+    assert_eq!(get(api.snapshot_text(doc, snaps[1].id)), opened.text, "as it was before it was changed");
     // Another program writes the file (here: an export onto the same path).
     get(api.export_doc(
         doc,
@@ -205,16 +204,12 @@ fn saves_snapshots_and_external_changes() {
         ExportFormat::Markdown,
         path.clone(),
     ));
-    assert_eq!(
-        get(api.check_external_change(doc)).as_deref(),
-        Some("# Reading log\n\nChanged elsewhere.\n")
-    );
-    get(api.open_doc(path));
-    assert_eq!(
-        get(api.check_external_change(doc)),
-        None,
-        "reloading takes the disk text"
-    );
+    let there = get(api.text_in_file(doc));
+    assert_eq!((there.text.as_str(), there.changed), ("# Reading log\n\nChanged elsewhere.\n", true));
+    assert!(err(api.save_doc(doc, "Mine.\n".into(), SaveReason::Autosave)).is_changed_elsewhere());
+    assert_eq!(get(api.text_in_file(doc)).text, there.text, "it stays");
+    assert_eq!(get(api.open_essay(doc)).recovery.expect("kept").journal_text, "Mine.\n");
+    assert!(!get(api.text_in_file(doc)).changed, "reloading takes the disk text");
     let print = get(api.print_doc(doc, "# Print <me>".into()));
     assert!(print.extension().is_some_and(|e| e == "html"));
     let html_dest = root.join("Reading log.html");
@@ -282,10 +277,10 @@ fn recovery_journal_is_offered_on_open_and_cleared_by_a_save() {
 }
 
 #[test]
-fn folios_follow_insertions_and_stay_while_their_document_exists() {
+fn folios_hold_what_is_set_aside_and_stay_while_their_document_exists() {
     let (api, root) = sample();
     let opened = get(api.new_doc(Some(root.join("Essays")), "On Habit".into()));
-    assert!(opened.text.starts_with("# On Habit"));
+    assert_eq!((opened.meta.title.as_str(), opened.text.as_str()), ("On Habit", ""));
     let doc = opened.meta.id;
     let e = capture(&api, "Habits are attention made cheap");
     let payload = get(api.format_insert(
@@ -302,21 +297,27 @@ fn folios_follow_insertions_and_stay_while_their_document_exists() {
         "recording the same insertion twice houses it once"
     );
     assert_eq!(detail.summary.placed_in_docs, 1);
-    let folio = get(api.collections())
-        .into_iter()
-        .find(|c| c.kind == CollectionKind::Folio { doc })
-        .expect("folio");
-    assert_eq!((folio.name.as_str(), folio.count), ("On Habit", 1));
+    assert_eq!(get(api.folio(doc)), Folio::default(), "using a note does not set it aside");
+    let folio = get(api.create_collection("On Habit".into(), CollectionKind::Folio { doc }));
+    let other = capture(&api, "Attention is a muscle");
+    get(api.add_to_collection(folio.id, e.id));
+    get(api.add_to_collection(folio.id, other.id));
+    get(api.reorder_collection(folio.id, other.id, None));
+    let aside = |api: &dyn CoreApi| -> Vec<_> {
+        get(api.folio(doc)).notes.iter().map(|n| (n.entry.id, n.in_text)).collect()
+    };
+    assert_eq!(aside(&*api), [(other.id, false), (e.id, true)]);
+    get(api.delete_entry(other.id, cb_types::DeleteMode::SoftDelete));
+    assert_eq!(aside(&*api), [(e.id, true)]);
+    get(api.delete_entry(other.id, cb_types::DeleteMode::Restore));
+    assert_eq!(aside(&*api), [(other.id, false), (e.id, true)], "back in its place");
     assert!(
         err(api.remove_collection(folio.id))
             .title
             .contains("Not removed")
     );
-    assert!(
-        err(api.create_collection("Another".into(), CollectionKind::Folio { doc }))
-            .detail
-            .contains("folio")
-    );
+    let same = get(api.create_collection("Another".into(), CollectionKind::Folio { doc }));
+    assert_eq!((same.id, same.name.as_str()), (folio.id, "On Habit"), "an essay has one");
     assert!(
         err(api.record_insertion(
             cb_types::DocId::new(),
@@ -372,12 +373,9 @@ fn spell_config_and_new_docs_in_missing_folders() {
             .title
             .contains("Not found")
     );
-    let folder = get(api.create_folder(root.clone(), "Ideas: new?".into()));
-    assert_eq!(
-        folder,
-        root.join("Ideas new"),
-        "characters Windows forbids are removed"
-    );
+    assert!(err(api.create_folder(root.clone(), "Ideas: new?".into())).detail.contains("can't contain"));
+    let folder = get(api.create_folder(root.clone(), " Ideas new. ".into()));
+    assert_eq!(folder, root.join("Ideas new"));
     let untitled = get(api.new_doc(Some(folder.clone()), "   ".into()));
     assert_eq!(untitled.meta.path, folder.join("Untitled.md"));
 }
@@ -390,9 +388,9 @@ fn reserved_names_are_refused_and_names_compare_without_case() {
         ".trash", ".TRASH", "NUL", "com1", "Lpt9.txt", "con.md", ". .", "..",
     ] {
         let e = err(api.create_folder(root.clone(), name.into()));
-        assert!(e.title.contains("Not created"), "{name:?}: {e}");
+        assert!(e.title.contains("another name"), "{name:?}: {e}");
         let e = err(api.rename_path(essays.clone(), name.into()));
-        assert!(e.title.contains("Not renamed"), "{name:?}: {e}");
+        assert!(e.title.contains("another name"), "{name:?}: {e}");
     }
     assert!(
         find(&get(api.library_tree()), &essays).is_some(),
@@ -405,10 +403,7 @@ fn reserved_names_are_refused_and_names_compare_without_case() {
     );
 
     // NTFS: "essays" is the same folder as "Essays".
-    assert_eq!(
-        get(api.create_folder(root.clone(), "essays".into())),
-        root.join("essays 2")
-    );
+    assert!(err(api.create_folder(root.clone(), "essays".into())).is_name_taken());
     let attention = essays.join("On Attention.md");
     let doc = get(api.open_doc(attention.clone())).meta.id;
     let renamed = get(api.rename_path(essays.clone(), "ESSAYS".into()));
@@ -425,6 +420,27 @@ fn reserved_names_are_refused_and_names_compare_without_case() {
     // A title that is a device name still makes a document, under a name Windows accepts.
     let con = get(api.new_doc(Some(root.clone()), "Con".into()));
     assert_eq!(con.meta.path, root.join("Con_.md"));
+}
+
+#[test]
+fn every_file_is_on_the_shelf_once_also_one_that_came_later() {
+    let (api, root) = sample();
+    let shelf = get(api.shelf());
+    let essays = shelf.folders.iter().position(|f| f.path == root.join("Essays")).expect("the folder");
+    let attention = shelf.essays.iter().find(|e| e.path == root.join("Essays").join("On Attention.md")).expect("there");
+    assert_eq!(attention.folder.map(|ix| ix as usize), Some(essays));
+    assert_eq!(get(api.shelf()), shelf);
+
+    // An export is how a file comes in from outside here. It is older than what is begun in the app.
+    let later = root.join("Essays").join("Untitled.md");
+    get(api.export_doc(attention.id, String::new(), cb_types::ExportFormat::Markdown, later.clone()));
+    let now = get(api.shelf());
+    assert_eq!(now.essays.len(), shelf.essays.len() + 1);
+    let theirs = now.essays.iter().find(|e| e.path == later).expect("there").id;
+    get(api.close_doc(theirs, None, None));
+    assert_eq!(get(api.shelf()), now, "a blank one of another program stays");
+    let ours = get(api.save_new_doc(cb_types::DocId::new(), "Ours.".into(), SaveReason::Autosave)).meta.id;
+    assert_eq!(get(api.shelf()).essays.first().map(|e| e.id), Some(ours));
 }
 
 #[test]

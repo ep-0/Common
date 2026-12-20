@@ -1,47 +1,111 @@
 //! Write (essay) screen, studio-ui.md §4.1: breadcrumb header, formatting toolbar, prose column and
-//! the inspector (Related | Sources | Discuss). Autosaves 1.5 s after the last edit.
+//! a side panel (Outline | Notes | Reading | Discuss) that stays closed until it is asked for. `saving.rs` says when it is
+//! written to its file.
 //!
-//! TODO(prototype): recovery prompt, external-change check, rename, export/print, find bar,
-//! spell checking, citation hovers, focus mode, word-count goal, hide inspector, section-aware
+//! TODO(prototype): citation hovers, word-count goal, section-aware
 //! "Related to {heading}", dialogues about this essay only (G7), prewarm/attention.
 
-use std::path::PathBuf;
-use std::time::Duration;
+use std::path::Path;
+use std::rc::Rc;
+use std::time::Instant;
 
 use cb_types::{
-    Challenge, CiteStyle, DialogueId, DialogueMode, DialogueQuery, DialogueSummary, DocId, DocMeta, EntryKind,
-    InsertFormat, InsertTarget, RankedResource, SaveReason, Seed, StartDialogue, Suggestion,
+    Challenge, CoreEvent, DialogueId, DialogueMode, DialogueQuery, DialogueSummary, DocId, DocMeta, EntryKind,
+    InsertFormat, InsertPayload, InsertTarget, NoticeLevel, OpenedDoc, RankedResource, ReadingFrom, Resource, SaveReason, Seed,
+    StartDialogue, Suggestion,
 };
+use cb_types::links::{self, LinkKind, SafeLink, SourceLinks};
 use cb_ui_kit::shell;
-use cb_ui_kit::theme::{c, colors};
-use cb_ui_kit::{Screen, ScreenView};
+use cb_ui_kit::theme::{c, colors, px};
+use cb_ui_kit::{NameBox, NameBoxDone, PageCommand, Screen, ScreenView, Workspace};
 use cb_ui_richtext::{RichTextEvent, RichTextView, formatting_toolbar};
 use gpui_kit::assets::IconName;
-use gpui_kit::component::Sizable as _;
+use gpui_kit::component::{Selectable as _, Sizable as _};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::{
-    AnyView, App, AppContext as _, Context, Entity, FontWeight, Global,  InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription,
-    Task, WeakEntity, Window, div, px,
+    AnyView, App, AppContext as _, ClickEvent, Context, Entity, FocusHandle, Focusable as _, FontWeight, Global, InteractiveElement as _,
+    IntoElement, MouseButton, ParentElement as _, Render, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
+    Subscription, Task, WeakEntity, Window, div,
 };
 
 use crate::insert::InsertPicker;
-use crate::{InsertFromBook, SaveEssay, kind_icon, set_status, thousands, with_workspace};
+use crate::{essay_look, spelling};
+use crate::{AddBibliography, ExportToPdf, ExportToWord, InsertFromBook, NARROW, PrintEssay, PutAside, RenameEssay, SaveEssay, ToggleSpelling, kind_icon, set_status, thousands, with_workspace};
+
+mod aside;
+mod asking;
+pub mod critic;
+mod cuttings;
+mod lesson;
+mod outline;
+mod passages;
+mod place;
+mod saving;
 
 pub const CONTEXT: &str = "Essay";
+/// The box in the side panel.
+pub const ASK: &str = "AskBox";
 
-/// The most recently focused/edited essay: target of "Insert in essay" from the Common Book.
+/// What the palette offers while an essay is in front.
+pub(crate) fn palette_commands() -> Vec<PageCommand> {
+    fn essay(s: &Screen, _: &App) -> bool {
+        matches!(s, Screen::Essay { .. })
+    }
+    let command = |label, action: Rc<dyn gpui_kit::Action>| PageCommand { label, about: essay, action };
+    let spelling = |label, about| PageCommand { label, about, action: Rc::new(ToggleSpelling) };
+    vec![
+        command("Find", Rc::new(cb_ui_richtext::Find)),
+        command("Replace", Rc::new(cb_ui_richtext::Replace)),
+        command("Insert footnote", Rc::new(cb_ui_richtext::InsertFootnote)),
+        command("Put aside", Rc::new(PutAside)),
+        spelling("Turn off spell check", |s, cx| essay(s, cx) && spelling::is_on(cx)),
+        spelling("Turn on spell check", |s, cx| essay(s, cx) && !spelling::is_on(cx)),
+        command("Add bibliography", Rc::new(AddBibliography)),
+        command("Export to Word", Rc::new(ExportToWord)),
+        command("Export to PDF", Rc::new(ExportToPdf)),
+        command("Print", Rc::new(PrintEssay)),
+    ]
+}
+
+/// How far the search for reading on a passage got.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Looking {
+    NotYet,
+    Busy,
+    Done,
+    /// No source answered.
+    Unreachable,
+}
+
+/// Related notes shown.
+const RELATED: usize = 4;
+
+/// Readings shown before "More".
+pub(crate) const FIRST_READINGS: usize = 3;
+
+/// How wide the side panel is.
+const SIDE: f32 = 320.;
+/// The room the text needs beside it. With less the panel lies over the text.
+const BESIDE_SIDE: f32 = 380.;
+
+/// The most recently focused/edited essay: target of "Insert in essay" from the Common Book. One that comes in sight
+/// takes the place of one that is not.
 struct LastEssay(WeakEntity<EssayScreen>);
 impl Global for LastEssay {}
 
-/// The essay "Insert in essay" goes to, if one is open.
+/// The essay "Insert in essay" goes to, if one is open: the one in sight, or else the one used last.
 pub fn last_essay(cx: &App) -> Option<Entity<EssayScreen>> {
     cx.try_global::<LastEssay>().and_then(|l| l.0.upgrade())
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Pane {
+    /// The headings, and the passages put aside.
+    Outline,
+    /// The notes set aside for this essay, and those related to the passage.
     Related,
     Sources,
     Discuss,
@@ -49,15 +113,53 @@ pub enum Pane {
 
 pub struct EssayScreen {
     pub editor: Entity<RichTextView>,
+    /// `None` until the file is open, and as long as a new essay has none.
     pub doc: Option<DocMeta>,
+    /// What a new essay is called until it has a file and an id of its own.
+    draft: Option<DocId>,
+    place: place::Place,
+    /// The file of a new essay was asked for.
+    begun: bool,
     read_only: Option<String>,
-    dirty: bool,
+    /// Changes made so far, and how many of them are in the file.
+    edits: u64,
+    saved: u64,
+    /// When the oldest change that is not in the file was made.
+    unsaved_since: Option<Instant>,
+    /// When the core was last told what is not saved.
+    told_at: Option<Instant>,
+    /// The title offered last from the first line.
+    offered: Option<String>,
+    /// What the first line gives but is no name for it: a note the essay was begun with.
+    not_a_title: Option<String>,
+    /// The title is being changed.
+    renaming: Option<(Entity<NameBox>, Subscription)>,
     error: Option<String>,
+    asking: asking::Asking,
     pub pane: Pane,
+    /// The side panel is open. Nothing is looked up for it while it is closed.
+    pub side_open: bool,
+    /// The page has no room for it beside the text, so that it lies over that.
+    side_over: bool,
+    /// Whether the page was wide enough for both when it was last drawn, and whether the panel was open until it no longer
+    /// was.
+    side_fits: Option<bool>,
+    side_gave_way: bool,
+    /// "More" was clicked under the readings.
+    all_readings: bool,
     pub suggestions: Vec<Suggestion>,
+    /// The buttons of each related note, which show when pointed at or when the keyboard is on them.
+    related_focus: [FocusHandle; RELATED],
     pub sources: Vec<RankedResource>,
-    sources_busy: bool,
-    discuss: Entity<InputState>,
+    looking: Looking,
+    outline: Entity<outline::Outline>,
+    pub cuttings: Entity<cuttings::Cuttings>,
+    /// A passage is being stored, and then leaves the text.
+    putting_aside: bool,
+    put_back: Vec<cuttings::PutBack>,
+    aside: Entity<aside::Aside>,
+    pub critic: Entity<critic::Critic>,
+    pub discuss: Entity<TextareaState>,
     dialogues: Vec<DialogueSummary>,
     autosave: Option<Task<()>>,
     suggest: Option<Task<()>>,
@@ -71,79 +173,206 @@ impl EssayScreen {
         let editor = cx.new(|cx| {
             let mut v = RichTextView::new("", window, cx);
             v.use_studio_style(prose);
+            v.name = "Essay text".into();
+            v.selection_commands = vec![("Put aside".into(), Box::new(PutAside))];
+            // Nothing can be typed over a text that is not there yet.
+            v.read_only = doc.is_some();
             v
         });
         let sub = cx.subscribe_in(&editor, window, |this, _, ev: &RichTextEvent, window, cx| {
-            if let RichTextEvent::Changed { composing: false } = ev {
-                this.changed(window, cx);
+            match ev {
+                RichTextEvent::Changed { composing: false } => this.changed(window, cx),
+                RichTextEvent::SelectionChanged | RichTextEvent::Scrolled => {
+                    with_workspace(window, cx, |ws, _, cx| ws.remember(cx));
+                }
+                RichTextEvent::WordIgnored(word) => this.keep_ignored(word.clone(), cx),
+                RichTextEvent::WordLearned(word) => set_status(window, cx, format!("Added \u{201c}{word}\u{201d} to your dictionary")),
+                RichTextEvent::WordNotLearned(word, why) => {
+                    set_status(window, cx, format!("Couldn't add \u{201c}{word}\u{201d} to your dictionary: {why}"));
+                }
+                _ => {}
             }
         });
-        let discuss = cx.new(|cx| InputState::new(window, cx).placeholder("Ask about this section…"));
+        let checked = spelling::follow(&editor, cx);
+        let look = essay_look::follow(&editor, cx);
+        // One line that grows with the question. Enter asks, Shift+Enter begins a new line.
+        let discuss = cx.new(|cx| {
+            TextareaState::new(window, cx).auto_grow(1, 16).submit_on_enter(true).placeholder("Ask about this section…")
+        });
         let sub2 = cx.subscribe_in(&discuss, window, |this, _, ev: &InputEvent, window, cx| {
-            if let InputEvent::PressEnter { .. } = ev {
+            if let InputEvent::PressEnter { secondary: true, .. } | InputEvent::PressEnter { shift: false, .. } = ev {
                 this.discuss_section(window, cx);
             }
         });
-        let me = cx.entity().downgrade();
-        cx.set_global(LastEssay(me));
-        let core = cb_ui_kit::core(cx);
-        cx.spawn_in(window, async move |this, cx| {
-            let opened = match doc {
-                Some(id) => {
-                    // TODO(prototype): open by id once the core has it (open_doc takes a path).
-                    let path = core
-                        .recent_docs(500)
-                        .await
-                        .ok()
-                        .and_then(|r| r.into_iter().find(|d| d.meta.id == id))
-                        .map(|d| d.meta.path)
-                        .unwrap_or_else(PathBuf::new);
-                    core.open_doc(path).await
-                }
-                None => core.new_doc(None, "Untitled".into()).await,
-            };
-            this.update_in(cx, |s, window, cx| match opened {
-                Ok(o) => {
-                    s.editor.update(cx, |v, cx| {
-                        v.load_markdown(&o.text, window, cx);
-                        v.read_only = o.read_only.is_some();
-                    });
-                    s.read_only = o.read_only;
-                    // TODO(prototype): offer o.recovery (restore / discard).
-                    s.set_doc(o.meta, window, cx);
-                    s.refresh_suggestions(cx);
-                }
-                Err(e) => {
-                    s.error = Some(e.to_string());
-                    cx.notify();
+        let moved = cb_ui_kit::events::subscribe(cx, |s: &mut Self, ev, cx| {
+            if let CoreEvent::DocMoved { doc, to, title, .. } = ev {
+                s.moved(*doc, to, title, cx);
+            }
+            if let CoreEvent::FolderMoved { from, to, .. } = ev {
+                s.folder_moved(from, to, cx);
+            }
+            if let CoreEvent::LessonsChanged = ev {
+                s.look_for_chapter(cx);
+            }
+            // The dialogues listed in the side panel.
+            if let CoreEvent::Dialogue(
+                cb_types::DialogueEvent::Renamed { .. } | cb_types::DialogueEvent::Trashed { .. },
+            ) = ev
+                && s.side_open
+                && s.pane == Pane::Discuss
+            {
+                s.load_dialogues(cx);
+            }
+        });
+        // Another program may have changed the essay while the window was behind, or the tab.
+        let woken = cx.observe_window_activation(window, |s, window, cx| {
+            if window.is_window_active() {
+                s.look_outside(window, cx);
+            }
+        });
+        let text = editor.focus_handle(cx);
+        let in_front = cx.on_focus_in(&text, window, |s, window, cx| {
+            let me = cx.entity().downgrade();
+            cx.set_global(LastEssay(me));
+            s.look_outside(window, cx);
+        });
+        // Kept here, because the workspace cannot be asked while it opens a page.
+        let in_sight = Workspace::global(cx).map(|ws| {
+            cx.observe(&ws, |_, ws, cx| {
+                let (ws, me) = (ws.read(cx), cx.entity_id());
+                let last = last_essay(cx).map(|e| e.entity_id()).filter(|e| *e != me);
+                if ws.in_use(me) || (ws.in_sight(me) && last.is_none_or(|e| !ws.in_sight(e))) {
+                    let me = cx.entity().downgrade();
+                    cx.set_global(LastEssay(me));
                 }
             })
-            .ok();
-        })
-        .detach();
+        });
+        // Closing the tab stops the timer that would have saved the last words.
+        let closed = cx.on_release(|s, cx| {
+            let Some(closing) = s.close(cx) else { return };
+            cx.spawn(async move |cx| {
+                let closed = closing.await;
+                cx.update(|cx| {
+                    let Some(ws) = Workspace::global(cx) else { return };
+                    ws.update(cx, |ws, cx| match closed {
+                        // It may have got its file only now.
+                        Ok(()) => ws.refresh_lists(cx),
+                        Err(e) if e.is_changed_elsewhere() => {
+                            let kept = "An essay was changed in another program. What you wrote is kept: open the essay to choose.";
+                            ws.tell(kept, NoticeLevel::Warning, cx);
+                        }
+                        Err(e) => ws.tell(format!("Not saved: {}", e.title), NoticeLevel::Error, cx),
+                    });
+                });
+            })
+            .detach();
+        });
+        let me = cx.entity().downgrade();
+        cx.set_global(LastEssay(me));
+        let draft = doc.is_none().then(DocId::new);
+        let place = Self::place_it(draft, cx);
+        if let Some(id) = doc {
+            let opened = cb_ui_kit::core(cx).open_essay(id);
+            cx.spawn_in(window, async move |this, cx| {
+                let opened = opened.await;
+                this.update_in(cx, |s, window, cx| match opened {
+                    Ok(o) => s.opened(o, window, cx),
+                    Err(e) => {
+                        s.error = Some(e.to_string());
+                        cx.notify();
+                    }
+                })
+                .ok();
+            })
+            .detach();
+        }
+        let essay = cx.weak_entity();
+        let outline = cx.new(|cx| outline::Outline::new(essay.clone(), editor.clone(), cx));
+        let critic = cx.new(|cx| critic::Critic::new(essay.clone(), editor.clone(), cx));
         EssayScreen {
             editor,
             doc: None,
+            draft,
+            place,
+            begun: false,
             read_only: None,
-            dirty: false,
+            edits: 0,
+            saved: 0,
+            unsaved_since: None,
+            told_at: None,
+            offered: None,
+            not_a_title: None,
+            renaming: None,
             error: None,
+            asking: asking::Asking::default(),
             pane: Pane::Related,
+            side_open: false,
+            side_over: false,
+            side_fits: None,
+            side_gave_way: false,
+            all_readings: false,
             suggestions: Vec::new(),
+            related_focus: std::array::from_fn(|_| cx.focus_handle()),
             sources: Vec::new(),
-            sources_busy: false,
+            looking: Looking::NotYet,
+            outline,
+            cuttings: cx.new(|cx| cuttings::Cuttings::new(essay.clone(), cx)),
+            putting_aside: false,
+            put_back: Vec::new(),
+            aside: cx.new(|cx| aside::Aside::new(essay, cx)),
+            critic,
             discuss,
             dialogues: Vec::new(),
             autosave: None,
             suggest: None,
             _sources: None,
-            _subs: vec![sub, sub2],
+            _subs: [sub, sub2, moved, woken, in_front, closed, checked, look].into_iter().chain(in_sight).collect(),
         }
+    }
+
+    fn opened(&mut self, o: OpenedDoc, window: &mut Window, cx: &mut Context<Self>) {
+        self.editor.update(cx, |v, cx| {
+            v.load_markdown(&o.text, window, cx);
+            v.read_only = o.read_only.is_some();
+        });
+        self.read_only = o.read_only;
+        let id = o.meta.id;
+        let me = cx.entity_id();
+        if let Some((caret, scrolled)) = Workspace::global(cx).and_then(|ws| ws.update(cx, |ws, _| ws.take_place(me))) {
+            self.editor.update(cx, |v, cx| v.go_to_place(caret, scrolled, window, cx));
+        }
+        self.set_doc(o.meta, window, cx);
+        self.refresh_suggestions(cx);
+        self.load_ignored(id, cx);
+        self.look_for_chapter(cx);
+        self.ask_what_is_left(o.recovery.map(|r| r.journal_text), window, cx);
+    }
+
+    /// The words the spell check leaves alone in this essay.
+    fn load_ignored(&mut self, doc: DocId, cx: &mut Context<Self>) {
+        let words = cb_ui_kit::core(cx).ignored_words(doc);
+        cx.spawn(async move |this, cx| {
+            let Ok(words) = words.await else { return };
+            this.update(cx, |s, cx| s.editor.update(cx, |v, cx| v.ignore_words(words, cx))).ok();
+        })
+        .detach();
+    }
+
+    fn keep_ignored(&mut self, word: String, cx: &mut Context<Self>) {
+        let Some(doc) = self.doc.as_ref().map(|d| d.id) else { return };
+        let kept = cb_ui_kit::core(cx).ignore_word(doc, word);
+        cx.spawn(async move |_, _| {
+            // It stays ignored while the essay is open, kept or not.
+            let _ = kept.await;
+        })
+        .detach();
     }
 
     fn set_doc(&mut self, meta: DocMeta, window: &mut Window, cx: &mut Context<Self>) {
         let view: AnyView = cx.entity().into();
         let (id, title) = (meta.id, meta.title.clone());
         self.doc = Some(meta);
+        self.cuttings.update(cx, |p, cx| p.belong_to(id, cx));
         with_workspace(window, cx, move |ws, _, cx| {
             ws.set_title_for(&view, title, cx);
             ws.set_screen_for(&view, Screen::Essay { doc: Some(id) }, cx);
@@ -151,49 +380,68 @@ impl EssayScreen {
         cx.notify();
     }
 
-    fn changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.dirty = true;
-        let me = cx.entity().downgrade();
-        cx.set_global(LastEssay(me));
-        self.autosave = Some(cx.spawn_in(window, async move |this, cx| {
-            cx.background_executor().timer(Duration::from_millis(1500)).await;
-            this.update_in(cx, |s, window, cx| s.save(SaveReason::Autosave, window, cx)).ok();
-        }));
-        self.suggest = Some(cx.spawn_in(window, async move |this, cx| {
-            cx.background_executor().timer(Duration::from_millis(1200)).await;
-            this.update_in(cx, |s, _, cx| s.refresh_suggestions(cx)).ok();
-        }));
-        let words = self.editor.read(cx).word_count();
-        set_status(window, cx, format!("Editing · {} words", thousands(words)));
+    /// The essay was renamed, moved or brought back, here or in the sidebar.
+    fn moved(&mut self, doc: DocId, to: &Path, title: &str, cx: &mut Context<Self>) {
+        let Some(meta) = self.doc.as_mut().filter(|d| d.id == doc) else { return };
+        meta.path = to.to_path_buf();
+        meta.title = title.to_owned();
+        let (view, title): (AnyView, _) = (cx.entity().into(), meta.title.clone());
+        cx.defer(move |cx| {
+            if let Some(ws) = Workspace::global(cx) {
+                ws.update(cx, |ws, cx| ws.set_title_for(&view, title, cx));
+            }
+        });
         cx.notify();
     }
 
-    pub fn save(&mut self, reason: SaveReason, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(doc) = self.doc.as_ref().map(|d| d.id) else { return };
-        if self.read_only.is_some() {
+    /// Turns the title above the text into a text box.
+    pub fn rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if (self.doc.is_none() && self.draft.is_none()) || self.renaming.is_some() {
             return;
         }
-        let text = self.editor.read(cx).save_markdown();
-        let words = self.editor.read(cx).word_count();
-        let pending = cb_ui_kit::core(cx).save_doc(doc, text, reason);
-        cx.spawn_in(window, async move |this, cx| {
-            let r = pending.await;
-            this.update_in(cx, |s, window, cx| match r {
-                Ok(saved) => {
-                    s.dirty = false;
-                    s.error = None;
-                    set_status(window, cx, format!("Saved · {} words", thousands(words)));
-                    s.set_doc(saved.meta, window, cx);
-                }
-                Err(e) => {
-                    set_status(window, cx, format!("Not saved: {}", e.title));
-                    s.error = Some(e.to_string());
-                    cx.notify();
-                }
-            })
-            .ok();
-        })
-        .detach();
+        let title = self.title();
+        let name = cx.new(|cx| NameBox::new(&title, "Name of the essay", window, cx));
+        let sub = cx.subscribe_in(&name, window, |s, _, ev: &NameBoxDone, window, cx| {
+            s.renaming = None;
+            if let Some(name) = ev.name.clone() {
+                s.with_file(window, cx, move |_, doc, window, cx| {
+                    with_workspace(window, cx, move |ws, _, cx| ws.rename_essay(doc.path, name, cx));
+                });
+            }
+            if ev.by_key {
+                let text = s.editor.focus_handle(cx);
+                window.focus(&text, cx);
+            }
+            cx.notify();
+        });
+        self.renaming = Some((name, sub));
+        cx.notify();
+    }
+
+    /// The text box the title is being changed in.
+    pub fn name_box(&self) -> Option<&Entity<NameBox>> {
+        self.renaming.as_ref().map(|r| &r.0)
+    }
+
+    /// Moves the essay to the trash; this tab closes.
+    pub fn delete(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.drop_untouched(window, cx) {
+            return;
+        }
+        self.with_file(window, cx, |s, doc, window, cx| {
+            let title = s.title();
+            with_workspace(window, cx, move |ws, window, cx| ws.delete_essay(doc.id, title, doc.path, window, cx));
+        });
+    }
+
+    fn open_history(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.saved != self.edits {
+            self.save(SaveReason::Autosave, window, cx);
+        }
+        let Some(d) = self.doc.clone() else { return };
+        with_workspace(window, cx, move |ws, window, cx| {
+            ws.open(Screen::History { doc: d.id, title: d.title }, window, cx)
+        });
     }
 
     /// The paragraph the caret rests in, else the whole text (trimmed to a passage).
@@ -206,7 +454,14 @@ impl EssayScreen {
         all.chars().take(1200).collect()
     }
 
+    fn wants_suggestions(&self) -> bool {
+        self.side_open && self.pane == Pane::Related
+    }
+
     fn refresh_suggestions(&mut self, cx: &mut Context<Self>) {
+        if !self.wants_suggestions() {
+            return;
+        }
         let passage = self.passage(cx);
         if passage.split_whitespace().count() < 3 {
             return;
@@ -227,12 +482,18 @@ impl EssayScreen {
     fn find_sources(&mut self, cx: &mut Context<Self>) {
         let passage = self.passage(cx);
         if passage.split_whitespace().count() < 3 {
+            if self.sources.is_empty() {
+                self.looking = Looking::NotYet;
+            }
             return;
         }
-        self.sources_busy = true;
+        self.looking = Looking::Busy;
+        self.all_readings = false;
         let stream = cb_ui_kit::core(cx).find_sources_for_text(passage);
         self._sources = Some(cx.spawn(async move |this, cx| {
+            let mut answered = false;
             while let Some(list) = stream.next().await {
+                answered = true;
                 if this
                     .update(cx, |e, cx| {
                         e.sources = list;
@@ -244,7 +505,7 @@ impl EssayScreen {
                 }
             }
             this.update(cx, |e, cx| {
-                e.sources_busy = false;
+                e.looking = if answered { Looking::Done } else { Looking::Unreachable };
                 cx.notify();
             })
             .ok();
@@ -267,14 +528,76 @@ impl EssayScreen {
         .detach();
     }
 
+    /// Opens or closes the side panel.
+    pub fn toggle_side(&mut self, cx: &mut Context<Self>) {
+        if self.side_open {
+            self.side_open = false;
+            cx.notify();
+        } else {
+            self.set_pane(self.pane, cx);
+        }
+    }
+
+    /// Closes the side panel if it lies over the text, where something is to be seen now.
+    pub(crate) fn uncover_text(&mut self, cx: &mut Context<Self>) {
+        if self.side_open && self.side_over {
+            self.side_open = false;
+            cx.notify();
+        }
+    }
+
+    /// The panel gives way when the page becomes too narrow for it beside the text, and comes back with the room. When it
+    /// is opened on a page that is narrow already, it lies over the text.
+    fn fit_side(&mut self, fits: bool, cx: &mut Context<Self>) {
+        if self.side_fits.replace(fits).is_none_or(|before| before == fits) {
+            return;
+        }
+        if fits {
+            if std::mem::take(&mut self.side_gave_way) {
+                self.open_side(cx);
+            }
+        } else {
+            self.side_gave_way = std::mem::take(&mut self.side_open);
+        }
+    }
+
+    /// Shows one part of the side panel, opening it when it is closed.
     pub fn set_pane(&mut self, pane: Pane, cx: &mut Context<Self>) {
         self.pane = pane;
-        match pane {
+        // From now on it is as somebody left it, and does not come back by itself.
+        self.side_gave_way = false;
+        self.open_side(cx);
+        if pane == Pane::Sources {
+            self.find_sources(cx);
+        }
+    }
+
+    /// Opens the side panel with the readings it had: looking for others goes online, and only when somebody asks.
+    fn open_side(&mut self, cx: &mut Context<Self>) {
+        self.side_open = true;
+        match self.pane {
+            Pane::Outline | Pane::Sources => {}
             Pane::Related => self.refresh_suggestions(cx),
-            Pane::Sources => self.find_sources(cx),
             Pane::Discuss => self.load_dialogues(cx),
         }
+        self.refresh_panel(cx);
         cx.notify();
+    }
+
+    /// Tells the part of the side panel that is open that it was opened or that the text changed.
+    fn refresh_panel(&mut self, cx: &mut Context<Self>) {
+        if !self.side_open {
+            return;
+        }
+        match self.pane {
+            Pane::Outline => {
+                self.outline.update(cx, |p, cx| p.refresh(cx));
+                self.cuttings.update(cx, |p, cx| p.refresh(cx));
+            }
+            Pane::Related => self.aside.update(cx, |p, cx| p.refresh(cx)),
+            Pane::Sources => {}
+            Pane::Discuss => self.critic.update(cx, |p, cx| p.refresh(cx)),
+        }
     }
 
     fn discuss_section(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -285,13 +608,21 @@ impl EssayScreen {
             None => Seed::Text(passage),
         };
         self.discuss.update(cx, |i, cx| i.set_value("", window, cx));
-        start_and_open(seed, (!question.is_empty()).then_some(question), window, cx);
+        let (input, typed) = (self.discuss.clone(), question.clone());
+        let give_back = move |window: &mut Window, cx: &mut App| {
+            input.update(cx, |i, cx| {
+                let text = crate::put_back(&typed, &i.value(), " ");
+                let end = text.len();
+                i.set_value(text, window, cx);
+                i.set_selected_range(end..end, cx);
+            });
+        };
+        start_and_open(seed, (!question.is_empty()).then_some(question), give_back, window, cx);
     }
 
     pub fn open_insert_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let editor = self.editor.clone();
-        let doc = self.doc.as_ref().map(|d| d.id);
-        let picker = cx.new(|cx| InsertPicker::new(editor, doc, window, cx));
+        let essay = cx.entity();
+        let picker = cx.new(|cx| InsertPicker::new(essay, window, cx));
         let focus = picker.read(cx).focus(cx);
         with_workspace(window, cx, move |ws, window, cx| {
             ws.show_overlay(ScreenView { view: picker.into(), focus: Some(focus) }, window, cx)
@@ -300,35 +631,41 @@ impl EssayScreen {
 
     /// Inserts a note at this essay's caret in the default format for its kind.
     pub fn insert_note(&mut self, id: cb_types::EntryId, kind: EntryKind, window: &mut Window, cx: &mut Context<Self>) {
-        crate::insert::insert_entry(
-            self.editor.clone(),
-            self.doc.as_ref().map(|d| d.id),
-            InsertTarget::Entry(id),
-            default_format(kind),
-            CiteStyle::Pandoc,
-            window,
-            cx,
-        );
+        self.uncover_text(cx);
+        crate::insert::insert_entry(cx.entity(), InsertTarget::Entry(id), default_format(kind), window, cx);
+    }
+
+    /// Records that what `payload` holds is in the essay now.
+    pub(crate) fn inserted(&mut self, payload: InsertPayload, window: &mut Window, cx: &mut Context<Self>) {
+        self.with_file(window, cx, move |_, doc, _, cx| {
+            let recorded = cb_ui_kit::core(cx).record_insertion(doc.id, payload);
+            cx.spawn(async move |_, _| recorded.await.ok()).detach();
+        });
     }
 
     pub fn title(&self) -> SharedString {
         self.doc.as_ref().map(|d| d.title.clone()).unwrap_or_else(|| "Untitled".into()).into()
     }
 
-    fn render_related(&self, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
+    fn render_related(&self, window: &Window, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
         let prose = cb_ui_kit::families(cx).prose;
         if self.suggestions.is_empty() {
-            return shell::muted("Related notes appear here as you write.").into_any_element();
+            return shell::muted("Notes related to the paragraph you are in appear here.").into_any_element();
         }
-        let items = self.suggestions.iter().take(4).enumerate().map(|(ix, s)| {
+        // Those that stand above are not shown twice.
+        let aside = self.aside.read(cx);
+        let shown: Vec<&Suggestion> = self.suggestions.iter().filter(|s| !aside.has(s.entry.id)).take(RELATED).collect();
+        let items = shown.into_iter().enumerate().map(|(ix, s)| {
             let (id, kind) = (s.entry.id, s.entry.kind);
             let quote = matches!(kind, EntryKind::Quote | EntryKind::Excerpt);
             let group: SharedString = format!("related-{ix}").into();
+            let short: String = s.entry.display_text.chars().take(80).collect();
+            let has_focus = self.related_focus[ix].contains_focused(window, cx);
             let text = div()
                 .flex_1()
                 .min_w_0()
                 .line_clamp(4)
-                .text_color(c(0xDCDCE1))
+                .text_color(c(colors::TEXT_BODY))
                 .child(s.entry.display_text.clone());
             let text = if quote {
                 text.font_family(prose.clone()).italic().text_size(px(15.)).line_height(px(22.))
@@ -337,6 +674,7 @@ impl EssayScreen {
             };
             div()
                 .id(("related", ix))
+                .relative()
                 .group(group.clone())
                 .p(px(8.))
                 .rounded(px(7.))
@@ -352,31 +690,49 @@ impl EssayScreen {
                         .child(shell::icon(kind_icon(kind), 14., colors::TEXT_MUTED))
                         .child(text),
                 )
-                .children(s.entry.author.clone().filter(|_| quote).map(|a| shell::muted(format!("— {a}")).pl(px(22.))))
+                .children(s.entry.author.clone().filter(|a| quote && !s.entry.display_text.contains(a.as_str())).map(|a| shell::muted(format!("— {a}")).pl(px(22.))))
                 .child(
+                    // Over the card's corner, so a card that is not pointed at leaves no gap for them.
                     div()
+                        .absolute()
+                        .right(px(4.))
+                        .bottom(px(4.))
                         .flex()
                         .flex_row()
-                        .gap(px(4.))
-                        .pl(px(22.))
-                        .invisible()
-                        .group_hover(group, |s| s.visible())
+                        .rounded(px(6.))
+                        .bg(c(colors::POPOVER))
+                        .border_1()
+                        .border_color(c(colors::BORDER))
+                        .track_focus(&self.related_focus[ix])
+                        .opacity(if has_focus { 1. } else { 0. })
+                        .group_hover(group, |s| s.opacity(1.))
                         .child(
                             Button::new(("rel-insert", ix))
                                 .icon(IconName::CornerDownLeft)
                                 .label("Insert")
+                                .accessibility_label(format!("Insert: {short}"))
                                 .xsmall()
                                 .ghost()
                                 .on_click(cx.listener(move |e, _, window, cx| e.insert_note(id, kind, window, cx))),
                         )
                         .child(
+                            Button::new(("rel-aside", ix))
+                                .icon(IconName::Bookmark)
+                                .label("Set aside")
+                                .accessibility_label(format!("Set aside for this essay: {short}"))
+                                .xsmall()
+                                .ghost()
+                                .on_click(cx.listener(move |e, _, window, cx| e.set_aside(vec![id], window, cx))),
+                        )
+                        .child(
                             Button::new(("rel-discuss", ix))
                                 .icon(IconName::MessageCircle)
                                 .label("Discuss")
+                                .accessibility_label(format!("Discuss: {short}"))
                                 .xsmall()
                                 .ghost()
                                 .on_click(cx.listener(move |_, _, window, cx| {
-                                    start_and_open(Seed::Entry(id), None, window, cx)
+                                    start_and_open(Seed::Entry(id), None, |_, _| {}, window, cx)
                                 })),
                         ),
                 )
@@ -388,40 +744,69 @@ impl EssayScreen {
             .child(div().pb(px(6.)).text_size(px(12.)).text_color(c(colors::TEXT_MUTED)).child("Related to this passage"))
             .children(items)
             .child(
-                div()
-                    .id("more-in-book")
+                shell::pressable(div().id("more-in-book"), Role::Link, "More in Common Book")
                     .pt(px(8.))
                     .text_size(px(12.5))
                     .text_color(c(colors::ACCENT))
-                    .cursor_pointer()
-                    .child("More in Common Book →")
+                    .child("More in Common Book")
                     .on_click(|_, window, cx| with_workspace(window, cx, |ws, window, cx| ws.open(Screen::Book, window, cx))),
             )
             .into_any_element()
     }
 
-    fn render_sources(&self) -> gpui_kit::AnyElement {
+    fn render_sources(&self, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
+        if self.sources.is_empty() && crate::online::is_offline(cx) {
+            let me = cx.weak_entity();
+            let look = move |_: &mut Window, cx: &mut App| {
+                me.update(cx, |e, cx| e.find_sources(cx)).ok();
+            };
+            return crate::online::offline_note(look).into_any_element();
+        }
+        if self.looking == Looking::Unreachable {
+            return unreachable_note(cx.listener(|e, _, _, cx| e.find_sources(cx))).into_any_element();
+        }
         if self.sources.is_empty() {
-            let msg = if self.sources_busy { "Finding sources for this passage…" } else { "No sources found for this passage yet." };
+            let msg = match self.looking {
+                Looking::Busy => "Looking for further reading…",
+                Looking::NotYet => "Put the cursor in a paragraph to find reading on it.",
+                Looking::Done | Looking::Unreachable => "Nothing to read further here.",
+            };
             return shell::muted(msg).into_any_element();
         }
         div()
             .flex()
             .flex_col()
             .gap(px(12.))
-            .children(self.sources.iter().take(4).map(|r| source_row(r)))
-            .children(self.sources_busy.then(|| shell::muted("Finding more…")))
+            .child(readings_with(
+                &self.sources,
+                None,
+                self.all_readings,
+                cx.listener(|e, _, _, cx| {
+                    e.all_readings = !e.all_readings;
+                    cx.notify();
+                }),
+                |ix, r| {
+                    let reading = r.resource.clone();
+                    let cite = shell::pressable(div().id(("cite", ix)), Role::Button, format!("Cite in a footnote: {}", r.resource.title))
+                        .text_size(px(11.5))
+                        .text_color(c(colors::ACCENT))
+                        .hover(|s| s.underline())
+                        .tooltip(|window, cx| Tooltip::new("Cite it in a footnote where the cursor is").build(window, cx))
+                        .child("Cite")
+                        .on_click(cx.listener(move |e, _, window, cx| e.cite_reading(reading.clone(), window, cx)));
+                    Some(cite.into_any_element())
+                },
+            ))
+            .children((self.looking == Looking::Busy).then(|| shell::muted("Finding more…")))
             .into_any_element()
     }
 
     fn render_discuss(&self, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
         let rows = self.dialogues.iter().enumerate().map(|(ix, d)| {
             let id: DialogueId = d.id;
-            div()
-                .id(("essay-dlg", ix))
+            shell::pressable(div().id(("essay-dlg", ix)), Role::Button, d.title.clone())
                 .p(px(8.))
                 .rounded(px(7.))
-                .cursor_pointer()
                 .hover(|s| s.bg(c(colors::HOVER)))
                 .flex()
                 .flex_row()
@@ -436,7 +821,7 @@ impl EssayScreen {
             .flex()
             .flex_col()
             .gap(px(10.))
-            .child(Input::new(&self.discuss))
+            .child(div().key_context(ASK).child(Textarea::new(&self.discuss).aria_label("Ask about this section")))
             .child(
                 Button::new("discuss-start")
                     .icon(IconName::MessageCircle)
@@ -445,15 +830,108 @@ impl EssayScreen {
                     .ghost()
                     .on_click(cx.listener(|e, _, window, cx| e.discuss_section(window, cx))),
             )
-            .children((!self.dialogues.is_empty()).then(|| shell::section_title("RECENT DIALOGUES")))
+            .child(self.critic.clone())
+            .children((!self.dialogues.is_empty()).then(|| shell::section_title("Recent dialogues")))
             .children(rows)
             .into_any_element()
     }
 }
 
-/// One source: title + byline ("Sirois & Pychyl · 2013 · Article").
-pub(crate) fn source_row(r: &RankedResource) -> gpui_kit::Div {
-    let res = &r.resource;
+/// What a source row may open: the title's link (the primary page) and one quiet secondary link (the free copy, or a
+/// "Find in library" catalog search when there is no primary page). Links come from `RankedResource::links`
+/// (`cb_types::links::resolve_links`) and are re-checked here and again on click; raw source URLs are never opened.
+pub fn source_actions(r: &RankedResource) -> (Option<SafeLink>, Option<SafeLink>) {
+    actions_of(&r.resource, &r.links)
+}
+
+fn actions_of(res: &Resource, found: &SourceLinks) -> (Option<SafeLink>, Option<SafeLink>) {
+    let ok = |l: &Option<SafeLink>| l.clone().filter(|l| links::recheck(l).is_some());
+    let primary = ok(&found.primary);
+    let secondary = ok(&found.free_copy)
+        .or_else(|| if primary.is_none() { links::library_search(res) } else { None });
+    (primary, secondary)
+}
+
+/// Opens a link only if it still passes the link policy (defense in depth).
+fn open_checked(link: &SafeLink, cx: &mut App) {
+    if let Some(url) = links::recheck(link) {
+        cx.open_url(&url);
+    }
+}
+
+/// Shown where reading would be when no source answered.
+pub(crate) fn unreachable_note(on_retry: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> gpui_kit::Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(6.))
+        .child(shell::muted("Couldn't reach the places reading comes from. Are you online?"))
+        .child(
+            div().flex().child(
+                shell::pressable(div().id("look-again"), Role::Button, "Look for reading again")
+                    .text_size(px(12.5))
+                    .text_color(c(colors::ACCENT))
+                    .hover(|s| s.underline())
+                    .child("Try again")
+                    .on_click(on_retry),
+            ),
+        )
+}
+
+/// "Used in: On time", for a note that is in an essay already.
+pub(crate) fn used_in(placements: &[cb_types::Placement]) -> Option<String> {
+    let mut titles: Vec<&str> = Vec::new();
+    for p in placements {
+        if !titles.contains(&p.doc_title.as_str()) {
+            titles.push(&p.doc_title);
+        }
+    }
+    (!titles.is_empty()).then(|| format!("Used in: {}", titles.join(", ")))
+}
+
+/// The first three readings, and a "More" link when there are others.
+pub(crate) fn readings(
+    list: &[RankedResource],
+    from: Option<ReadingFrom>,
+    all: bool,
+    on_more: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> gpui_kit::Div {
+    readings_with(list, from, all, on_more, |_, _| None)
+}
+
+/// `readings` with something to do with each of them, after its links. `from` is the note they were found for.
+fn readings_with(
+    list: &[RankedResource],
+    from: Option<ReadingFrom>,
+    all: bool,
+    on_more: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    more: impl Fn(usize, &RankedResource) -> Option<gpui_kit::AnyElement>,
+) -> gpui_kit::Div {
+    let shown = if all { list.len() } else { FIRST_READINGS };
+    let label = if all { "Fewer" } else { "More" };
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(12.))
+        .children(list.iter().take(shown).enumerate().map(|(ix, r)| {
+            let later = crate::reading::Later { ix, reading: r.resource.clone(), from: from.clone() };
+            source_row(ix, &r.resource, &r.links, more(ix, r).into_iter().chain([later.into_any_element()]).collect())
+        }))
+        .children((list.len() > FIRST_READINGS).then(|| {
+            div().flex().child(
+                shell::pressable(div().id("more-readings"), Role::Button, format!("{label} readings"))
+                    .text_size(px(12.5))
+                    .text_color(c(colors::ACCENT))
+                    .hover(|s| s.underline())
+                    .child(label)
+                    .on_click(on_more),
+            )
+        }))
+}
+
+/// One source: title (opens the primary page) + byline ("Sirois & Pychyl · 2013 · Paper") + a quiet line with the
+/// destination domain and "Free to read" / "Find in library", and then what else can be done with it.
+pub(crate) fn source_row(ix: usize, res: &Resource, links: &SourceLinks, more: Vec<gpui_kit::AnyElement>) -> gpui_kit::Div {
     let mut by = Vec::new();
     if !res.authors.is_empty() {
         by.push(res.authors.iter().take(2).cloned().collect::<Vec<_>>().join(" & "));
@@ -462,12 +940,44 @@ pub(crate) fn source_row(r: &RankedResource) -> gpui_kit::Div {
         by.push(y.to_string());
     }
     by.push(format!("{:?}", res.kind));
-    div()
-        .flex()
-        .flex_col()
-        .gap(px(2.))
-        .child(div().text_size(px(13.)).font_weight(FontWeight::MEDIUM).text_color(c(colors::TEXT)).line_clamp(2).child(res.title.clone()))
-        .child(shell::muted(by.join(" · ")))
+    let (primary, secondary) = actions_of(res, links);
+    let title = div()
+        .id(("source-title", ix))
+        .text_size(px(13.))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(c(colors::TEXT))
+        .line_clamp(2)
+        .child(res.title.clone());
+    let title = match primary.clone() {
+        Some(link) => shell::pressable(title, Role::Link, res.title.clone())
+            .hover(|s| s.underline())
+            .on_click(move |_, _, cx| open_checked(&link, cx)),
+        None => title,
+    };
+    let quiet = |t: String| div().text_size(px(11.5)).text_color(c(colors::TEXT_MUTED)).child(t);
+    let host = primary.as_ref().map(|p| p.host.clone());
+    let second = secondary.map(|link| {
+        let label = match link.kind {
+            LinkKind::LibrarySearch => "Find in library".to_string(),
+            _ if host.as_deref() == Some(link.host.as_str()) => "Free to read".to_string(),
+            _ => format!("Free to read · {}", link.host),
+        };
+        shell::pressable(div().id(("source-more", ix)), Role::Link, format!("{label}: {}", res.title))
+            .text_size(px(11.5))
+            .text_color(c(colors::ACCENT))
+            .hover(|s| s.underline())
+            .child(label)
+            .on_click(move |_, _, cx| open_checked(&link, cx))
+    });
+    let links_line = (host.is_some() || second.is_some() || !more.is_empty()).then(|| {
+        div().flex().flex_row().flex_wrap().gap_x(px(10.)).children(host.map(quiet)).children(second).children(more)
+    });
+    div().flex().flex_col().gap(px(2.)).child(title).child(shell::muted(by.join(" · "))).children(links_line)
+}
+
+/// "1,284 words" (the status bar of an essay).
+fn words_label(words: usize) -> String {
+    if words == 1 { "1 word".into() } else { format!("{} words", thousands(words)) }
 }
 
 pub(crate) fn default_format(kind: EntryKind) -> InsertFormat {
@@ -478,26 +988,78 @@ pub(crate) fn default_format(kind: EntryKind) -> InsertFormat {
     }
 }
 
-/// Starts a dialogue in the recommended mode and opens it as a tab.
+/// A dialogue is being started.
+#[derive(Default)]
+struct Starting(bool);
+
+impl Global for Starting {}
+
+/// Starts a dialogue in the recommended mode and opens it as a tab; `failed` runs when it could not start. While one is
+/// being started nothing else is: Enter pressed twice would start two.
 /// TODO(prototype): recommended mode (G13); always Open for now.
-pub(crate) fn start_and_open(seed: Seed, first_message: Option<String>, window: &mut Window, cx: &mut App) {
-    let pending = cb_ui_kit::core(cx).start_dialogue(StartDialogue {
+pub(crate) fn start_and_open(
+    seed: Seed,
+    first_message: Option<String>,
+    failed: impl FnOnce(&mut Window, &mut App) + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    start_saying(seed, Saying::Author(first_message), failed, window, cx);
+}
+
+/// Who says the first words of a dialogue.
+pub(crate) enum Saying {
+    /// The author, or nobody yet.
+    Author(Option<String>),
+    /// The AI: something it has said already.
+    Ai { title: String, words: String },
+}
+
+pub(crate) fn start_saying(
+    seed: Seed,
+    saying: Saying,
+    failed: impl FnOnce(&mut Window, &mut App) + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    if std::mem::replace(&mut cx.default_global::<Starting>().0, true) {
+        failed(window, cx);
+        return;
+    }
+    let (title, first_message, point) = match saying {
+        Saying::Author(first) => (first.as_deref().map(crate::dialogue::title_from), first, None),
+        Saying::Ai { title, words } => (Some(title), None, Some(words)),
+    };
+    let start = StartDialogue {
         mode: DialogueMode::Open,
         seed,
-        title: None,
+        // Without a question the core names it after what is discussed.
+        title,
         first_message,
         challenge: Challenge::Gentle,
         use_book: true,
-        think_deeper: false,
-    });
+        depth: None,
+    };
+    let core = cb_ui_kit::core(cx);
+    let pending = match point {
+        Some(point) => core.discuss_point(start, point),
+        None => core.start_dialogue(start),
+    };
     window
         .spawn(cx, async move |cx| {
             let r = pending.await;
-            cx.update(|window, cx| match r {
-                Ok(d) => with_workspace(window, cx, move |ws, window, cx| {
-                    ws.open(Screen::Dialogue { id: Some(d.id) }, window, cx)
-                }),
-                Err(e) => set_status(window, cx, format!("Couldn't start a dialogue: {}", e.title)),
+            cx.update(|window, cx| {
+                cx.default_global::<Starting>().0 = false;
+                match r {
+                    Ok(d) => with_workspace(window, cx, move |ws, window, cx| {
+                        ws.open(Screen::Dialogue { id: Some(d.id) }, window, cx)
+                    }),
+                    Err(e) => {
+                        let why = if e.detail.is_empty() { &e.title } else { &e.detail };
+                        set_status(window, cx, format!("Couldn't start a dialogue: {why}"));
+                        failed(window, cx);
+                    }
+                }
             })
             .ok();
         })
@@ -505,44 +1067,123 @@ pub(crate) fn start_and_open(seed: Seed, first_message: Option<String>, window: 
 }
 
 impl Render for EssayScreen {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let me = cx.entity().downgrade();
+        let wide = crate::page_width(cx.entity_id(), window, cx);
+        let narrow = wide < NARROW;
+        let name = match &self.renaming {
+            Some((name, _)) => {
+                div().flex_1().min_w_0().max_w(px(320.)).ml(px(4.)).child(name.clone()).into_any_element()
+            }
+            None => shell::pressable(div().id("essay-title"), Role::Button, format!("{}, rename", self.title()))
+                .aria_keyshortcuts("F2")
+                .min_w_0()
+                .px(px(6.))
+                .py(px(3.))
+                .rounded(px(5.))
+                .truncate()
+                .text_color(c(colors::TEXT))
+                .hover(|s| s.bg(c(colors::HOVER)))
+                .tooltip(|window, cx| Tooltip::new("Rename (F2)").build(window, cx))
+                .child(self.title())
+                .on_click(cx.listener(|s, _, window, cx| s.rename(window, cx)))
+                .into_any_element(),
+        };
+        let place = self.render_place(narrow);
+        let first = place.is_none() && self.renaming.is_none();
+        let breadcrumb = div()
+            .flex_1()
+            .min_w_0()
+            // What comes first begins where the words over any page do.
+            .ml(px(if first { -6. } else { 0. }))
+            .mr(px(if narrow { 4. } else { 12. }))
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(4.))
+            .children(place)
+            .child(name);
+        let listed = self.editor.read(cx).editor.bibliography().is_some();
+        let has_chapter =
+            self.doc.as_ref().is_some_and(|d| crate::from_lesson::has_chapter(cb_types::WorkRef::Essay(d.id), cx));
+        let insert = Button::new("essay-insert")
+            .icon(IconName::CornerDownLeft)
+            .tooltip("Insert from Common Book (Ctrl+;)")
+            .small()
+            .ghost()
+            .on_click(cx.listener(|s, _, window, cx| s.open_insert_picker(window, cx)));
         let header_actions = div()
             .flex()
             .flex_row()
+            .flex_none()
             .gap(px(4.))
-            .child(
-                Button::new("essay-insert")
-                    .icon(IconName::CornerDownLeft)
-                    .label("Insert")
-                    .tooltip("Insert from Common Book (Ctrl+;)")
-                    .small()
-                    .ghost()
-                    .on_click(cx.listener(|s, _, window, cx| s.open_insert_picker(window, cx))),
-            )
-            .child(Button::new("essay-history").label("Version history").small().ghost().on_click(cx.listener(
-                move |s, _, window, cx| {
-                    if let Some(d) = s.doc.clone() {
-                        s.save(SaveReason::Explicit, window, cx);
-                        with_workspace(window, cx, move |ws, window, cx| {
-                            ws.open(Screen::History { doc: d.id, title: d.title }, window, cx)
-                        });
-                    }
-                },
-            )))
+            .child(if narrow { insert.accessibility_label("Insert") } else { insert.label("Insert") })
             .child(
                 Button::new("essay-save")
-                    .label(if self.dirty { "Save" } else { "Saved" })
+                    .label(if self.saved == self.edits { "Saved" } else { "Save" })
+                    .tooltip("Save now (Ctrl+S)")
                     .small()
                     .ghost()
                     .on_click(cx.listener(|s, _, window, cx| s.save(SaveReason::Explicit, window, cx))),
+            )
+            .child(
+                Button::new("essay-more")
+                    .icon(IconName::Ellipsis)
+                    .tooltip("Rename, move, versions, bibliography, export, print, delete")
+                    .small()
+                    .ghost()
+                    .dropdown_menu(move |menu, _, _| {
+                        let item = |label: &'static str, f: fn(&mut Self, &mut Window, &mut Context<Self>)| {
+                            let me = me.clone();
+                            PopupMenuItem::new(label).on_click(move |_, window, cx| {
+                                me.update(cx, |s, cx| f(s, window, cx)).ok();
+                            })
+                        };
+                        let menu = if has_chapter {
+                            menu.item(item("Go to the chapter", Self::go_to_chapter)).separator()
+                        } else {
+                            menu
+                        };
+                        menu.item(item("Rename", Self::rename))
+                            .item(item("Move to…", Self::move_to))
+                            .item(item("Version history", Self::open_history))
+                            .item(PopupMenuItem::new("Focus mode").action(Box::new(cb_ui_kit::ToggleFocusMode)))
+                            .separator()
+                            .item(item(if listed { "Update bibliography" } else { "Add bibliography" }, Self::add_bibliography))
+                            .item(item("Export to Word…", Self::export_to_word))
+                            .item(item("Export to PDF…", Self::export_to_pdf))
+                            .item(item("Print…", Self::print))
+                            .separator()
+                            .item(item("Delete essay", Self::delete))
+                    }),
+            )
+            .child(
+                Button::new("essay-side")
+                    .icon(IconName::PanelRight)
+                    .tooltip(if self.side_open {
+                        "Close the side panel"
+                    } else {
+                        "Outline, notes, reading and discussion"
+                    })
+                    .small()
+                    .ghost()
+                    .selected(self.side_open)
+                    .aria_expanded(self.side_open)
+                    .on_click(cx.listener(|s, _, _, cx| s.toggle_side(cx))),
             );
         let banner = self.read_only.clone().or_else(|| self.error.clone()).map(|msg| {
             div().px(px(20.)).py(px(6.)).text_size(px(12.)).text_color(c(colors::WARN)).child(msg)
         });
-        let segs = [(Pane::Related, "Related"), (Pane::Sources, "Sources"), (Pane::Discuss, "Discuss")].map(|(p, label)| {
+        let segs = [
+            (Pane::Outline, "Outline"),
+            (Pane::Related, "Notes"),
+            (Pane::Sources, "Reading"),
+            (Pane::Discuss, "Discuss"),
+        ]
+        .map(|(p, label)| {
             let on = p == self.pane;
-            div()
-                .id(label)
+            shell::pressable(div().id(label), Role::Tab, label)
+                .aria_selected(on)
                 .flex_1()
                 .h(px(24.))
                 .flex()
@@ -550,17 +1191,88 @@ impl Render for EssayScreen {
                 .justify_center()
                 .rounded(px(5.))
                 .text_size(px(12.5))
-                .cursor_pointer()
                 .text_color(c(if on { colors::TEXT } else { colors::TEXT_STATUS }))
                 .when_on(on)
                 .child(label)
                 .on_click(cx.listener(move |e, _, _, cx| e.set_pane(p, cx)))
         });
-        let pane = match self.pane {
-            Pane::Related => self.render_related(cx),
-            Pane::Sources => self.render_sources(),
-            Pane::Discuss => self.render_discuss(cx),
-        };
+        // In focus mode only the text is left, and the title while it is being changed.
+        let alone = cb_ui_kit::page_alone(cx);
+        let width = self.editor.update(cx, |v, cx| {
+            v.keep_in_middle = alone && essay_look::keeps_the_middle(cx);
+            v.page_width()
+        });
+        let fits = wide >= SIDE + BESIDE_SIDE;
+        self.fit_side(fits, cx);
+        let side_shown = self.side_open && !alone;
+        self.side_over = side_shown && !fits;
+        let over = self.side_over;
+        let around = crate::around_text(if side_shown && !over { wide - SIDE } else { wide });
+        let side = side_shown.then(|| {
+            let parts = || div().flex().flex_col().gap(px(14.));
+            let pane = match self.pane {
+                Pane::Outline => parts().child(self.outline.clone()).child(self.cuttings.clone()).into_any_element(),
+                Pane::Related => {
+                    parts().child(self.aside.clone()).child(self.render_related(window, cx)).into_any_element()
+                }
+                Pane::Sources => self.render_sources(cx),
+                Pane::Discuss => self.render_discuss(cx),
+            };
+            let panel = div().id("inspector").role(Role::Complementary).aria_label("Side panel");
+            let panel = if over {
+                panel.absolute().top_0().right_0().max_w_full().occlude().shadow_lg()
+            } else {
+                panel.flex_none()
+            };
+            let inside = div()
+                .id("inspector-body")
+                .size_full()
+                .p(px(14.))
+                .flex()
+                .flex_col()
+                .gap(px(14.))
+                .child(
+                    div()
+                        .id("inspector-tabs")
+                        .role(Role::TabList)
+                        .aria_label("Side panel")
+                        .p(px(2.))
+                        .flex()
+                        .flex_row()
+                        .rounded(px(7.))
+                        .bg(c(colors::POPOVER))
+                        .border_1()
+                        .border_color(c(colors::BORDER))
+                        .children(segs),
+                )
+                .child(pane);
+            panel
+                .w(px(SIDE))
+                .h_full()
+                .bg(c(colors::RIGHT_PANEL))
+                .border_l_1()
+                .border_color(c(colors::BORDER))
+                .child(cb_ui_kit::scrolls(inside))
+        });
+        let top = px(match (alone, narrow) {
+            (true, _) => 72.,
+            (_, true) => 16.,
+            _ => 40.,
+        });
+        let text = div()
+            // A click on what is seen of the text beside the panel goes back to it.
+            .on_mouse_down(MouseButton::Left, cx.listener(|s, _, _, cx| s.uncover_text(cx)))
+            // Beside the text too, where there is nothing but the page.
+            .on_scroll(cx.listener(|s, e, window, cx| s.editor.update(cx, |v, cx| v.wheel(e, window, cx))))
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .pt(top)
+            .px(px(around))
+            .flex()
+            .justify_center()
+            .child(div().w_full().max_w(px(width)).h_full().child(self.editor.clone()));
+        let text = cb_ui_kit::around("essay-text", &self.editor.read(cx).scroll_handle(), text).free(top).shy(alone);
         div()
             .id("essay")
             .key_context(CONTEXT)
@@ -569,53 +1281,27 @@ impl Render for EssayScreen {
             .flex_col()
             .on_action(cx.listener(|s, _: &SaveEssay, window, cx| s.save(SaveReason::Explicit, window, cx)))
             .on_action(cx.listener(|s, _: &InsertFromBook, window, cx| s.open_insert_picker(window, cx)))
-            .child(shell::page_header(format!("Essays  ›  {}", self.title()), header_actions))
-            .child(formatting_toolbar(&self.editor, cx))
+            .on_action(cx.listener(|s, _: &RenameEssay, window, cx| s.rename(window, cx)))
+            .on_action(cx.listener(|s, _: &crate::GoToChapter, window, cx| s.go_to_chapter(window, cx)))
+            .on_action(cx.listener(|s, _: &PutAside, window, cx| s.put_aside(window, cx)))
+            .on_action(cx.listener(|s, _: &AddBibliography, window, cx| s.add_bibliography(window, cx)))
+            .on_action(cx.listener(|s, _: &ExportToWord, window, cx| s.export_to_word(window, cx)))
+            .on_action(cx.listener(|s, _: &ExportToPdf, window, cx| s.export_to_pdf(window, cx)))
+            .on_action(cx.listener(|s, _: &PrintEssay, window, cx| s.print(window, cx)))
+            .on_action(|_: &ToggleSpelling, window, cx| spelling::toggle(window, cx))
+            .children((!alone || self.renaming.is_some()).then(|| shell::page_header(breadcrumb, header_actions)))
+            .children((!alone).then(|| formatting_toolbar(&self.editor, wide, cx)))
             .children(banner)
+            .children(self.asking_bar(cx))
             .child(
                 div()
+                    .relative()
                     .flex_1()
                     .min_h_0()
                     .flex()
                     .flex_row()
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .h_full()
-                            .pt(px(40.))
-                            .px(px(48.))
-                            .flex()
-                            .justify_center()
-                            .child(div().w_full().max_w(px(700.)).h_full().child(self.editor.clone())),
-                    )
-                    .child(
-                        div()
-                            .id("inspector")
-                            .w(px(320.))
-                            .flex_none()
-                            .h_full()
-                            .overflow_y_scroll()
-                            .bg(c(colors::RIGHT_PANEL))
-                            .border_l_1()
-                            .border_color(c(colors::BORDER))
-                            .p(px(14.))
-                            .flex()
-                            .flex_col()
-                            .gap(px(14.))
-                            .child(
-                                div()
-                                    .p(px(2.))
-                                    .flex()
-                                    .flex_row()
-                                    .rounded(px(7.))
-                                    .bg(c(colors::POPOVER))
-                                    .border_1()
-                                    .border_color(c(0x222329))
-                                    .children(segs),
-                            )
-                            .child(pane),
-                    ),
+                    .child(text)
+                    .children(side),
             )
     }
 }
@@ -625,12 +1311,81 @@ trait OnExt: Sized {
 }
 impl OnExt for gpui_kit::Stateful<gpui_kit::Div> {
     fn when_on(self, on: bool) -> Self {
-        if on { self.bg(c(0x2A2B31)).font_weight(FontWeight::MEDIUM) } else { self }
+        if on { self.bg(c(colors::SEGMENT)).font_weight(FontWeight::MEDIUM) } else { self }
     }
 }
 
 impl gpui_kit::Focusable for EssayScreen {
     fn focus_handle(&self, cx: &App) -> gpui_kit::FocusHandle {
         self.editor.focus_handle(cx)
+    }
+}
+
+#[cfg(test)]
+mod source_link_tests {
+    use super::source_actions;
+    use cb_types::links::{LinkKind, SafeLink, resolve_links};
+    use cb_types::{RankedResource, Resource, ResourceId, ResourceKind, ScoreFeatures, SuggestionState};
+
+    fn ranked(kind: ResourceKind, url: &str, doi: Option<&str>, oa: Option<&str>) -> RankedResource {
+        let resource = Resource {
+            id: ResourceId::new(),
+            kind,
+            title: "Akrasia".into(),
+            authors: Vec::new(),
+            year: None,
+            venue: None,
+            doi: doi.map(Into::into),
+            url: url.into(),
+            oa_url: oa.map(Into::into),
+            snippet: None,
+            citations: None,
+            hits: Vec::new(),
+        };
+        RankedResource {
+            links: resolve_links(&resource),
+            resource,
+            score: 0.5,
+            features: ScoreFeatures {
+                semantic: None,
+                lexical: 0.0,
+                rrf: 0.0,
+                llm: None,
+                authority: 0.0,
+                impact: 0.0,
+                access: 0.0,
+            },
+            relation: None,
+            why: None,
+            state: SuggestionState::Suggested,
+        }
+    }
+
+    #[test]
+    fn rows_open_only_checked_links() {
+        let (p, s) = source_actions(&ranked(ResourceKind::Encyclopedia, "https://iep.utm.edu/akrasia/", None, None));
+        assert_eq!(p.unwrap().url, "https://iep.utm.edu/akrasia/");
+        assert_eq!(s, None);
+
+        let (p, s) = source_actions(&ranked(
+            ResourceKind::Paper,
+            "https://openalex.org/W1",
+            Some("10.3389/fpsyg.2014.00611"),
+            Some("https://www.frontiersin.org/articles/10.3389/fpsyg.2014.00611/pdf"),
+        ));
+        assert_eq!(p.unwrap().host, "doi.org");
+        assert_eq!(s.unwrap().kind, LinkKind::FreeCopy);
+
+        // Nothing trusted: no primary link, only our own catalog search.
+        let (p, s) = source_actions(&ranked(ResourceKind::Paper, "javascript:alert(1)", Some("nope"), Some("https://evil.example/x.pdf")));
+        assert_eq!(p, None);
+        assert_eq!(s.unwrap().kind, LinkKind::LibrarySearch);
+
+        // A tampered stored link is dropped before display.
+        let mut r = ranked(ResourceKind::Encyclopedia, "https://iep.utm.edu/akrasia/", None, None);
+        r.links.primary = Some(SafeLink { url: "https://evil.example/".into(), host: "iep.utm.edu".into(), kind: LinkKind::Entry });
+        let (p, s) = source_actions(&r);
+        assert_eq!(p, None);
+        assert_eq!(s.unwrap().kind, LinkKind::LibrarySearch);
     }
 }

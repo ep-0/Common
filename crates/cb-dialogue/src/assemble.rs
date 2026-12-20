@@ -41,6 +41,15 @@ impl ContextBudget {
             fold_trigger: 0.85,
         }
     }
+
+    /// The most tokens a prompt may take: the context without the room for the reply and the safety margin.
+    #[must_use]
+    pub fn room(&self) -> u32 {
+        let margin = (self.num_ctx as f32 * self.margin) as u32;
+        self.num_ctx
+            .saturating_sub(self.reserve_output)
+            .saturating_sub(margin)
+    }
 }
 
 impl Default for ContextBudget {
@@ -108,11 +117,7 @@ pub fn assemble(
     let mut costs: Vec<u32> = live.iter().map(|t| est(&t.sent_content)).collect();
     let system_tokens = est(stored_system);
     let new_tokens = est(&new_user);
-    let margin = (budget.num_ctx as f32 * budget.margin) as u32;
-    let limit = budget
-        .num_ctx
-        .saturating_sub(budget.reserve_output)
-        .saturating_sub(margin);
+    let limit = budget.room();
     let mut first = 0usize;
     let total = |first: usize, costs: &[u32]| {
         system_tokens + new_tokens + costs[first..].iter().copied().sum::<u32>()

@@ -8,16 +8,16 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use cb_types::{
-    Attention, CalibrationResult, Capture, CiteStyle, CiteTargetView, CollectionId, CollectionKind,
-    CollectionView, CoreEvent, CritiqueComment, CritiqueIssue, DeleteMode, DialogueControl,
-    DialogueId, DialogueQuery, DialogueSummary, DialogueView, DocId, DraftCapture, EntryDetail,
-    EntryId, EntryPatch, EntryQuery, EntrySummary, ExportFormat, Facets, HarvestResult,
+    Attention, Bibliography, CalibrationResult, Capture, CiteStyle, CiteTargetView, CollectionId, CollectionKind,
+    CollectionView, CoreEvent, CourseId, CourseSummary, CourseView, CritiqueComment, CritiqueIssue, DeleteMode, Depth, DialogueControl,
+    DialogueId, DialogueMode, DialogueQuery, DialogueSummary, DialogueView, DocId, DraftCapture, EntryDetail,
+    EntryId, EntryPatch, EntryQuery, EntrySummary, ExportFormat, Facets, FolderContents, Folio, HarvestResult,
     HeadlinePref, HostState, InsertFormat, InsertPayload, InsertTarget, InsightCandidate, JobId,
-    LibraryNodeView, MachineFacts, ModelRole, ModelStatus, OpenedDoc, Page, PullProgressView,
-    QuestionId, RankedResource, RecentDoc, RecoveryChoice, RecoveryItem, RefineStyle, ResourceId,
-    SaveReason, SavedDoc, SearchHit, SecretsPatch, SecretsStatus, Settings, SettingsEdit,
+    LessonPlace, LessonRef, LessonSay, LessonsCheck, LessonsFrom, LibraryNodeView, MachineFacts, ModelRole, ModelStatus, OpenedDoc, Page, PullProgressView,
+    QuestionId, RankedResource, RecentDoc, RecoveryChoice, RecoveryItem, RefineStyle, Resource, ResourceId,
+    SaveReason, SavedDoc, SearchHit, SecretsPatch, SecretsStatus, SessionState, Settings, SettingsEdit, Shelf,
     ShutdownReport, SnapshotMeta, SpellConfig, StageSet, StartDialogue, Suggestion,
-    SuggestionState, SystemStatus, TurnId, TurnOptions,
+    SuggestionState, SystemStatus, TrashItem, TrashRef, TrashedDialogue, TurnId, TurnOptions, WorkRef,
 };
 
 use super::FakeScript;
@@ -99,6 +99,8 @@ pub(super) fn start(script: FakeScript) -> Arc<dyn CoreApi> {
         library,
         questions,
         fail_captures,
+        on_battery,
+        no_models,
     } = script;
     let recovery = Arc::new(FakeRecovery::default());
     let mut state = State::new(
@@ -110,6 +112,10 @@ pub(super) fn start(script: FakeScript) -> Arc<dyn CoreApi> {
         Arc::clone(&recovery),
     );
     state.tokens_per_s = tokens_per_s;
+    state.on_battery = on_battery;
+    if no_models {
+        state.installed.clear();
+    }
     let inner = Arc::new_cyclic(|weak| Inner {
         state: Mutex::new(state),
         hub: Hub::default(),
@@ -222,7 +228,9 @@ impl CoreApi for FakeCore {
     }
 
     fn entry_detail(&self, id: EntryId) -> Pending<Option<EntryDetail>> {
-        self.call(move |st, _| Ok(st.entries.get(&id).map(|e| e.detail.clone())))
+        self.call(move |st, _| {
+            Ok(st.entries.get(&id).map(|e| EntryDetail { source: super::entries::source_of(e), ..e.detail.clone() }))
+        })
     }
 
     fn mark_seen(&self, id: EntryId) {
@@ -303,6 +311,18 @@ impl CoreApi for FakeCore {
         self.call(move |st, fx| st.format_insert(target, format, style, fx))
     }
 
+    fn insert_cited(&self, target: InsertTarget, format: InsertFormat, before: Vec<String>) -> Pending<InsertPayload> {
+        self.call(move |st, fx| st.insert_cited(target, format, &before, fx))
+    }
+
+    fn cite_reading(&self, reading: Resource, before: Vec<String>) -> Pending<String> {
+        self.call(move |st, _| Ok(st.cite_reading(reading, &before)))
+    }
+
+    fn bibliography(&self, doc: DocId, text: String) -> Pending<Bibliography> {
+        self.call(move |st, _| Ok(st.bibliography(doc, &text)))
+    }
+
     fn complete_titles(&self, prefix: String, limit: u32) -> Pending<Vec<(EntryId, String)>> {
         self.call(move |st, _| Ok(st.complete_titles(&prefix, limit)))
     }
@@ -338,7 +358,11 @@ impl CoreApi for FakeCore {
     }
 
     fn remove_from_collection(&self, c: CollectionId, e: EntryId) -> Pending<()> {
-        self.call(move |st, _| st.remove_from_collection(c, e))
+        self.call(move |st, fx| st.remove_from_collection(c, e, fx))
+    }
+
+    fn folio(&self, doc: DocId) -> Pending<Folio> {
+        self.call(move |st, _| Ok(st.folio(doc)))
     }
 
     fn reorder_collection(
@@ -357,7 +381,15 @@ impl CoreApi for FakeCore {
     }
 
     fn open_doc(&self, path: PathBuf) -> Pending<OpenedDoc> {
-        self.call(move |st, _| st.open_doc(&path))
+        self.call(move |st, _| st.open_file(&path))
+    }
+
+    fn open_essay(&self, doc: DocId) -> Pending<OpenedDoc> {
+        self.call(move |st, _| {
+            let path = st.library.path_of(doc)?;
+            st.library.start_editing(doc);
+            st.open_doc(&path)
+        })
     }
 
     fn new_doc(&self, dir: Option<PathBuf>, title: String) -> Pending<OpenedDoc> {
@@ -367,14 +399,34 @@ impl CoreApi for FakeCore {
         })
     }
 
+    fn shelf(&self) -> Pending<Shelf> {
+        self.call(|st, fx| Ok(st.shelf(fx)))
+    }
+
+    fn draft_in(&self, draft: DocId, dir: PathBuf) -> Pending<()> {
+        self.call(move |st, _| {
+            st.library.draft_in(draft, dir);
+            Ok(())
+        })
+    }
+
+    fn folder_contents(&self, dir: PathBuf) -> Pending<FolderContents> {
+        self.call(move |st, _| st.library.contents(&dir))
+    }
+
     fn create_folder(&self, parent: PathBuf, name: String) -> Pending<PathBuf> {
-        self.call(move |st, _| st.library.create_folder(&parent, &name))
+        self.call(move |st, fx| {
+            let made = st.library.create_folder(&parent, &name)?;
+            fx.emit(CoreEvent::ListsChanged);
+            Ok(made)
+        })
     }
 
     fn rename_path(&self, from: PathBuf, to_name: String) -> Pending<PathBuf> {
         self.call(move |st, fx| {
             let (to, moves) = st.library.rename(&from, &to_name)?;
-            st.apply_moves(moves, false, fx);
+            st.library.named_by_a_person(&to);
+            st.path_moved(&from, &to, moves, false, fx);
             Ok(to)
         })
     }
@@ -382,7 +434,7 @@ impl CoreApi for FakeCore {
     fn move_path(&self, from: PathBuf, to_dir: PathBuf) -> Pending<PathBuf> {
         self.call(move |st, fx| {
             let (to, moves) = st.library.move_to(&from, &to_dir)?;
-            st.apply_moves(moves, false, fx);
+            st.path_moved(&from, &to, moves, false, fx);
             Ok(to)
         })
     }
@@ -390,7 +442,7 @@ impl CoreApi for FakeCore {
     fn trash_path(&self, path: PathBuf) -> Pending<PathBuf> {
         self.call(move |st, fx| {
             let (to, moves) = st.library.trash(&path)?;
-            st.apply_moves(moves, true, fx);
+            st.path_moved(&path, &to, moves, true, fx);
             Ok(to)
         })
     }
@@ -404,10 +456,35 @@ impl CoreApi for FakeCore {
     }
 
     fn save_doc(&self, doc: DocId, text: String, reason: SaveReason) -> Pending<SavedDoc> {
-        self.call(move |st, _| {
-            let saved = st.library.save(doc, text, reason)?;
-            st.recovery.discard(doc);
-            Ok(saved)
+        self.call(move |st, _| st.saving(doc, text, |library, text| library.save(doc, text, reason)))
+    }
+
+    fn save_new_doc(&self, draft: DocId, text: String, reason: SaveReason) -> Pending<SavedDoc> {
+        self.call(move |st, _| st.saving(draft, text, |library, text| library.save_new(draft, text, reason)))
+    }
+
+    fn name_after_text(&self, doc: DocId, title: String) -> Pending<()> {
+        self.call(move |st, fx| {
+            let moves = st.library.name_after_text(doc, &title)?;
+            st.apply_moves(moves, false, fx);
+            Ok(())
+        })
+    }
+
+    fn close_doc(&self, doc: DocId, unsaved: Option<String>, title: Option<String>) -> Pending<()> {
+        self.call(move |st, fx| {
+            // Notes set aside for it, or passages put aside with it, keep a blank essay out of the trash.
+            let gathered = st.gathered(st.library.known(doc).unwrap_or(doc));
+            let title = title.as_deref();
+            let (named, trashed) = match unsaved {
+                Some(text) => {
+                    st.saving(doc, text, |library, text| library.close(doc, Some(text), title, gathered))?
+                }
+                None => st.library.close(doc, None, title, gathered)?,
+            };
+            st.apply_moves(named, false, fx);
+            st.apply_moves(trashed, true, fx);
+            Ok(())
         })
     }
 
@@ -422,6 +499,7 @@ impl CoreApi for FakeCore {
                     doc,
                     from,
                     to,
+                    title: saved.meta.title.clone(),
                     trashed: false,
                 });
             }
@@ -429,8 +507,32 @@ impl CoreApi for FakeCore {
         })
     }
 
-    fn check_external_change(&self, doc: DocId) -> Pending<Option<String>> {
-        self.call(move |st, _| st.library.external_change(doc))
+    fn text_in_file(&self, doc: DocId) -> Pending<cb_types::FileText> {
+        self.call(move |st, _| st.library.text_in_file(doc))
+    }
+
+    fn took_text(&self, doc: DocId, text: String, before: String) -> Pending<()> {
+        self.call(move |st, _| {
+            st.library.took_text(doc, text, &before)?;
+            st.recovery.discard(doc);
+            Ok(())
+        })
+    }
+
+    fn put_aside(&self, doc: DocId, text: String) -> Pending<cb_types::Cutting> {
+        self.call(move |st, _| st.library.put_aside(doc, text))
+    }
+
+    fn cuttings(&self, doc: DocId) -> Pending<Vec<cb_types::Cutting>> {
+        self.call(move |st, _| Ok(st.library.cuttings(doc)))
+    }
+
+    fn delete_cutting(&self, id: cb_types::CuttingId) -> Pending<()> {
+        self.call(move |st, _| st.library.mark_cutting(id, true))
+    }
+
+    fn restore_cutting(&self, id: cb_types::CuttingId) -> Pending<()> {
+        self.call(move |st, _| st.library.mark_cutting(id, false))
     }
 
     fn record_insertion(&self, doc: DocId, payload: InsertPayload) -> Pending<()> {
@@ -443,7 +545,7 @@ impl CoreApi for FakeCore {
         text: String,
         fmt: ExportFormat,
         dest: PathBuf,
-    ) -> Pending<()> {
+    ) -> Pending<PathBuf> {
         self.call(move |st, _| {
             let meta = st.library.meta(doc).ok_or_else(|| not_found("document"))?;
             let body = match fmt {
@@ -452,8 +554,10 @@ impl CoreApi for FakeCore {
                 ExportFormat::Docx => {
                     format!("[fake .docx export of \"{}\"]\n\n{text}", meta.title)
                 }
+                ExportFormat::Pdf => format!("[fake .pdf export of \"{}\"]\n\n{text}", meta.title),
             };
-            st.library.write_file(&dest, body)
+            st.library.write_file(&dest, body)?;
+            Ok(dest)
         })
     }
 
@@ -462,7 +566,7 @@ impl CoreApi for FakeCore {
     fn print_doc(&self, doc: DocId, text: String) -> Pending<PathBuf> {
         self.call(move |st, _| {
             let meta = st.library.meta(doc).ok_or_else(|| not_found("document"))?;
-            let path = std::env::temp_dir().join(format!("common-book-print-{doc}.html"));
+            let path = std::env::temp_dir().join(format!("common-print-{doc}.html"));
             st.library
                 .write_file(&path, html_page(&meta.title, &text))?;
             Ok(path)
@@ -474,7 +578,10 @@ impl CoreApi for FakeCore {
     }
 
     fn snapshot_now(&self, doc: DocId, text: String) -> Pending<SnapshotMeta> {
-        self.call(move |st, _| st.library.snapshot(doc, text, "manual"))
+        self.call(move |st, _| {
+            st.library.keep(doc, &text, cb_types::kept::MANUAL)?;
+            st.library.snapshots(doc)?.into_iter().next().ok_or_else(|| not_found("version"))
+        })
     }
 
     fn snapshot_text(&self, doc: DocId, id: i64) -> Pending<String> {
@@ -493,7 +600,10 @@ impl CoreApi for FakeCore {
                 .map(|item| Some(item.journal_text))
                 .ok_or_else(|| not_found("recovered text")),
             RecoveryChoice::Discard => {
-                st.recovery.discard(doc);
+                if let Some(item) = st.recovery.item(doc).filter(|_| !st.library.is_asked(doc)) {
+                    st.library.keep(doc, &item.journal_text, cb_types::kept::UNSAVED)?;
+                    st.recovery.discard(doc);
+                }
                 Ok(None)
             }
         })
@@ -509,10 +619,36 @@ impl CoreApi for FakeCore {
         })
     }
 
+    fn ignored_words(&self, doc: DocId) -> Pending<Vec<String>> {
+        self.call(move |st, _| Ok(st.ignored_words.get(&doc).cloned().unwrap_or_default()))
+    }
+
+    fn session(&self) -> Pending<SessionState> {
+        self.call(|st, _| Ok(st.session_now()))
+    }
+
+    fn save_session(&self, session: SessionState) -> Pending<()> {
+        self.call(move |st, _| {
+            st.session = session;
+            Ok(())
+        })
+    }
+
+    fn ignore_word(&self, doc: DocId, word: String) -> Pending<()> {
+        self.call(move |st, _| {
+            st.ignored_words.entry(doc).or_default().push(word);
+            Ok(())
+        })
+    }
+
     // ---- dialogue ----
 
     fn start_dialogue(&self, s: StartDialogue) -> Pending<DialogueView> {
-        self.call(move |st, fx| st.start_dialogue(s, fx))
+        self.call(move |st, fx| st.start_dialogue(s, None, fx))
+    }
+
+    fn discuss_point(&self, s: StartDialogue, point: String) -> Pending<DialogueView> {
+        self.call(move |st, fx| st.start_dialogue(s, Some(point), fx))
     }
 
     fn dialogue(&self, id: DialogueId) -> Pending<DialogueView> {
@@ -549,12 +685,78 @@ impl CoreApi for FakeCore {
         self.call(move |st, fx| st.stop_turn(id, fx))
     }
 
+    fn hurry_turn(&self, id: DialogueId) -> Pending<()> {
+        self.call(move |st, fx| st.hurry_turn(id, fx))
+    }
+
+    fn expected_times(&self) -> Pending<Vec<(Depth, u32)>> {
+        self.respond(Ok(dialogue::expected_times()))
+    }
+
     fn dialogue_control(&self, id: DialogueId, c: DialogueControl) -> Pending<()> {
         self.call(move |st, fx| st.dialogue_control(id, c, fx))
     }
 
-    fn harvest(&self, id: DialogueId) -> Pending<HarvestResult> {
-        self.call(move |st, _| st.harvest(id))
+    fn open_in_mode(&self, id: DialogueId, mode: DialogueMode, o: TurnOptions) -> Pending<DialogueView> {
+        self.call(move |st, fx| st.open_in_mode(id, mode, &o, fx))
+    }
+
+    fn delete_dialogue(&self, id: DialogueId) -> Pending<()> {
+        self.call(move |st, fx| st.delete_dialogue(id, fx))
+    }
+
+    fn restore_dialogue(&self, id: DialogueId) -> Pending<()> {
+        self.call(move |st, fx| st.restore_dialogue(id, fx))
+    }
+
+    fn deleted_dialogues(&self) -> Pending<Vec<TrashedDialogue>> {
+        self.call(move |st, _| Ok(st.deleted_dialogues()))
+    }
+
+    fn trash(&self) -> Pending<Vec<TrashItem>> {
+        self.call(move |st, _| Ok(st.trash()))
+    }
+
+    fn restore_from_trash(&self, what: TrashRef) -> Pending<()> {
+        self.call(move |st, fx| st.restore_from_trash(what, fx))
+    }
+
+    fn delete_for_good(&self, what: Vec<TrashRef>) -> Pending<u32> {
+        self.call(move |st, fx| Ok(st.delete_for_good(what, fx)))
+    }
+
+    fn reading_list(&self) -> Pending<Vec<cb_types::ReadingItem>> {
+        self.call(move |st, _| Ok(st.reading_list()))
+    }
+
+    fn put_on_reading_list(&self, item: cb_types::ReadingItem) -> Pending<ResourceId> {
+        self.call(move |st, fx| Ok(st.put_on_reading_list(item, fx)))
+    }
+
+    fn remove_from_reading_list(&self, id: ResourceId) -> Pending<()> {
+        self.call(move |st, fx| {
+            st.remove_from_reading_list(id, fx);
+            Ok(())
+        })
+    }
+
+    fn earlier_note(&self, another: bool) -> Pending<Option<cb_types::EarlierNote>> {
+        self.call(move |st, _| Ok(st.earlier_note(another)))
+    }
+
+    fn hide_earlier_note(&self) -> Pending<()> {
+        self.call(move |st, _| {
+            st.hide_earlier_note();
+            Ok(())
+        })
+    }
+
+    fn harvest(&self, id: DialogueId, job: JobId) -> Pending<HarvestResult> {
+        let latency = self.inner.latency;
+        self.call(move |st, fx| {
+            dialogue::signs_of_life(job, latency, fx);
+            st.harvest(id)
+        })
     }
 
     fn save_insights(&self, id: DialogueId, picks: Vec<InsightCandidate>) -> Pending<Vec<EntryId>> {
@@ -566,14 +768,67 @@ impl CoreApi for FakeCore {
         passage: String,
         base_offset: usize,
         focus: Option<CritiqueIssue>,
+        job: JobId,
     ) -> Pending<Vec<CritiqueComment>> {
         // Pure text work: runs without the state lock (a panic here cannot poison it).
         if self.inner.is_stopped() {
             return Pending::ready(Err(CoreError::core_stopped()));
         }
+        let latency = self.inner.latency;
+        self.fire(move |_, fx| dialogue::signs_of_life(job, latency, fx));
         let r = crate::guard::guarded_call(|| dialogue::critique(&passage, base_offset, focus))
             .unwrap_or_else(|panic| Err(CoreError::internal(panic)));
         self.respond(r)
+    }
+
+    // ---- lessons ----
+
+    fn courses(&self) -> Pending<Vec<CourseSummary>> {
+        self.call(|st, _| Ok(st.courses()))
+    }
+
+    fn course(&self, id: CourseId) -> Pending<CourseView> {
+        self.call(move |st, _| st.course(id))
+    }
+
+    fn check_lessons(&self, from: LessonsFrom) -> Pending<LessonsCheck> {
+        self.call(move |st, _| st.check_lessons(from))
+    }
+
+    fn add_lessons(&self, text: String, update: Option<CourseId>) -> Pending<CourseId> {
+        self.call(move |st, fx| st.add_lessons(text, update, fx))
+    }
+
+    fn lessons_before(&self, id: CourseId) -> Pending<()> {
+        self.call(move |st, fx| st.lessons_before(id, fx))
+    }
+
+    fn save_lessons_copy(&self, id: CourseId, dest: PathBuf) -> Pending<()> {
+        self.call(move |st, _| st.save_lessons_copy(id, &dest))
+    }
+
+    fn remove_lessons(&self, id: CourseId) -> Pending<()> {
+        self.call(move |st, fx| st.remove_lessons(id, fx))
+    }
+
+    fn leave_off(&self, at: LessonRef) -> Pending<()> {
+        self.call(move |st, fx| st.leave_off(at, fx))
+    }
+
+    fn discuss_idea(&self, at: LessonRef, again: bool) -> Pending<DialogueView> {
+        self.call(move |st, fx| st.discuss_idea(at, again, fx))
+    }
+
+    fn lesson_say(&self, id: DialogueId, say: LessonSay) -> Pending<DialogueView> {
+        self.call(move |st, _| st.lesson_say(id, say))
+    }
+
+    fn begin_lesson_essay(&self, at: LessonRef, title: String) -> Pending<DocId> {
+        self.call(move |st, fx| st.begin_lesson_essay(&at, &title, fx))
+    }
+
+    fn lesson_of(&self, what: WorkRef) -> Pending<Option<LessonPlace>> {
+        self.call(move |st, _| Ok(st.lesson_of(what)))
     }
 
     // ---- questions, notices and retries ----
@@ -631,6 +886,20 @@ impl CoreApi for FakeCore {
         })
     }
 
+    fn essays_folder(&self) -> Pending<cb_types::EssaysFolder> {
+        self.call(|st, _| Ok(st.essays_folder()))
+    }
+
+    fn keep_essays_in(&self, folder: PathBuf, move_them: bool) -> Pending<cb_types::EssaysFolder> {
+        self.call(move |st, fx| {
+            let edit = SettingsEdit::set("/library_dir", serde_json::json!(folder));
+            let next = settings_edit::apply_edit(&st.settings, &st.defaults, &edit)?;
+            st.set_settings(next, fx);
+            st.essays_move = move_them;
+            Ok(st.essays_folder())
+        })
+    }
+
     fn secrets_status(&self) -> Pending<SecretsStatus> {
         self.call(|st, _| Ok(st.secrets.status()))
     }
@@ -648,6 +917,31 @@ impl CoreApi for FakeCore {
 
     fn retry_ollama(&self) -> Pending<()> {
         self.call(|st, fx| st.retry_ollama(fx))
+    }
+
+    // ---- backups ----
+
+    fn backups(&self) -> Pending<cb_types::Backups> {
+        self.call(|st, _| Ok(st.backups.shown.clone()))
+    }
+
+    fn back_up_now(&self) -> Pending<()> {
+        self.call(|st, fx| {
+            st.back_up_now(fx);
+            Ok(())
+        })
+    }
+
+    fn restore_at_next_start(&self, backup: Option<String>) -> Pending<()> {
+        self.call(move |st, fx| {
+            st.backups.shown.pending = backup;
+            fx.emit(CoreEvent::BackupsChanged);
+            Ok(())
+        })
+    }
+
+    fn bring_in_notes(&self, folder: PathBuf) -> Pending<cb_types::BroughtIn> {
+        self.call(move |st, fx| st.bring_in_notes(&folder, fx))
     }
 
     // ---- lifecycle ----
@@ -693,7 +987,7 @@ impl CoreApi for FakeCore {
 /// `<data>\dict\user.dic`).
 fn fake_user_dict() -> PathBuf {
     std::env::temp_dir()
-        .join(format!("common-book-fake-{}", std::process::id()))
+        .join(format!("common-fake-{}", std::process::id()))
         .join("dict")
         .join("user.dic")
 }

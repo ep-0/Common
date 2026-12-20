@@ -4,6 +4,7 @@
 use cb_types::{DialogueId, DocId, EntryId, SearchHit, SearchHitKind, TurnId};
 use rusqlite::{Connection, params};
 
+use super::dialogues::LISTED;
 use crate::db::{Db, get_id};
 use crate::fts;
 use crate::{Store, StoreError};
@@ -14,6 +15,15 @@ const DEFAULT_LIMIT: u32 = 20;
 const DEFAULT_BM25_LIMIT: u32 = 50;
 /// Tokens of context around a match in a snippet.
 const SNIPPET_TOKENS: u32 = 12;
+
+/// Something two notes can have in common.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Shared {
+    /// A word anywhere in the note (compared by its stem, as in the search).
+    Word(String),
+    /// A whole tag.
+    Tag(String),
+}
 
 /// Search repository; obtained from [`Store::search`].
 #[derive(Clone, Copy, Debug)]
@@ -63,6 +73,35 @@ impl Search<'_> {
                     })
                     .db()?;
                 rows.collect::<rusqlite::Result<_>>().db()
+            })
+            .await
+    }
+
+    /// The notes that have each of `what`, in the same order, and how many notes there are. Trashed ones are left out.
+    pub async fn having(&self, what: Vec<Shared>) -> Result<(u32, Vec<Vec<EntryId>>), StoreError> {
+        self.store
+            .read(move |conn| {
+                let n: i64 = conn.query_row("SELECT count(*) FROM entry_fts", [], |r| r.get(0)).db()?;
+                let mut stmt = conn
+                    .prepare_cached(
+                        "SELECT e.id FROM entry_fts JOIN entries e ON e.seq = entry_fts.rowid
+                         WHERE entry_fts MATCH ?1 AND e.deleted_at IS NULL",
+                    )
+                    .db()?;
+                let mut out = Vec::with_capacity(what.len());
+                for w in what {
+                    let query = match w {
+                        Shared::Word(w) => fts::quote_phrase(&w),
+                        Shared::Tag(t) => fts::quote_phrase(&t).map(|p| format!("tags : {p}")),
+                    };
+                    let Some(query) = query else {
+                        out.push(Vec::new());
+                        continue;
+                    };
+                    let ids = stmt.query_map([query], |r| get_id::<EntryId>(r, 0)).db()?;
+                    out.push(ids.collect::<rusqlite::Result<Vec<_>>>().db()?);
+                }
+                Ok((crate::db::count_u32(n), out))
             })
             .await
     }
@@ -156,11 +195,12 @@ fn everything_conn(conn: &Connection, m: &str, limit: u32) -> Result<Vec<SearchH
     {
         let mut stmt = conn
             .prepare_cached(&format!(
-                "SELECT t.dialogue_id, t.id, dl.title,
+                "SELECT t.dialogue_id, t.id, d.title,
                    snippet(dialogue_fts, 0, char(57344), char(57345), '…', {SNIPPET_TOKENS}), bm25(dialogue_fts) AS s
                  FROM dialogue_fts JOIN dialogue_turns t ON t.seq = dialogue_fts.rowid
-                 JOIN dialogues dl ON dl.id = t.dialogue_id
-                 WHERE dialogue_fts MATCH ?1 AND t.status <> 'superseded' ORDER BY s LIMIT ?2"
+                 JOIN dialogues d ON d.id = t.dialogue_id
+                 WHERE dialogue_fts MATCH ?1 AND t.status <> 'superseded' AND {LISTED}
+                 ORDER BY s LIMIT ?2"
             ))
             .db()?;
         let rows = stmt

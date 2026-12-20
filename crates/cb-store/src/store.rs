@@ -347,6 +347,16 @@ impl Store {
         Resources { store: self }
     }
 
+    /// Further reading the person wants to get to.
+    pub fn reading_list(&self) -> crate::repo::ReadingList<'_> {
+        crate::repo::ReadingList { store: self }
+    }
+
+    /// The lesson files that were added, and what was made from them.
+    pub fn lessons(&self) -> crate::repo::Lessons<'_> {
+        crate::repo::Lessons { store: self }
+    }
+
     /// Enrichment stage states (the durable job table).
     pub fn stages(&self) -> Stages<'_> {
         Stages { store: self }

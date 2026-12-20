@@ -11,6 +11,8 @@ workspace = true
 
 [dependencies]
 cb-richtext = { workspace = true }
+cb-spell = { workspace = true }
+cb-text = { workspace = true }
 gpui-kit = { workspace = true }
 icu_segmenter = { workspace = true }
 

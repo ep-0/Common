@@ -1,25 +1,131 @@
-# Common Book — where the build stopped (2026-12-16)
+# Common — where the build stopped (2026-12-16)
 
-Everything below is saved on disk. Nothing is committed to git yet (the repo was initialised for tracking only).
+Everything below was committed to git on 2026-12-20, on top of `3cca9bf`. Where a paragraph says "uncommitted", that was
+true when it was written.
 All workflow progress is journaled: resuming re-uses every finished agent and only re-runs unfinished ones.
+
+**What to build next: [`TODO.md`](TODO.md)** (2026-12-18).
+
+**Renamed (2026-12-18):** the product is **Common**; "Common Book" is now only the notes section inside it. The name lives
+in `crates/cb-types/src/brand.rs` (that file says what else to change next time). On the first start the app copies notes,
+settings and keys from the `CommonBook` AppData folders (`cb_core::adopt_previous`, `cb_store::copy_database`); the old
+folders are only read, and the move does not finish if the old app was used meanwhile. Essays stay in `Documents\Common Book` where that folder exists; new installs use
+`Documents\Common`. `CB_HOME=<folder>` runs the app on a copy of someone's data. The program to
+open is `dist\Common.exe`; the old one is in `dist\old version` (notes written there after the move do not reach Common).
+`cargo xtask check-contracts` fails: the listing in `docs/contracts.md` has not been regenerated since the first snapshot. The repository folder keeps its name, and
+older documents below still say "Common Book" for the product.
+
+**Ideas 1 to 17 (2026-12-19): done** (`TODO.md`, "Proposed on 2026-12-19"). Built, merged, reviewed, in this folder (uncommitted)
+and in `dist\Common.exe`. The review found 23 real faults; all are fixed now. Not tried by hand: taking the selected text from
+Edge, Chrome, Firefox, Acrobat and Word (`app/common/src/selection.rs`), the new prompts with the real model (critical reader,
+"Keep what you worked out"), footnotes opened in Word.
+
+**Progress and depth, and the six open findings (2026-12-19, evening): done.** In this folder (uncommitted) and in
+`dist\Common.exe`. All of `plans/review-left.md` is fixed. "Better answers" became four steps (`cb_types::Depth`: Right away,
+Think first, Think twice, Take your time). Where things are: the passes of a reply are `cb-dialogue/src/{passes,writing,check,
+progress,times}.rs`, their prompts `cb-prompts/src/dialogue/passes.rs`, the line on the page `cb-ui-kit/src/working.rs`
+(`WorkingLine`), the menu `cb-ui-screens/src/dialogue/depth.rs`, unsent drafts `cb-ui-kit/src/unsent.rs` (kept in
+`session.json`). Anything new that a person types on a dialogue page belongs in `DialogueScreen::unsent()`.
+Never tried with the real model: the times, the limits on thinking, how good the four steps are. To judge them, with Ollama
+running: `cargo run --release -p cb-core --example compare -- questions.txt answers.md`.
+
+**Essay folders (2026-12-19, night): done.** In this folder (uncommitted) and in `dist\Common.exe`. Where things are: the list and
+what follows essays moved in Explorer is `cb-core/src/shelf.rs`, files and folders `cb-docs/src/{library,folders}.rs`, the
+rows `cb-store/src/repo/shelf.rs`; the sidebar `cb-ui-kit/src/workspace/{tree,moving}.rs`, "Move to..." `cb-ui-kit/src/move_to.rs`,
+the folder before the title `cb-ui-screens/src/essay/place.rs`. Code that moves files calls `essays::moved`, never `record`.
+Tests: 1,938 below the window and 190 of the windows pass. Not tried: OneDrive, a network drive, a folder another program
+has open, "Show in Explorer" by hand.
+
+**Two pages side by side (2026-12-20): done.** In this folder (uncommitted) and in `dist\Common.exe`; the branch `side_by_side` in
+`target\paused\unfinished-3.bundle`. A tab is dragged to the left or right half of the page; two sides at most. The design and
+every decision: `docs/design/side-by-side.md`. Where things are: `cb-ui-kit/src/workspace/{sides,dragging}.rs`, what is kept for the
+next start `cb-types/src/settings.rs` (`SessionState::keep_tabs`), pages at half width in each screen (`page_width`), plain words that
+are selected together with the text around them `cb-ui-screens/src/plain.rs`. All tests pass (2,231, and two more for `plain.rs`); the
+real program opened sessions with one and with two sides on a hidden desktop. Not tried: dragging with a real mouse in the
+real program, a screen reader, Windows snap layouts. Left as it is: in a window too narrow for both pages the strip has two
+"+"; asking for the sidebar there hides the other page until there is room.
+
+**Scroll bars and the middle button (2026-12-20, evening): done.** In this folder (uncommitted) and in `dist\Common.exe`; the branch
+`scrolling` in `target\paused\scrolling.bundle`. Anything new that scrolls goes through `cb_ui_kit::scrolls(div().id(..))` (with
+`.tracked(&handle)` if the page moves it) instead of `overflow_y_scroll`; what scrolls by a handle of its own, a list or the text of
+an essay, through `cb_ui_kit::around(id, &handle, page)`. Both give the bar and the middle button. Where things are:
+`cb-ui-kit/src/scroll.rs` (both, and how fast it goes: `speed`), the look of the bar `theme.rs` (`scroll_bar`), the essay's own
+handle `cb-ui-richtext/src/scroll.rs` (`TextScroll`; the length of the text is partly estimated until it was seen, so the thumb
+settles a little on the way). In focus mode the bar shows only while the text moves. Tests: `cb-ui-screens/tests/scrolling.rs`.
+Not there: the middle button inside the boxes one types in (a thought, a message in a dialogue); those have the bar only. Not
+tried: a real mouse in the real program.
+
+**Lesson dialogues with the real model (2026-12-20): done.** In this folder (uncommitted) and in `dist\Common.exe`; the branch
+`lessons_ui` in `target\paused\unfinished-2.bundle`. The model made up a quotation, guessed about writers the lesson doesn't
+name, wrote essay text and garbled answers. Now every reply, in every dialogue, is checked for made-up quotations
+(`cb-dialogue/src/check.rs`, `passes.rs`): written again once, then without the marks. Outside lessons only what is given as
+somebody's words counts, not a sentence that is proposed. "idk" gets the lesson's hint and "what is the answer?" its points, both
+without the model (`cb-dialogue/src/lesson.rs`); only a message that says nothing else counts as such a request. The conversations
+are in `target\paused\lesson-talks\` (tool: the example `lesson_talks` of cb-core). Known limits of the 9b model: wrong steps in
+the MU puzzle and about omega-consistency, invented details ("his sixth letter"), and "What am I missing?" sometimes gives a point
+away. "Think first" took 42 to 96 s in a lesson and was no better. One test of cb-core (the deeper model) needs free memory: it
+fails while a real model is loaded.
+
+**Book lessons (2026-12-19, night): done.** In this folder (uncommitted) and in `dist\Common.exe`. The database is at version 6; an older build refuses it,
+and a copy from before is in the backups folder. Where things are: the file format `cb-text/src/lessons/`, the core
+`cb-core/src/lessons.rs`, dialogues about an idea `cb-dialogue/src/lesson.rs`, the pages `cb-ui-screens/src/lessons/`, what is begun
+from an idea and the ways back `cb-ui-screens/src/from_lesson.rs`. Lessons that come with the app: `assets/lessons/`, listed in
+`cb_text::lessons::INCLUDED`. The ones on
+Gödel, Escher, Bach quote nothing (the book is in copyright) and were written and checked without its text; least sure are what
+the end of Chapter VIII says of consistency proofs, the order of teams, signals and symbols (XI), explicit Henkin sentences
+(XVI), the names of the Church-Turing versions (XVII) and the forecasts (XIX). Full test run: 2,168 passed. Not tried: the dialogues with a real model (does it invent quotations, or
+give the points away?). Do not delete `target\paused`.
+
+**The big batch (2026-12-19): done.** Groups 2 to 5 of `docs/TODO.md` are built, merged and in this folder, uncommitted since
+`3cca9bf`. Full test run: 1,933 passed, 8 failed; after the fixes all 544 tests of the affected crates pass. The release
+build was tried on a throwaway folder (`CB_HOME`): second start, daily backup, restore, moving the essays folder, and
+Ctrl+Alt+J from another program. It is `dist\Common.exe`.
+- Where things are: the trash is `trash.rs` in cb-core and cb-docs; the essays folder is `essays_folder.rs` (core) and
+  `relocate.rs` (docs); the shortcut is `app/common/src/anywhere.rs`; footnotes are `notes.rs` and `edit/notes.rs` in
+  cb-richtext; related notes by shared words are `cb-enrich/src/words.rs`; quotations are `cb-text/src/quotation.rs`.
+- PDF export starts Edge without `__COMPAT_LAYER`, which Explorer sets and which makes Edge start itself again.
+- The whole message (2026-12-19, after the batch): `DialogueScreen::fit_composer` sizes the box, `place`/`go_to_last` scroll
+  the transcript, and `DialogueView::seed_text` (was `seed_preview`) holds the whole note or passage. For pictures:
+  `CB_BAR=typing|long|passage` (dialogue), `ask` (essay); `CB_SEEN=1` shows the window. The capture box grows too
+  (`CaptureOverlay::fit`), and its own window with it; `CB_SCREEN=capture-window` opens that window.
+- Never tried with a real model: how fast and how good the new one-request notes are. Not tried by
+  hand either: the model downloads, and a Word file with footnotes opened in Word.
+- Run the whole test suite with `-j 7`, and with `-j 4` while a game is running: otherwise the compiler runs out of memory
+  and fails with strange errors ("invalid metadata files", "internal compiler error", os error 1455).
+
+**Calmer look and six requests (2026-12-18):**
+- Window: light and dark themes, four text sizes, panels closed by default, no AI machinery (`docs/TODO.md`, group 6).
+- Essays: an essay's title is its file name. `Library::retitle` renames, `trash`/`restore` move it to `.trash` and back; in
+  cb-core the `doc_files` lock keeps saves, renames and deletions apart. The sidebar (`Workspace::essays`) lists what
+  `recent_docs` knows, newest first, whatever is open. Closing a tab (`EssayScreen::save_the_rest`) and the window
+  (`save_open_essays`, `save_open_note` in `main.rs`) saves what the timer had not.
+- Capture box: what was typed stays (`save_draft`, `capture::load_unkept`).
+- Dialogs: shortcuts for pages do nothing while one is open (`workspace::page`), and nothing behind it takes the keyboard
+  (`focus_page`).
+- Readings: `cb_rank::Topics` decides whether a hit is about the note at all; a note written offline waits and is searched
+  later (`find_reading`, `resume_offline`).
 
 ## Prototype status (2026-12-16, reduced rigor)
 A working prototype exists: the `ui/` staging workspace is merged into the root workspace (`ui/cb-richtext` moved to
-`crates/cb-richtext`; `ui/*` and `app/common-book` are members; GUI pins gpui-kit =1.0.0, gpui_platform =0.3.0,
+`crates/cb-richtext`; `ui/*` and `app/common` are members; GUI pins gpui-kit =1.0.0, gpui_platform =0.3.0,
 icu_segmenter =2.4.0 are in the root `[workspace.dependencies]`; root `Cargo.lock` kept every old pin and added the
 UI packages). serde_json now has `preserve_order` workspace-wide (gpui turns it on anyway), so the cb-prompts goldens
 were re-blessed with the key order the app really sends.
 
 **Run it** (PowerShell):
-- Build: `$env:CARGO_TARGET_DIR="C:\Users\evanp\Common Book\target\p1"; cargo build -p common-book --release --locked -j 8`
-- Start: `& "C:\Users\evanp\Common Book\target\p1\release\common-book.exe"` (`CB_SCREEN=book|essay|dialogue|settings`
+- Build: `$env:CARGO_TARGET_DIR="C:\Users\evanp\Common Book\target\p1"; cargo build -p common --release --locked -j 8`
+- Start: `& "C:\Users\evanp\Common Book\target\p1\release\common.exe"` (`CB_SCREEN=book|essay|dialogue|settings`
   picks the first screen; `CB_LOG=debug` for more logging).
-- Log: `%LOCALAPPDATA%\CommonBook\data\logs\common-book.YYYY-MM-DD.log`. Data: `%LOCALAPPDATA%\CommonBook\data`,
-  settings `%APPDATA%\CommonBook\config`, library `Documents\Common Book`.
-- Debug/dev: `cargo run -p common-book` (console attached); UI-only on FakeCore: `cargo run -p cb-ui-screens --example prototype`.
+- Log: `%LOCALAPPDATA%\Common\data\logs\common.YYYY-MM-DD.log`. Data: `%LOCALAPPDATA%\Common\data`,
+  settings `%APPDATA%\Common\config`, library `Documents\Common` (or the older `Documents\Common Book`).
+- Debug/dev: `cargo run -p common` (console attached); UI-only on FakeCore: `cargo run -p cb-ui-screens --example prototype`.
+  Pictures of a screen without opening a window: set `CB_SHOT=<file.png>` for that example, with `CB_SCREEN`
+  (`book+` shows it in use), `CB_LOOK=light` and `CB_TEXT=1.3` as needed.
 - Tests: `cargo test --workspace --locked --no-fail-fast -j 8` (green).
+- Further reading (2026-12-16): "sources" now mean further reading on the idea, not evidence for the note: the catalog prompt names topics/philosophers/works (metaphysics first) and may return no queries for trivial notes (empty plan); SEP/IEP planned first, authority weighted up and single papers down in cb-rank; essay passages get a model analysis (pseudo-analysis fallback); UI labels "Further reading" / "Reading" with a quiet "Nothing to read further here."
+- Source links (2026-12-16): one link policy in `cb_types::links` (re-exported as `cb_scholar::links`): `resolve_links` gives each source at most one primary link (SEP/IEP/Wikipedia entry, Open Library page, Gutenberg text, `https://doi.org/<doi>` for papers; never OpenAlex entity URLs) and one optional free copy, only on a commented host allowlist (PDFs only as a free copy on open repositories), with URL hardening (https, no userinfo/IP/port/punycode, no executable/archive paths, no redirect params, utm_* stripped). `RankedResource.links` carries the result (raw `url`/`oa_url` untouched in the DB); the UI shows title -> primary, muted destination domain, "Free to read" or a self-built "Find in library" search (Open Library / PhilPapers), and re-checks with `links::recheck` before `open_url`. The "Open" button is gone.
 
-**Works**: `app/common-book/src/main.rs` follows DESIGN §6.4 (register main thread, KillSwitch, AppDirs, recovery
+**Works**: `app/common/src/main.rs` follows DESIGN §6.4 (register main thread, KillSwitch, AppDirs, recovery
 registry, panic hook, settings + secrets, tracing to a daily log file, `cb_core::start` on its own runtime with the real
 Ollama host, gpui-kit + Studio theme + fonts, 1440x900 Workspace window, app icon embedded). Close = Tier 0
 (`CoreApi::shutdown(1500 ms)` while the window exists, then quit); `on_app_quit` = Tier 1 `emergency_stop`. Smoke run of
@@ -41,6 +147,9 @@ instead of reported; the recovery registry flushes every unsaved doc; Escape in 
 text; copying inside a list item can copy the whole item; restoring an older original adds a new version; 5 cb-llm and
 6 cb-prompts reviewer tests are #[ignore]d; the UI was not visually re-checked on the real core in this pass (it was
 on FakeCore). `docs/design/ui-prototype.md` still describes the staging workspace.
+- Delete notes (2026-12-16): Book ⋯ → Delete or the Delete key (list focused) soft-deletes via `delete_entry(SoftDelete)`, selects the next row, and shows "Moved to trash · Undo" (Undo = `DeleteMode::Restore`, which also clears `archived`). Store queries already exclude `deleted_at` rows.
+- Open sources (2026-12-16): source rows (Book detail Sources, essay inspector Sources; shared `essay::source_row`) have a clickable title + Open button → `cx.open_url`; link = url, else oa_url, else `https://doi.org/<doi>`; only http(s) (`essay::source_link`).
+- Safe searching (2026-12-16): the analyze/annotate prompts forbid harmful practical queries (hard topics get only academic queries; when in doubt none), and `cb_scholar::guard` (`is_query_safe`, `is_result_safe`) deterministically drops unsafe queries in the plan builder, `plan_instant` and `ScholarHub` fan-out (logged at info as a hash only) and filters unsafe results in the hub and the enricher before ranking.
 
 ## Rigor change (2026-12-16)
 Git tag `full-rigor-checkpoint` (commit dda7688) is the last state built with full adversarial review.

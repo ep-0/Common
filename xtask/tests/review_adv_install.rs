@@ -17,9 +17,9 @@ fn review_adv_install_handles_a_curly_apostrophe_in_the_profile_path() {
     ));
     let _ = std::fs::remove_dir_all(&base);
     let root = base.join("ws");
-    std::fs::create_dir_all(root.join("dist").join("CommonBook")).expect("create dist");
+    std::fs::create_dir_all(root.join("dist").join("Common")).expect("create dist");
     std::fs::write(
-        root.join("dist").join("CommonBook").join("CommonBook.exe"),
+        root.join("dist").join("Common").join("Common.exe"),
         "fake exe",
     )
     .expect("stage fake exe");
@@ -35,7 +35,7 @@ fn review_adv_install_handles_a_curly_apostrophe_in_the_profile_path() {
         .join("Windows")
         .join("Start Menu")
         .join("Programs")
-        .join("Common Book.lnk");
+        .join("Common.lnk");
     let installed = shortcut.is_file();
     let _ = std::fs::remove_dir_all(&base);
     assert!(

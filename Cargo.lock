@@ -1359,6 +1359,7 @@ dependencies = [
  "jiff 1.1.1",
  "serde",
  "serde_json",
+ "url",
  "uuid",
 ]
 
@@ -1376,6 +1377,8 @@ name = "cb-ui-richtext"
 version = "0.1.0"
 dependencies = [
  "cb-richtext",
+ "cb-spell",
+ "cb-text",
  "gpui-kit",
  "gpui_platform",
  "icu_segmenter",
@@ -1389,10 +1392,12 @@ version = "0.1.0"
 dependencies = [
  "cb-api",
  "cb-richtext",
+ "cb-text",
  "cb-types",
  "cb-ui-kit",
  "cb-ui-richtext",
  "gpui-kit",
+ "serde_json",
 ]
 
 [[package]]
@@ -1578,21 +1583,24 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8f7f11958434c85b6efac08f8299dc08bd263184ce080232e2168940cda4368e"
 
 [[package]]
-name = "common-book"
+name = "common"
 version = "0.1.0"
 dependencies = [
  "cb-api",
  "cb-core",
  "cb-settings",
+ "cb-text",
  "cb-types",
  "cb-ui-kit",
  "cb-ui-screens",
  "embed-resource",
  "futures",
  "gpui-kit",
+ "tempfile",
  "tracing",
  "tracing-appender",
  "tracing-subscriber",
+ "windows 0.62.2",
  "windows-sys 0.101.0",
 ]
 

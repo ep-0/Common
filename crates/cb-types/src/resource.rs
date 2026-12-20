@@ -140,6 +140,10 @@ pub struct RankedResource {
     pub relation: Option<Relation>,
     pub why: Option<String>,
     pub state: SuggestionState,
+    /// Checked links for the UI ([`crate::links::resolve_links`] of `resource`); the raw `url`/`oa_url` stay on
+    /// `resource` (and in the database) but the UI only opens these, re-checked with [`crate::links::recheck`].
+    #[serde(default)]
+    pub links: crate::links::SourceLinks,
 }
 
 /// Result of quote provenance (Wikiquote and Wikidata; never a model).
@@ -332,6 +336,7 @@ mod tests {
             relation: Some(Relation::Context),
             why: None,
             state: SuggestionState::Saved,
+            links: crate::links::SourceLinks::default(),
         };
         round_trip(&r);
         round_trip(&QuoteAttribution {

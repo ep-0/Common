@@ -38,6 +38,7 @@ fn all_schemas() -> Vec<(&'static str, Value)> {
     let ctx = ValidationCtx::default();
     vec![
         ("analyze", analyze::Out::schema(&ctx)),
+        ("note", cb_prompts::note::Out::schema(&ctx)),
         ("analyze.kind", analyze::KindPart::schema(&ctx)),
         ("analyze.tags", analyze::TagsPart::schema(&ctx)),
         ("analyze.queries", analyze::QueriesPart::schema(&ctx)),
@@ -90,7 +91,7 @@ fn required_lists_follow_generation_order() {
     );
     assert_eq!(
         required(&critic::Out::schema(&ctx)),
-        ["comments", "overall"]
+        ["comments"]
     );
     let annotate = annotate::Out::schema(&annotate_ctx());
     assert_eq!(
@@ -99,12 +100,7 @@ fn required_lists_follow_generation_order() {
     );
     assert_eq!(
         required(&harvest::Out::schema(&ctx)),
-        [
-            "insights",
-            "thesis_suggestion",
-            "open_questions",
-            "strongest_unanswered_objection"
-        ]
+        ["insights", "open_questions"]
     );
     assert_eq!(
         required(&verify::Out::schema(&ctx)),
@@ -257,11 +253,11 @@ fn comment_out_matches_the_critic_item_schema() {
     let schema = critic::Out::schema(&ValidationCtx::default());
     let item = &schema["properties"]["comments"]["items"];
     wire_type::<CommentOut>("CommentOut", item);
-    assert_eq!(schema["properties"]["comments"]["maxItems"], 8);
+    assert_eq!(schema["properties"]["comments"]["maxItems"], 3);
     let issues = item["properties"]["issue"]["enum"]
         .as_array()
         .expect("issue enum");
-    assert_eq!(issues.len(), 8);
+    assert_eq!(issues.len(), 5);
 }
 
 #[test]

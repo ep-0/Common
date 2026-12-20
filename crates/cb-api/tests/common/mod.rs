@@ -23,6 +23,8 @@ pub fn empty_script() -> FakeScript {
         library: Vec::new(),
         questions: Vec::new(),
         fail_captures: 0,
+        on_battery: false,
+        no_models: false,
     }
 }
 

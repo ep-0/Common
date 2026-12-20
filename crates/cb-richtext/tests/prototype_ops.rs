@@ -2,7 +2,7 @@
 
 use std::time::Instant;
 
-use cb_richtext::{Editor, Position, Selection};
+use cb_richtext::{Editor, FindOptions, Position, Selection};
 
 fn sel(ed: &mut Editor, b0: usize, o0: usize, b1: usize, o1: usize) {
     let (a, h) = (ed.doc.blocks[b0].id, ed.doc.blocks[b1].id);
@@ -82,8 +82,8 @@ fn paste_plain_splits_lines_into_paragraphs() {
 #[test]
 fn find_is_case_insensitive() {
     let ed = Editor::from_markdown("# The Room\n\nthe room was empty. ROOM.\n");
-    let hits = ed.find("room");
+    let hits = ed.find("room", FindOptions::default());
     assert_eq!(hits.len(), 3);
     assert_eq!(hits[1].1, 4..8);
-    assert!(ed.find("").is_empty());
+    assert!(ed.find("", FindOptions::default()).is_empty());
 }

@@ -51,6 +51,18 @@ impl Inner {
             names.extend(st.profiles.embed.as_ref().map(|e| e.name.clone()));
             (deep, names)
         };
+        // Asked first: a model that is not there would only be missed after the others were unloaded for it.
+        let installed = self
+            .client
+            .tags()
+            .await
+            .map_err(|e| LlmError::Unavailable(e.to_string()))?;
+        if !installed.iter().any(|m| m.name == deep.name) {
+            return Err(LlmError::Unavailable(format!(
+                "{} is not installed",
+                deep.name
+            )));
+        }
         let _busy = self.busy_guard();
         let drain = self.drain(&[Lane::Gpu, Lane::Cpu, Lane::Embed]).await;
 

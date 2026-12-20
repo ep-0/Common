@@ -1,4 +1,4 @@
-//! The essay library: a folder tree of `.md`, `.markdown` and `.txt` files (default `Documents\Common Book`, §5.2).
+//! The essay library: a folder tree of `.md`, `.markdown` and `.txt` files (default `Documents\Common`, §5.2).
 //!
 //! The library is often inside OneDrive with Files-On-Demand, where reading a cloud-only file downloads it. Listing
 //! therefore uses directory entries and their attributes only ([`Library::list`]); file contents are read only for a
@@ -11,6 +11,8 @@ use std::os::windows::fs::{FileTypeExt as _, MetadataExt as _};
 use std::path::{Path, PathBuf};
 
 use cb_settings::fsx;
+use cb_types::title::{file_stem_for, is_device_name, is_forbidden_in_names};
+use cb_types::{Timestamp, natural_cmp};
 use windows_sys::Win32::Storage::FileSystem::{
     FILE_ATTRIBUTE_HIDDEN, FILE_ATTRIBUTE_OFFLINE, FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS,
     FILE_ATTRIBUTE_RECALL_ON_OPEN, FILE_ATTRIBUTE_SYSTEM,
@@ -30,11 +32,11 @@ pub const DOC_EXTENSIONS: [&str; 3] = ["md", "markdown", "txt"];
 /// trees; links and junctions are never followed, so there are no cycles).
 const MAX_DEPTH: usize = 32;
 
-/// Longest file-name stem [`Library::create`] makes from a title, in characters.
-const MAX_TITLE_CHARS: usize = 100;
+/// After this many files and folders no further folder is looked into: somebody chose a whole drive.
+const MAX_ENTRIES: usize = 20_000;
 
 /// How many numbered names (`<title> 2.md`, ...) [`Library::create`] and [`Library::trash`] try.
-const MAX_SUFFIX: u32 = 9_999;
+pub(crate) const MAX_SUFFIX: u32 = 9_999;
 
 /// A handle on the library folder. Cheap to clone; holds only the root path.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -76,11 +78,17 @@ impl Library {
     ///
     /// On Windows `DirEntry::file_type` and `DirEntry::metadata` come from the directory listing itself
     /// (FindNextFileW data), so no file or folder is opened except the folders being listed. Also hidden: entries
-    /// with the Windows hidden or system attribute, and links and junctions to folders (never followed). Folders come
-    /// first, then documents, each sorted by name without regard to case. A subfolder that cannot be listed appears
-    /// empty (logged); only a failure to list the root is an error.
+    /// with the Windows hidden or system attribute, folders whose name starts with a dot (other programs keep their own
+    /// things there), and links and junctions to folders (never followed). Folders come first, then documents, each in
+    /// natural order. A subfolder that cannot be listed is [`LibraryNode::unread`] (logged); only a failure to list the
+    /// root is an error.
     pub fn list(&self) -> io::Result<Vec<LibraryNode>> {
-        list_tree(&StdLister, &self.root)
+        list_tree(&StdLister, &self.root, false)
+    }
+
+    /// [`Library::list`] with the folders whose name starts with a dot, for a backup, which leaves no essay out.
+    pub fn list_all(&self) -> io::Result<Vec<LibraryNode>> {
+        list_tree(&StdLister, &self.root, true)
     }
 
     /// UTF-8 (BOM kept in [`TextFormat`]), UTF-16 with a BOM decoded exactly; anything else is decoded lossily and
@@ -224,18 +232,75 @@ impl Library {
         Ok(to)
     }
 
+    /// Renames a document to what `title` makes of a file name, as [`Library::create`] does: characters Windows forbids
+    /// are replaced or dropped, and a name that is taken gets a number. Its folder and its extension stay. Returns the
+    /// new path. A folder is renamed as [`Library::rename`] does.
+    pub fn retitle(&self, from: &Path, title: &str) -> io::Result<PathBuf> {
+        let meta = fs::symlink_metadata(from).map_err(|e| context(e, from.display()))?;
+        if meta.is_dir() {
+            return self.rename(from, title);
+        }
+        if title.trim().is_empty() {
+            return Err(invalid("a name cannot be empty"));
+        }
+        self.require_inside(from)?;
+        let parent = fsutil::parent(from)?;
+        let (stem, _) = file_name_for_title(title);
+        Self::place(from, &parent, &stem)
+    }
+
+    /// Whether `p` lies in the library.
+    #[must_use]
+    pub fn holds(&self, p: &Path) -> bool {
+        fsutil::is_within(p, &self.root)
+    }
+
+    /// Whether `p` lies in the library's trash.
+    #[must_use]
+    pub fn in_trash(&self, p: &Path) -> bool {
+        fsutil::is_within(p, &self.root.join(TRASH_DIR))
+    }
+
+    /// Moves `from` to `dir\stem.ext`, or `stem 2.ext`, ... when that is taken. The extension stays.
+    pub(crate) fn place(from: &Path, dir: &Path, stem: &str) -> io::Result<PathBuf> {
+        let ext = (!from.is_dir())
+            .then(|| from.extension())
+            .flatten()
+            .map(|e| e.to_string_lossy().into_owned());
+        for n in 1..=MAX_SUFFIX {
+            let to = dir.join(numbered(stem, ext.as_deref(), n));
+            if to == from {
+                return Ok(to);
+            }
+            match fsutil::rename_no_replace(from, &to) {
+                Ok(()) => return Ok(to),
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+                Err(e) => {
+                    return Err(context(
+                        e,
+                        format!("could not rename {} to {}", from.display(), to.display()),
+                    ));
+                }
+            }
+        }
+        Err(io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            format!("{} already has {MAX_SUFFIX} documents named \"{stem}\"", dir.display()),
+        ))
+    }
+
     /// Moves a file or folder into `to_dir`, which must be the library root or a folder inside it (not reached through
     /// a link or junction). Returns the new path.
     ///
     /// `from` must be inside the library too (not the root, not its trash folder), and a folder cannot move into
-    /// itself or a folder below it. Moving to the folder it is already in returns `from` unchanged. An existing file
-    /// or folder of the same name in `to_dir` is an `AlreadyExists` error (nothing is replaced, even when it appears
-    /// while the move runs).
+    /// itself or a folder below it. Moving to the folder it is already in returns `from` unchanged. Nothing is replaced,
+    /// even when it appears while the move runs: where the name is taken in `to_dir` a file gets a number, and a folder
+    /// stays where it is, with an `AlreadyExists` error.
     pub fn move_to(&self, from: &Path, to_dir: &Path) -> io::Result<PathBuf> {
         self.require_inside(from)?;
         self.refuse_trash_folder(from)?;
         self.require_library_folder(to_dir)?;
-        fs::symlink_metadata(from).map_err(|e| context(e, from.display()))?;
+        let meta = fs::symlink_metadata(from).map_err(|e| context(e, from.display()))?;
         let dir_meta = fs::metadata(to_dir).map_err(|e| context(e, to_dir.display()))?;
         if !dir_meta.is_dir() {
             return Err(io::Error::new(
@@ -257,6 +322,10 @@ impl Library {
             .file_name()
             .ok_or_else(|| invalid(format!("{} has no name", from.display())))?;
         self.refuse_trash_name(to_dir, &name.to_string_lossy())?;
+        if !meta.is_dir() {
+            let (stem, _) = split_name(&name.to_string_lossy());
+            return Self::place(from, to_dir, &stem);
+        }
         let to = to_dir.join(name);
         fsutil::rename_no_replace(from, &to).map_err(|e| {
             if e.kind() == io::ErrorKind::AlreadyExists {
@@ -330,7 +399,7 @@ impl Library {
     /// `InvalidInput` unless `dir` is the library root or a folder inside it whose path below the root has no link or
     /// junction (one could lead anywhere, so files would leave the library). Folders on the way that cannot be
     /// examined are errors too (a missing one is `NotFound`).
-    fn require_library_folder(&self, dir: &Path) -> io::Result<()> {
+    pub(crate) fn require_library_folder(&self, dir: &Path) -> io::Result<()> {
         if fsutil::same_path(dir, &self.root) {
             return Ok(());
         }
@@ -382,6 +451,14 @@ pub struct LibraryNode {
     pub is_dir: bool,
     /// `FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS` (OneDrive Files-On-Demand: the content is not on this PC).
     pub cloud_only: bool,
+    /// A folder that could not be read: nobody knows what is in it. It is not an empty one.
+    pub unread: bool,
+    /// A folder that holds files, but no document at any depth.
+    pub only_other_files: bool,
+    /// When the file was last written, by the listing.
+    pub modified: Option<Timestamp>,
+    /// The size of the file, by the listing.
+    pub bytes: u64,
     /// Empty for documents.
     pub children: Vec<LibraryNode>,
 }
@@ -422,6 +499,8 @@ pub(crate) struct RawEntry {
     pub(crate) kind: RawKind,
     /// `FILE_ATTRIBUTE_*` bits from the listing.
     pub(crate) attributes: u32,
+    pub(crate) modified: Option<Timestamp>,
+    pub(crate) bytes: u64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -446,20 +525,12 @@ impl DirLister for StdLister {
     fn list_dir(&self, dir: &Path) -> io::Result<Vec<RawEntry>> {
         let mut out = Vec::new();
         for entry in fs::read_dir(dir)? {
-            let entry = match entry {
-                Ok(entry) => entry,
-                Err(e) => {
-                    tracing::warn!(folder = %dir.display(), error = %e, "skipping an unreadable folder entry");
-                    continue;
-                }
-            };
+            // A list that breaks off is not the whole folder: what is missing from it would count as gone.
+            let entry = entry?;
             // Both come from the find data already in `entry`: no open, no extra system call.
             let (file_type, meta) = match (entry.file_type(), entry.metadata()) {
                 (Ok(t), Ok(m)) => (t, m),
-                (Err(e), _) | (_, Err(e)) => {
-                    tracing::warn!(entry = %entry.path().display(), error = %e, "skipping a folder entry");
-                    continue;
-                }
+                (Err(e), _) | (_, Err(e)) => return Err(e),
             };
             let kind = if file_type.is_dir() {
                 RawKind::Dir
@@ -472,75 +543,109 @@ impl DirLister for StdLister {
                 name: entry.file_name(),
                 kind,
                 attributes: meta.file_attributes(),
+                modified: meta.modified().ok().and_then(|at| Timestamp::try_from(at).ok()),
+                bytes: meta.len(),
             });
         }
         Ok(out)
     }
 }
 
-/// The library tree below `root`, using only `lister`.
-pub(crate) fn list_tree(lister: &dyn DirLister, root: &Path) -> io::Result<Vec<LibraryNode>> {
+/// The library tree below `root`, using only `lister`. `dots`: also the folders whose name starts with a dot.
+pub(crate) fn list_tree(lister: &dyn DirLister, root: &Path, dots: bool) -> io::Result<Vec<LibraryNode>> {
     let entries = lister
         .list_dir(root)
         .map_err(|e| context(e, format!("could not list the library {}", root.display())))?;
-    Ok(build_level(lister, root, entries, 0))
+    let mut walk = Walk { lister, dots, seen: 0 };
+    Ok(walk.level(root, entries, 0).0)
 }
 
-fn build_level(
-    lister: &dyn DirLister,
-    dir: &Path,
-    entries: Vec<RawEntry>,
-    depth: usize,
-) -> Vec<LibraryNode> {
-    let mut nodes = Vec::new();
-    for entry in entries {
-        if entry.attributes & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM) != 0 {
-            continue;
-        }
-        let name = entry.name.to_string_lossy().into_owned();
-        let path = dir.join(&entry.name);
-        match entry.kind {
-            RawKind::Dir => {
-                if depth == 0 && name.eq_ignore_ascii_case(TRASH_DIR) {
-                    continue;
-                }
-                let children = if depth + 1 >= MAX_DEPTH {
-                    tracing::warn!(folder = %path.display(), "library folder nested too deeply; not listed");
-                    Vec::new()
-                } else {
-                    match lister.list_dir(&path) {
-                        Ok(entries) => build_level(lister, &path, entries, depth + 1),
-                        Err(e) => {
-                            tracing::warn!(folder = %path.display(), error = %e, "could not list a library folder");
-                            Vec::new()
-                        }
-                    }
-                };
-                nodes.push(LibraryNode {
-                    path,
-                    name,
-                    is_dir: true,
-                    cloud_only: is_cloud_only(entry.attributes),
-                    children,
-                });
+/// A listing under way.
+struct Walk<'a> {
+    lister: &'a dyn DirLister,
+    dots: bool,
+    /// How many files and folders there were so far.
+    seen: usize,
+}
+
+/// What was found in a folder and the folders in it.
+#[derive(Clone, Copy, Default)]
+struct Holds {
+    documents: bool,
+    others: bool,
+}
+
+impl Walk<'_> {
+    fn level(&mut self, dir: &Path, entries: Vec<RawEntry>, depth: usize) -> (Vec<LibraryNode>, Holds) {
+        let mut nodes = Vec::new();
+        let mut holds = Holds::default();
+        self.seen += entries.len();
+        for entry in entries {
+            if entry.attributes & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM) != 0 {
+                continue;
             }
-            RawKind::File if doc_extension(&entry.name).is_some() => nodes.push(LibraryNode {
-                path,
-                name,
-                is_dir: false,
-                cloud_only: is_cloud_only(entry.attributes),
-                children: Vec::new(),
-            }),
-            RawKind::File | RawKind::Other => {}
+            let name = entry.name.to_string_lossy().into_owned();
+            let path = dir.join(&entry.name);
+            match entry.kind {
+                RawKind::Dir => {
+                    let is_trash = depth == 0 && name.eq_ignore_ascii_case(TRASH_DIR);
+                    if is_trash || (name.starts_with('.') && !self.dots) {
+                        continue;
+                    }
+                    let inside = self.folder(&path, depth + 1);
+                    let unread = inside.is_none();
+                    // Of a folder that can't be read nobody can say that it has no essay in it.
+                    let (children, inner) = inside.unwrap_or((Vec::new(), Holds { documents: true, others: false }));
+                    holds.documents |= inner.documents;
+                    holds.others |= inner.others;
+                    nodes.push(LibraryNode {
+                        path,
+                        name,
+                        is_dir: true,
+                        cloud_only: is_cloud_only(entry.attributes),
+                        unread,
+                        only_other_files: inner.others && !inner.documents,
+                        modified: entry.modified,
+                        bytes: 0,
+                        children,
+                    });
+                }
+                RawKind::File if doc_extension(&entry.name).is_some() => {
+                    holds.documents = true;
+                    nodes.push(LibraryNode {
+                        path,
+                        name,
+                        is_dir: false,
+                        cloud_only: is_cloud_only(entry.attributes),
+                        unread: false,
+                        only_other_files: false,
+                        modified: entry.modified,
+                        bytes: entry.bytes,
+                        children: Vec::new(),
+                    });
+                }
+                RawKind::File => holds.others = true,
+                RawKind::Other => {}
+            }
+        }
+        nodes.sort_by(|a, b| b.is_dir.cmp(&a.is_dir).then_with(|| natural_cmp(&a.name, &b.name)));
+        (nodes, holds)
+    }
+
+    /// What is in the folder at `path`; `None` when it was not read.
+    fn folder(&mut self, path: &Path, depth: usize) -> Option<(Vec<LibraryNode>, Holds)> {
+        if depth >= MAX_DEPTH || self.seen >= MAX_ENTRIES {
+            tracing::warn!(folder = %path.display(), seen = self.seen, "library folder nested too deeply, or too many files; not listed");
+            return None;
+        }
+        match self.lister.list_dir(path) {
+            Ok(entries) => Some(self.level(path, entries, depth)),
+            Err(e) => {
+                tracing::warn!(folder = %path.display(), error = %e, "could not list a library folder");
+                None
+            }
         }
     }
-    nodes.sort_by(|a, b| {
-        b.is_dir
-            .cmp(&a.is_dir)
-            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
-            .then_with(|| a.name.cmp(&b.name))
-    });
-    nodes
 }
 
 /// The content is not on this PC: reading it would recall (download) it. `FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS` is
@@ -555,7 +660,7 @@ pub(crate) fn is_cloud_only(attributes: u32) -> bool {
 }
 
 /// The document extension of `name` (as written, without the dot), if it has one of [`DOC_EXTENSIONS`].
-fn doc_extension(name: &OsStr) -> Option<String> {
+pub(crate) fn doc_extension(name: &OsStr) -> Option<String> {
     let ext = Path::new(name).extension()?.to_str()?;
     DOC_EXTENSIONS
         .iter()
@@ -564,30 +669,6 @@ fn doc_extension(name: &OsStr) -> Option<String> {
 }
 
 // ---- names -----------------------------------------------------------------------------------------------------
-
-/// Characters Windows does not allow in a file name.
-fn is_forbidden(c: char) -> bool {
-    matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*') || c.is_control()
-}
-
-/// Device names Windows reserves (with or without an extension).
-fn is_reserved(stem: &str) -> bool {
-    let base = stem
-        .split('.')
-        .next()
-        .unwrap_or(stem)
-        .trim_end()
-        .to_ascii_uppercase();
-    matches!(
-        base.as_str(),
-        "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
-    ) || ((base.starts_with("COM") || base.starts_with("LPT"))
-        && base.chars().count() == 4
-        && base
-            .chars()
-            .nth(3)
-            .is_some_and(|c| c.is_ascii_digit() || matches!(c, '\u{b9}' | '\u{b2}' | '\u{b3}')))
-}
 
 /// `name` trimmed, if it is a valid Windows file name; otherwise an `InvalidInput` error that says why.
 fn valid_name(name: &str) -> io::Result<&str> {
@@ -599,7 +680,7 @@ fn valid_name(name: &str) -> io::Result<&str> {
     if name == "." || name == ".." {
         return Err(bad("it is reserved"));
     }
-    if let Some(c) = name.chars().find(|&c| is_forbidden(c)) {
+    if let Some(c) = name.chars().find(|&c| is_forbidden_in_names(c)) {
         return Err(if c.is_control() {
             bad("it contains a control character")
         } else {
@@ -609,7 +690,7 @@ fn valid_name(name: &str) -> io::Result<&str> {
     if name.ends_with('.') {
         return Err(bad("Windows does not allow a name to end with a dot"));
     }
-    if is_reserved(name) {
+    if is_device_name(name) {
         return Err(bad("Windows reserves it for a device"));
     }
     if name.encode_utf16().count() > 255 {
@@ -620,38 +701,15 @@ fn valid_name(name: &str) -> io::Result<&str> {
 
 /// The (stem, extension) of the document file [`Library::create`] makes for `title`.
 fn file_name_for_title(title: &str) -> (String, String) {
-    let mut cleaned = String::with_capacity(title.len());
-    for c in title.chars() {
-        match c {
-            ':' | '/' | '\\' | '|' => cleaned.push('-'),
-            '"' => cleaned.push('\''),
-            c if is_forbidden(c) => cleaned.push(' '),
-            c => cleaned.push(c),
-        }
+    let title = title.trim();
+    match doc_extension(OsStr::new(title)) {
+        Some(ext) => (file_stem_for(&title[..title.len() - ext.len() - 1]), ext),
+        None => (file_stem_for(title), "md".to_owned()),
     }
-    let collapsed = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
-    let (stem, ext) = match doc_extension(OsStr::new(&collapsed)) {
-        Some(ext) => {
-            let stem = collapsed[..collapsed.len() - ext.len() - 1].to_owned();
-            (stem, ext)
-        }
-        None => (collapsed, "md".to_owned()),
-    };
-    let mut stem: String = stem.chars().take(MAX_TITLE_CHARS).collect();
-    let trimmed_len = stem.trim_end_matches(['.', ' ']).trim_start().len();
-    let start = stem.len() - stem.trim_start().len();
-    stem = stem[start..start + trimmed_len.min(stem.len() - start)].to_owned();
-    if stem.is_empty() {
-        stem = "Untitled".to_owned();
-    }
-    if is_reserved(&stem) {
-        stem.push('_');
-    }
-    (stem, ext)
 }
 
 /// `name` split into (stem, Some(extension)) at its last dot, or (name, None) when it has no extension.
-fn split_name(name: &str) -> (String, Option<String>) {
+pub(crate) fn split_name(name: &str) -> (String, Option<String>) {
     match name.rsplit_once('.') {
         Some((stem, ext)) if !stem.is_empty() && !ext.is_empty() => {
             (stem.to_owned(), Some(ext.to_owned()))
@@ -661,7 +719,7 @@ fn split_name(name: &str) -> (String, Option<String>) {
 }
 
 /// `stem.ext` for n = 1, `stem n.ext` after that.
-fn numbered(stem: &str, ext: Option<&str>, n: u32) -> String {
+pub(crate) fn numbered(stem: &str, ext: Option<&str>, n: u32) -> String {
     let base = if n == 1 {
         stem.to_owned()
     } else {
@@ -697,6 +755,8 @@ mod tests {
                         name: name.into(),
                         kind,
                         attributes,
+                        modified: None,
+                        bytes: 0,
                     })
                     .collect(),
             );
@@ -736,36 +796,47 @@ mod tests {
                     ("link-to-dir", RawKind::Other, 0),
                     ("Drafts", RawKind::Dir, 0),
                     ("broken", RawKind::Dir, 0),
+                    ("photos 10", RawKind::Dir, 0),
+                    ("photos 9", RawKind::Dir, 0),
                     ("cloud", RawKind::Dir, FILE_ATTRIBUTE_RECALL_ON_OPEN),
                 ],
             )
             .dir(
                 r"L\Drafts",
-                &[(".trash", RawKind::Dir, 0), ("b.md", RawKind::File, 0)],
+                &[(".obsidian", RawKind::Dir, 0), ("b.md", RawKind::File, 0), ("c.png", RawKind::File, 0)],
             )
-            .dir(r"L\Drafts\.trash", &[])
-            .dir(r"L\cloud", &[("far.md", RawKind::File, RECALL)]);
-        let tree = list_tree(&lister, Path::new("L")).expect("listed");
+            .dir(r"L\Drafts\.obsidian", &[("theirs.md", RawKind::File, 0)])
+            .dir(r"L\cloud", &[("far.md", RawKind::File, RECALL)])
+            .dir(r"L\photos 10", &[("a.png", RawKind::File, 0)])
+            .dir(r"L\photos 9", &[("desktop.ini", RawKind::File, FILE_ATTRIBUTE_HIDDEN)]);
+        let tree = list_tree(&lister, Path::new("L"), false).expect("listed");
         assert_eq!(
             names(&tree),
             [
                 "broken",
                 "cloud",
                 "Drafts",
+                "photos 9",
+                "photos 10",
                 "Alpha.MARKDOWN",
                 "notes.txt",
                 "zeta.md"
             ]
         );
-        let alpha = &tree[3];
+        let alpha = &tree[5];
         assert!(alpha.cloud_only && !alpha.is_dir);
         assert_eq!(alpha.path, Path::new(r"L\Alpha.MARKDOWN"));
-        // Only the root's .trash is the app's trash.
-        assert_eq!(names(&tree[2].children), [".trash", "b.md"]);
+        assert_eq!(names(&tree[2].children), ["b.md"]);
         assert!(tree[1].cloud_only);
         assert!(tree[1].children[0].cloud_only);
-        // An unlistable folder shows up empty.
+        // A folder that can't be read is not an empty one, and nobody says that it holds no essay.
         assert!(tree[0].children.is_empty());
+        assert_eq!(tree.iter().map(|n| n.unread).collect::<Vec<_>>(), [true, false, false, false, false, false, false, false]);
+        assert_eq!(
+            tree.iter().filter(|n| n.only_other_files).map(|n| n.name.as_str()).collect::<Vec<_>>(),
+            ["photos 10"],
+            "what Explorer hides in a folder is no file of theirs"
+        );
         // Only folders were listed, each once, and never the root's trash.
         let mut listed = lister.listed.borrow().clone();
         listed.sort();
@@ -774,18 +845,26 @@ mod tests {
             [
                 r"L",
                 r"L\Drafts",
-                r"L\Drafts\.trash",
                 r"L\broken",
-                r"L\cloud"
+                r"L\cloud",
+                r"L\photos 10",
+                r"L\photos 9"
             ]
             .map(PathBuf::from)
         );
+
+        // A backup leaves out only the trash.
+        let all = list_tree(&lister, Path::new("L"), true).expect("listed");
+        let drafts = all.iter().find(|n| n.name == "Drafts").expect("Drafts");
+        assert_eq!(names(&drafts.children), [".obsidian", "b.md"]);
+        assert_eq!(names(&drafts.children[0].children), ["theirs.md"]);
+        assert!(!names(&all).contains(&TRASH_DIR));
     }
 
     #[test]
     fn a_failing_root_is_an_error() {
         let lister = FakeLister::default();
-        assert!(list_tree(&lister, Path::new("missing")).is_err());
+        assert!(list_tree(&lister, Path::new("missing"), false).is_err());
     }
 
     #[test]
@@ -824,7 +903,7 @@ mod tests {
         }
         let long = "word ".repeat(60);
         let (stem, _) = file_name_for_title(&long);
-        assert!(stem.chars().count() <= MAX_TITLE_CHARS);
+        assert!(stem.chars().count() <= cb_types::title::MAX_STEM_CHARS);
         assert!(!stem.ends_with(' '));
     }
 

@@ -12,7 +12,7 @@ use cb_types::{
 pub struct ModelProfiles {
     /// GPU lane: dialogue, critique, harvest (R7: the Fast model with GPU load options).
     pub primary: ModelProfile,
-    /// CPU lane: analyze, refine, gloss, verify, ledger folds.
+    /// GPU lane, in turns with the Primary ([`LanePolicy::fast_on_gpu`]), else the CPU lane: the work on notes.
     pub fast: ModelProfile,
     /// Embed lane; `None` disables embeddings.
     pub embed: Option<EmbedProfile>,
@@ -30,6 +30,9 @@ pub struct LanePolicy {
     pub pause_cpu_lane_during_dialogue: bool,
     /// R7: the 9B is missing, or `dialogue_on_fast`; both roles resolve to the Fast model with GPU load options.
     pub single_model_mode: bool,
+    /// The Fast model works on notes on the graphics card, where it is about six times as fast as on the processor.
+    /// The card holds one of the two models, so a note uses the one a conversation has loaded and swaps nothing then.
+    pub fast_on_gpu: bool,
     /// R3: whether background work may use the GPU lane.
     pub gpu_for_background: GpuBackgroundPolicy,
     /// R2 dialogue reservation window (default 120 s).
@@ -74,8 +77,15 @@ pub fn effective_profiles(
     {
         primary.num_ctx = cal.chosen_num_ctx;
     }
+    // Background work may be kept off the graphics card altogether; then notes are done on the processor.
+    let fast_on_gpu = !single_model_mode && m.gpu_for_background != GpuBackgroundPolicy::Never;
     let mut fast = m.fast.clone();
-    fast.lane = Lane::Cpu;
+    if fast_on_gpu {
+        fast.lane = Lane::Gpu;
+        fast.num_gpu = fast.num_gpu.filter(|layers| *layers != 0);
+    } else {
+        fast.lane = Lane::Cpu;
+    }
 
     let (primary, fast) = if single_model_mode {
         let gpu_fast = ModelProfile {
@@ -93,6 +103,7 @@ pub fn effective_profiles(
         single_gpu_lane: m.force_single_gpu_lane || co.is_some_and(|c| !c.ok),
         pause_cpu_lane_during_dialogue: co.is_some_and(|c| c.pause_cpu_lane_during_dialogue),
         single_model_mode,
+        fast_on_gpu,
         gpu_for_background: m.gpu_for_background,
         gpu_reservation_secs: m.gpu_reservation_secs,
         allow_evict_foreign: m.allow_evict_foreign,
@@ -169,7 +180,9 @@ mod tests {
         let s = Settings::default();
         let (p, policy) = effective_profiles(&s, &MachineFacts::default(), "owned", "f16", true);
         assert_eq!(p.primary, ModelProfile::recommended_primary());
-        assert_eq!(p.fast, ModelProfile::recommended_fast());
+        // Notes are done on the graphics card.
+        let gpu_fast = ModelProfile { lane: Lane::Gpu, num_gpu: None, ..ModelProfile::recommended_fast() };
+        assert_eq!(p.fast, gpu_fast);
         assert_eq!(p.embed, Some(EmbedProfile::recommended()));
         assert_eq!(p.deep, None);
         assert_eq!(
@@ -178,6 +191,7 @@ mod tests {
                 single_gpu_lane: false,
                 pause_cpu_lane_during_dialogue: false,
                 single_model_mode: false,
+                fast_on_gpu: true,
                 gpu_for_background: GpuBackgroundPolicy::Auto,
                 gpu_reservation_secs: 120,
                 allow_evict_foreign: None,
@@ -227,8 +241,11 @@ mod tests {
         s.models.allow_evict_foreign = Some(false);
         s.models.gpu_reservation_secs = 30;
         s.models.gpu_for_background = GpuBackgroundPolicy::Never;
-        let (_, p) = effective_profiles(&s, &facts(true, false), "owned", "f16", true);
+        let (profiles, p) = effective_profiles(&s, &facts(true, false), "owned", "f16", true);
         assert!(p.single_gpu_lane);
+        // Told to leave the graphics card alone, notes are done on the processor.
+        assert!(!p.fast_on_gpu);
+        assert_eq!(profiles.fast, ModelProfile::recommended_fast());
         assert_eq!(p.allow_evict_foreign, Some(false));
         assert_eq!(p.gpu_reservation_secs, 30);
         assert_eq!(p.gpu_for_background, GpuBackgroundPolicy::Never);

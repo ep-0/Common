@@ -242,6 +242,7 @@ async fn search_everything_bm25_and_idf() {
         status: cb_types::TurnStatus::Complete,
         model: None,
         metrics: None,
+        problem: None,
         created_at: now(),
     };
     s.dialogues()

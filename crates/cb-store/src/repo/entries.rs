@@ -7,8 +7,8 @@ use cb_types::{
     Analysis, Capture, CiteTargetView, DeleteMode, EntryDetail, EntryId, EntryKind, EntryOrigin,
     EntryPatch, EntryQuery, EntryStatus, EntrySummary, Facets, HeadlinePref, InsightCapture,
     LinkKind, ModelProvenance, NearDuplicate, OriginalText, Page, Placement, Provenance,
-    QuoteAttribution, Refinement, RefinementId, RefinementKind, RelatedEntry, TaskKind, TextAuthor,
-    Timestamp,
+    QuoteAttribution, Refinement, RefinementId, RefinementKind, RelatedEntry, StatedSource, TaskKind,
+    TextAuthor, Timestamp,
 };
 use rusqlite::{Connection, OptionalExtension, params};
 
@@ -55,8 +55,9 @@ impl Entries<'_> {
     }
 
     /// Appends a new original version (append-only; v1 is never changed) and returns its version number. An edit by
-    /// the user is a user action, so it also sets `reviewed_at` (§5.1 Inbox); a model-authored version (a
-    /// transcription, a correction) is not, and leaves the entry where it was.
+    /// the user is a user action, so it also sets `reviewed_at` (§5.1 Inbox), and the note shows what they wrote from
+    /// then on, not a rewording of it; a model-authored version (a transcription, a correction) is not, and leaves the
+    /// entry where it was.
     pub async fn add_original(
         &self,
         id: EntryId,
@@ -77,10 +78,45 @@ impl Entries<'_> {
                 )
                 .db()?;
                 if matches!(author, TextAuthor::User) {
+                    tx.execute(
+                        "UPDATE entries SET headline = 'original', display_refinement = NULL WHERE id = ?1",
+                        [id.blob()],
+                    )
+                    .db()?;
                     mark_reviewed(tx, id, at)?;
                 }
                 touch_updated(tx, id, at)?;
                 Ok(version)
+            })
+            .await
+    }
+
+    /// What was only read off an earlier text goes along with the new one: a title nobody gave, and the source when
+    /// the new text names another. `source` is the one the earlier text names and the new one. What is stored is looked
+    /// at here, in the same step: the person may have given another source a moment ago.
+    pub async fn follow_text(
+        &self,
+        id: EntryId,
+        title: String,
+        source: Option<(StatedSource, StatedSource)>,
+    ) -> Result<(), StoreError> {
+        self.store
+            .write("entries.follow_text", move |tx| {
+                require_entry(tx, id)?;
+                let title = title.trim();
+                if !title.is_empty() {
+                    tx.execute(
+                        "UPDATE entries SET title = ?2 WHERE id = ?1 AND title_prov = 'heuristic'",
+                        params![id.blob(), title],
+                    )
+                    .db()?;
+                }
+                if let Some((read_before, now)) = source
+                    && stated_source(tx, id)? == read_before.tidy()
+                {
+                    set_source(tx, id, now)?;
+                }
+                refresh_sort_keys(tx, id)
             })
             .await
     }
@@ -398,6 +434,52 @@ impl Entries<'_> {
             .await
     }
 
+    /// The notes in the trash with the time they were put there, the last one first. A note that was merged into another
+    /// is not listed: nobody deleted it, and what it said is in the other one.
+    pub async fn trashed(&self) -> Result<Vec<(EntryId, String, Timestamp)>, StoreError> {
+        self.store
+            .read(|conn| {
+                conn.prepare_cached(&format!(
+                    "SELECT e.id, ifnull(nullif(trim(e.title), ''), (SELECT o.text FROM entry_originals o
+                         WHERE o.entry_id = e.id ORDER BY o.version DESC LIMIT 1)), e.deleted_at
+                     FROM entries e WHERE {THROWN_AWAY} ORDER BY e.deleted_at DESC, e.seq DESC"
+                ))
+                .and_then(|mut s| {
+                    s.query_map([], |r| {
+                        let title: Option<String> = r.get(1)?;
+                        Ok((get_id(r, 0)?, title.unwrap_or_default(), get_ts(r, 2)?))
+                    })?
+                    .collect()
+                })
+                .db()
+            })
+            .await
+    }
+
+    /// Deletes these notes for good. One that is not in the trash is left alone. Returns the ones that are gone. Their
+    /// cite keys stay reserved, as with [`Entries::purge_deleted_older_than`].
+    pub async fn purge(&self, ids: Vec<EntryId>) -> Result<Vec<EntryId>, StoreError> {
+        self.store
+            .write("entries.purge_some", move |tx| {
+                let at = now();
+                let mut gone = Vec::new();
+                for id in &ids {
+                    let there: bool = tx
+                        .prepare_cached(&format!(
+                            "SELECT EXISTS(SELECT 1 FROM entries e WHERE e.id = ?1 AND {THROWN_AWAY})"
+                        ))
+                        .and_then(|mut s| s.query_row([id.blob()], |r| r.get(0)))
+                        .db()?;
+                    if there {
+                        purge_one(tx, *id, at)?;
+                        gone.push(*id);
+                    }
+                }
+                Ok(gone)
+            })
+            .await
+    }
+
     /// Called on the writer thread right after CaptureJournal::append; idempotent by Capture::id and by journal_seq
     /// (a retry or a replay of the same capture returns the existing entry).
     ///
@@ -524,6 +606,15 @@ impl Entries<'_> {
         self.store
             .write("entries.create_insight", move |tx| {
                 create_insight_tx(tx, &c)
+            })
+            .await
+    }
+
+    /// The same for several, all or nothing.
+    pub async fn create_insights(&self, all: Vec<InsightCapture>) -> Result<Vec<EntrySummary>, StoreError> {
+        self.store
+            .write("entries.create_insights", move |tx| {
+                all.iter().map(|c| create_insight_tx(tx, c)).collect()
             })
             .await
     }
@@ -959,6 +1050,36 @@ fn apply_model_metadata_tx(
     require_summary(conn, id)
 }
 
+/// The source in its parts, as it is stored.
+fn stated_source(conn: &Connection, id: EntryId) -> Result<StatedSource, StoreError> {
+    conn.prepare_cached("SELECT stated_author, stated_work, stated_locator FROM entries WHERE id = ?1")
+        .and_then(|mut s| {
+            s.query_row([id.blob()], |r| {
+                Ok(StatedSource { author: r.get(0)?, work: r.get(1)?, place: r.get(2)? })
+            })
+        })
+        .db()
+}
+
+/// Writes the source in its parts and in words. What was found out about the old one goes: it would be shown in the
+/// place of the new one.
+fn set_source(conn: &Connection, id: EntryId, source: StatedSource) -> Result<(), StoreError> {
+    let source = source.tidy();
+    let before: Option<String> = conn
+        .prepare_cached("SELECT user_source FROM entries WHERE id = ?1")
+        .and_then(|mut s| s.query_row([id.blob()], |r| r.get(0)))
+        .db()?;
+    let words = cb_text::quotation::source_in_words(&source, &stated_source(conn, id)?, before.as_deref());
+    conn.execute("DELETE FROM quote_attributions WHERE entry_id = ?1", [id.blob()])
+        .db()?;
+    conn.execute(
+        "UPDATE entries SET stated_author = ?2, stated_work = ?3, stated_locator = ?4, user_source = ?5 WHERE id = ?1",
+        params![id.blob(), source.author, source.work, source.place, words],
+    )
+    .db()?;
+    Ok(())
+}
+
 fn patch_tx(conn: &Connection, id: EntryId, p: EntryPatch) -> Result<EntrySummary, StoreError> {
     let row: Option<(String, i64)> = conn
         .prepare_cached("SELECT kind, seq FROM entries WHERE id = ?1")
@@ -977,6 +1098,7 @@ fn patch_tx(conn: &Connection, id: EntryId, p: EntryPatch) -> Result<EntrySummar
         || !p.tags_add.is_empty()
         || !p.tags_remove.is_empty()
         || p.user_source.is_some()
+        || p.source.is_some()
         || p.pinned.is_some()
         || p.archived.is_some()
         || p.private.is_some()
@@ -1002,20 +1124,15 @@ fn patch_tx(conn: &Connection, id: EntryId, p: EntryPatch) -> Result<EntrySummar
             continue;
         };
         let key = tag_key(&name);
-        let tagged: Option<(String, String)> = conn
+        let tagged: Option<String> = conn
             .prepare_cached(
-                "SELECT et.prov, t.name FROM entry_tags et JOIN tags t ON t.id = et.tag_id
+                "SELECT t.name FROM entry_tags et JOIN tags t ON t.id = et.tag_id
                  WHERE et.entry_id = ?1 AND t.name_key = ?2",
             )
-            .and_then(|mut s| {
-                s.query_row(params![id.blob(), key], |r| Ok((r.get(0)?, r.get(1)?)))
-                    .optional()
-            })
+            .and_then(|mut s| s.query_row(params![id.blob(), key], |r| r.get(0)).optional())
             .db()?;
-        if let Some((prov, stored)) = &tagged
-            && prov == "model"
-        {
-            // Blocked under the tag's stored spelling (the one the model produces).
+        if let Some(stored) = &tagged {
+            // The model must not bring it back, whoever it was from. Blocked under the tag's stored spelling.
             conn.execute(
                 "INSERT INTO entry_tag_blocks(entry_id, tag_name) VALUES (?1, ?2) ON CONFLICT DO NOTHING",
                 params![id.blob(), stored],
@@ -1037,11 +1154,15 @@ fn patch_tx(conn: &Connection, id: EntryId, p: EntryPatch) -> Result<EntrySummar
     }
     if let Some(src) = &p.user_source {
         let src = src.as_deref().map(str::trim).filter(|s| !s.is_empty());
+        // Its parts would speak of the old one.
         conn.execute(
-            "UPDATE entries SET user_source = ?2 WHERE id = ?1",
+            "UPDATE entries SET user_source = ?2, stated_work = NULL, stated_locator = NULL WHERE id = ?1",
             params![id.blob(), src],
         )
         .db()?;
+    }
+    if let Some(source) = p.source {
+        set_source(conn, id, source)?;
     }
     for (col, v) in [
         ("pinned", p.pinned),
@@ -1218,6 +1339,7 @@ fn detail_conn(conn: &Connection, id: EntryId) -> Result<Option<EntryDetail>, St
     let Some(summary) = summary_by_id(conn, id)? else {
         return Ok(None);
     };
+    let source = stated_source(conn, id)?;
     let (origin, user_source, headline, display, norm_hash): (String, Option<String>, String, Option<[u8; 16]>, Option<i64>) =
         conn.prepare_cached(
             "SELECT origin, user_source, headline, display_refinement, norm_hash FROM entries WHERE id = ?1",
@@ -1243,6 +1365,7 @@ fn detail_conn(conn: &Connection, id: EntryId) -> Result<Option<EntryDetail>, St
         stages: stages::get_conn(conn, id)?,
         origin: from_json(&origin)?,
         user_source,
+        source,
         placements: placements_conn(conn, id)?,
         headline,
         near_duplicates: near_duplicates_conn(conn, id, norm_hash)?,
@@ -1408,6 +1531,10 @@ fn resolve_cite_key_conn(
             .map(|resource| CiteTargetView::Resource { resource, entry }),
     )
 }
+
+/// A note (`e`) the person deleted, as opposed to one that a merge put into another.
+const THROWN_AWAY: &str = "e.deleted_at IS NOT NULL
+    AND NOT EXISTS (SELECT 1 FROM cite_key_aliases a WHERE a.key = e.cite_key AND a.entry_id <> e.id)";
 
 fn purge_one(conn: &Connection, id: EntryId, at: Timestamp) -> Result<(), StoreError> {
     conn.execute(

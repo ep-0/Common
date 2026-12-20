@@ -30,7 +30,7 @@ pub struct Palette {
 
 impl Default for Palette {
     fn default() -> Self {
-        // Probe colours; the app reads these from the active theme (Paper/Ink/Sepia/Contrast).
+        // Probe colours; the app uses `Palette::studio`.
         Palette {
             text: hsla(0.08, 0.25, 0.15, 1.),
             muted: hsla(0.08, 0.1, 0.4, 1.),
@@ -50,7 +50,8 @@ impl Default for Palette {
 pub struct Typography {
     pub body: SharedString,
     pub mono: SharedString,
-    /// Document zoom (Ctrl+= / Ctrl+-); multiplies every size, so paragraph styles stay in proportion.
+    /// Document zoom (Ctrl+= / Ctrl+-) times the app's text size; multiplies every size, so paragraph styles stay in
+    /// proportion.
     pub zoom: f32,
     /// Column width at zoom 1 (about 72 characters of Georgia 17 px).
     pub measure: f32,
@@ -74,8 +75,13 @@ pub struct Metrics {
     pub indent: Pixels,
 }
 
+/// The size of a normal paragraph, which the other sizes go with.
+pub const BODY_SIZE: f32 = 17.0;
+
 pub const QUOTE_INDENT: f32 = 22.0;
 pub const ITEM_INDENT: f32 = 28.0;
+/// The number of a footnote stands before its text.
+pub const NOTE_INDENT: f32 = 26.0;
 
 pub fn font_size_for(kind: &BlockKind) -> f32 {
     style_tokens(kind, false).0
@@ -94,6 +100,7 @@ pub fn style_tokens(kind: &BlockKind, quoted: bool) -> (f32, f32, bool, bool, f3
         BlockKind::Code { .. } => (15.0, 22.0, false, true, 4.0, 10.0),
         BlockKind::Raw => (14.0, 20.0, false, true, 4.0, 10.0),
         BlockKind::Rule => (17.0, 17.0, false, false, 8.0, 8.0),
+        BlockKind::Note(_) => (14.0, 22.0, false, false, 0.0, 6.0),
     }
 }
 
@@ -110,6 +117,7 @@ pub fn metrics(b: &Block, t: &Typography) -> Metrics {
             Container::Item(_) => ITEM_INDENT,
         })
         .sum();
+    let indent = if b.kind.is_note() { NOTE_INDENT } else { indent };
     Metrics {
         font_size: px(size * z),
         line_height: px((lh * z).round()),
@@ -219,6 +227,8 @@ pub struct BlockLayout {
     pub rows: Vec<Row>,
     pub text_height: Pixels,
     pub height: Pixels,
+    /// Room above the first footnote, part of the height.
+    pub above: Pixels,
     /// Relative to the block's top-left corner in the column.
     pub text_origin: Point<Pixels>,
     /// Text and runs the layout was made from (rows of long lines are shaped from them when
@@ -397,8 +407,7 @@ pub fn layout_block(b: &Block, width: Pixels, t: &Typography, p: &Palette, windo
     layout_block_with(b, width, t, p, window, None, true)
 }
 
-/// Lays out a block. `prev` is the block's previous layout (still held, so its shaped segments
-/// are in gpui's cache); `segmented: false` shapes every hard line whole (equivalence tests).
+/// `layout_shown` of a block without footnotes.
 pub fn layout_block_with(
     b: &Block,
     width: Pixels,
@@ -408,9 +417,27 @@ pub fn layout_block_with(
     prev: Option<&BlockLayout>,
     segmented: bool,
 ) -> BlockLayout {
-    let m = metrics(b, t);
+    layout_shown(b, None, px(0.), width, t, p, window, prev, segmented)
+}
+
+/// Lays out a block: `shown` in place of its text, if it has footnote marks, and `above` more room over it. `prev` is the block's previous layout (still held, so its shaped segments
+/// are in gpui's cache); `segmented: false` shapes every hard line whole (equivalence tests).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn layout_shown(
+    b: &Block,
+    shown: Option<String>,
+    above: Pixels,
+    width: Pixels,
+    t: &Typography,
+    p: &Palette,
+    window: &Window,
+    prev: Option<&BlockLayout>,
+    segmented: bool,
+) -> BlockLayout {
+    let mut m = metrics(b, t);
+    m.space_before += above;
     let wrap = (width - m.indent).max(px(40.));
-    let text: SharedString = if b.kind == BlockKind::Rule { SharedString::default() } else { b.inline.text.clone().into() };
+    let text: SharedString = if b.kind == BlockKind::Rule { SharedString::default() } else { shown.unwrap_or_else(|| b.inline.text.clone()).into() };
     let runs = text_runs(b, &m, t, p);
     let ts = window.text_system();
     let lh = m.line_height;
@@ -511,6 +538,7 @@ pub fn layout_block_with(
         rows,
         text_height,
         height,
+        above,
         text_origin: point(m.indent, m.space_before),
         text,
         runs,

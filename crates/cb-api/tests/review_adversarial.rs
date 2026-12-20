@@ -72,7 +72,7 @@ fn review_refused_edit_and_resend_changes_nothing() {
         first_message: Some("Is attention a habit?".into()),
         challenge: Challenge::Gentle,
         use_book: false,
-        think_deeper: false,
+        depth: None,
     }));
     let id = view.id;
     until("reply to finish", LONG, || {

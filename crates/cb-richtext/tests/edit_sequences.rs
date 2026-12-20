@@ -10,7 +10,7 @@
 use std::time::{Duration, Instant};
 
 use cb_richtext::edit::ListChoice;
-use cb_richtext::{BlockKind, Container, EditIntent, Editor, Inline, Marks, Position, Selection, markdown};
+use cb_richtext::{BlockKind, Container, EditIntent, Editor, FindOptions, Inline, Marks, Position, Selection, markdown};
 
 const CORPUS: &[&str] = &[
     "# On Time\n\nAs Seneca wrote [@seneca-letters-13], time is short.\n\n## The argument\n\nFirst *point* and **second** point,\nwrapped by hand.\n\n- one\n- two\n  - nested\n- [ ] task\n\n> A quote\n> continues here.\n\n> \u{2014} Seneca, *Moral Letters* 13 [@seneca-letters-13]\n\n---\n\nEnd.\n",
@@ -45,7 +45,7 @@ fn random_pos(ed: &Editor, rng: &mut Rng) -> Position {
 }
 
 fn op(ed: &mut Editor, rng: &mut Rng, now: Instant, stale: &mut Vec<Position>) -> String {
-    let k = rng.below(24);
+    let k = rng.below(25);
     match k {
         0..=3 => {
             let p = random_pos(ed, rng);
@@ -134,11 +134,83 @@ fn op(ed: &mut Editor, rng: &mut Rng, now: Instant, stale: &mut Vec<Position>) -
             ed.end_composition();
             format!("ime commit={commit}")
         }
+        23 => {
+            let what = *rng.pick(&["o", "the", "a", " ", "Hello", "*", "x", "."]);
+            let with = *rng.pick(&["", "o", "*", "a b", "[", "\u{e9}", " ", "`"]);
+            let how = FindOptions { match_case: rng.below(2) == 0, whole_words: rng.below(2) == 0 };
+            let n = ed.replace_all(what, how, with, now);
+            format!("replace {what:?} with {with:?} ({n})")
+        }
         _ => {
             stale.push(random_pos(ed, rng));
             ed.select_all();
             "select all (and remember a position)".into()
         }
+    }
+}
+
+/// What touches footnotes: new ones, sources of a quotation, and text that takes its notes along.
+fn note_op(ed: &mut Editor, rng: &mut Rng, now: Instant, clip: &mut String) -> String {
+    match rng.below(5) {
+        0 => {
+            ed.insert_footnote(now);
+            "footnote".into()
+        }
+        1 => {
+            let at = random_pos(ed, rng);
+            let text = ["", "\u{201c}Short.\u{201d}", "> Quoted."][rng.below(3)];
+            let cited = format!("{text}[^seneca-letters]\n\n[^seneca-letters]: Seneca, *Letters*, 13.");
+            ed.insert_fragment_at(at, cb_richtext::markdown::parse_fragment(&cited), now);
+            format!("source at {at:?}")
+        }
+        2 => {
+            *clip = ed.selection_markdown();
+            ed.delete_selection_now(now);
+            format!("cut {clip:?}")
+        }
+        3 => {
+            *clip = ed.selection_markdown();
+            format!("copy {clip:?}")
+        }
+        _ => {
+            ed.paste_markdown(clip, now);
+            format!("paste {clip:?}")
+        }
+    }
+}
+
+#[test]
+fn random_edits_keep_notes_and_marks_together() {
+    const NOTES: &[&str] = &[
+        "One[^1] and *two*[^b].\n\nThree[^1].\n\n[^1]: The *first*.\n[^b]: The second,\n    in two lines.\n",
+        "# Title[^t]\n\n- a[^a]\n- b\n\n[^a]: In between.\n\n> q[^q]\n\n[^q]: Q.\n\n[^t]: One.\n\n    Two.\n",
+    ];
+    let t0 = Instant::now();
+    for seed in 1..=200u64 {
+        let src = NOTES[(seed as usize) % NOTES.len()];
+        let mut rng = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
+        let mut ed = Editor::from_markdown(src);
+        let (mut log, mut stale, mut clip) = (Vec::new(), Vec::new(), String::new());
+        for i in 0..25 {
+            let now = t0 + Duration::from_millis(1000 * (seed * 100 + i));
+            let what = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                if rng.below(3) == 0 { note_op(&mut ed, &mut rng, now, &mut clip) } else { op(&mut ed, &mut rng, now, &mut stale) }
+            }));
+            match what {
+                Ok(w) => log.push(w),
+                Err(e) => panic!("seed {seed}: op {i} panicked after {log:#?}: {:?}", e.downcast_ref::<String>()),
+            }
+            let saved = ed.to_markdown();
+            if let Err(e) = markdown::verify(&ed.doc, &saved) {
+                panic!("seed {seed}: after {log:#?}\nsaved: {saved:?}\n{e}");
+            }
+            let notes: std::collections::HashSet<String> =
+                ed.doc.blocks.iter().filter_map(|b| b.note_label().map(cb_richtext::notes::note_key)).collect();
+            let without = ed.doc.note_numbers().into_keys().find(|key| !notes.contains(key));
+            assert!(without.is_none(), "seed {seed}: mark {without:?} has no note after {log:#?}");
+        }
+        while ed.undo() {}
+        assert_eq!(ed.to_markdown(), src, "seed {seed}: undo-all after {log:#?}");
     }
 }
 

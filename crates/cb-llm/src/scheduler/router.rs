@@ -5,7 +5,7 @@
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 
-use cb_types::{GpuBackgroundPolicy, JobOwner, Lane, LaneStatus, ModelRole, Priority};
+use cb_types::{GpuBackgroundPolicy, JobOwner, Lane, LaneStatus, ModelRole, Priority, TaskKind};
 use tokio::time::Instant;
 
 use super::runner::{self, RunEnd};
@@ -32,6 +32,7 @@ struct Ctx {
     single_lane: bool,
     r2: bool,
     r2a: bool,
+    just_answered: bool,
     /// The Primary is resident and ours (R3).
     primary_ready: bool,
     fast_ready: bool,
@@ -57,6 +58,7 @@ impl Inner {
             single_lane: self.single_lane(st),
             r2: st.r2(now),
             r2a: st.r2a(now),
+            just_answered: st.just_answered(now),
             primary_ready: ready(&st.profiles.primary.name),
             fast_ready: ready(&st.profiles.fast.name),
             gpu_idle_long: gpu.running.is_none()
@@ -84,7 +86,7 @@ impl Inner {
                 ModelRole::Primary => {
                     gpu.get_or_insert((i, role));
                 }
-                ModelRole::Fast if st.policy.single_model_mode => {
+                ModelRole::Fast if !st.cpu_lane() => {
                     gpu.get_or_insert((i, role));
                 }
                 ModelRole::Fast => {
@@ -92,6 +94,16 @@ impl Inner {
                 }
                 ModelRole::Deep | ModelRole::Embedding => {}
             }
+        }
+        // Two models take turns on the card: while a conversation has the Primary loaded, a note uses that one rather
+        // than push it out, which would make the next reply wait for it to load again.
+        if st.policy.fast_on_gpu
+            && ctx.r2
+            && ctx.primary_ready
+            && job.req.models.contains(&ModelRole::Primary)
+            && let Some(g) = gpu.as_mut()
+        {
+            g.1 = ModelRole::Primary;
         }
         let gpu = gpu.filter(|_| !job.deferred_on(Lane::Gpu, now));
         let cpu = cpu.filter(|_| !job.deferred_on(Lane::Cpu, now));
@@ -106,9 +118,14 @@ impl Inner {
             };
         }
 
+        // Somebody is looking at the note they just wrote, or has asked what a critical reader says: it waits for a
+        // reply, not for the whole conversation (R2).
+        let watched = job.priority() == Priority::UserVisible
+            && (matches!(job.req.owner, JobOwner::Entry(_)) || job.req.task == TaskKind::Critic)
+            && !ctx.just_answered
+            && !ctx.interactive_waiting;
         let gpu_ok = gpu.is_some()
-            && !ctx.r2
-            && !ctx.r2a
+            && (watched || (!ctx.r2 && !ctx.r2a))
             && !(ctx.single_lane && ctx.interactive_waiting)
             && (st.policy.single_model_mode
                 // A Primary-only job (annotate) waits for an idle GPU lane; loading the Primary is no swap (R4).
@@ -394,6 +411,8 @@ impl Inner {
             }
             RunEnd::Requeue => {
                 job.deferred = None;
+                // It stands in the queue again: whoever watches it should not take the silence for work.
+                job.events.push(GenEvent::Queued { position: 0 });
                 st.queue.push(job);
             }
             RunEnd::Defer { model, recheck } => {
@@ -541,7 +560,7 @@ fn preferred_lane(st: &State, job: &Job) -> Option<Lane> {
     }
     job.req.models.iter().find_map(|r| match r {
         ModelRole::Primary | ModelRole::Deep => Some(Lane::Gpu),
-        ModelRole::Fast if st.policy.single_model_mode => Some(Lane::Gpu),
+        ModelRole::Fast if !st.cpu_lane() => Some(Lane::Gpu),
         ModelRole::Fast => Some(Lane::Cpu),
         ModelRole::Embedding => None,
     })

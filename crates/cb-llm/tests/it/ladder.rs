@@ -3,7 +3,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use cb_llm::LlmError;
+use cb_llm::{GenEvent, LlmError};
 use cb_testkit::{OllamaScript, ScriptedReply};
 use cb_types::{
     ChatMessage, JobOwner, ModelRole, Priority, PromptRequest, StructuredOutput, TaskKind,
@@ -316,5 +316,49 @@ async fn streaming_one_field() {
         .unwrap();
     assert_eq!(v.value.title, "Rivers and the sea");
     assert_eq!(*seen.lock().unwrap(), "Rivers and the sea");
+    h.check();
+}
+
+/// Whoever waits for a structured answer hears of every attempt, from the queue to the end.
+#[tokio::test]
+async fn a_watched_call_tells_what_comes() {
+    let h = harness(vec![(
+        "ladder-watch",
+        vec![
+            ScriptedReply::WithThinking { thinking: "hm".into(), content: "{\"title\": \"bad\"}".into() },
+            ScriptedReply::Content("{\"title\": \"Rivers\"}".into()),
+        ],
+    )])
+    .await;
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let sink = Arc::clone(&seen);
+    let v = h
+        .sched
+        .structured_watched::<Title>(
+            prompt("ladder-watch"),
+            Priority::Interactive,
+            vec![ModelRole::Deep, ModelRole::Primary],
+            JobOwner::System,
+            Box::new(move |ev| {
+                let name = match ev {
+                    GenEvent::Queued { .. } => "queued",
+                    GenEvent::Loading { .. } => "loading",
+                    GenEvent::Started { .. } => "started",
+                    GenEvent::Restarted { .. } => "restarted",
+                    GenEvent::Thinking(_) => "thinking",
+                    GenEvent::Content(_) => "content",
+                    GenEvent::Done(_) => "done",
+                };
+                let mut seen = sink.lock().unwrap();
+                if seen.last() != Some(&name) {
+                    seen.push(name);
+                }
+            }),
+        )
+        .await
+        .unwrap();
+    assert_eq!((v.value.title.as_str(), v.attempts), ("Rivers", 2));
+    let once = ["queued", "loading", "started", "thinking", "content", "done", "queued", "started", "content", "done"];
+    assert_eq!(*seen.lock().unwrap(), once);
     h.check();
 }

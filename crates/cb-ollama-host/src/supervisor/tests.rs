@@ -453,7 +453,7 @@ async fn port_in_use_moves_a_default_host_to_a_free_loopback_port() {
         vec![UserNotice::new(
             NoticeLevel::Info,
             TITLE_PRIVATE_PORT,
-            "Port 11434 is used by another program; Common Book runs its own Ollama on 54321"
+            "Port 11434 is used by another program; Common runs its own Ollama on 54321"
         )]
     );
 }
@@ -505,7 +505,7 @@ async fn a_port_reserved_by_windows_is_reported_as_reserved() {
     assert_eq!(notices.len(), 1);
     assert_eq!(
         notices[0].body,
-        "Port 11434 is reserved by Windows; Common Book runs its own Ollama on 54321"
+        "Port 11434 is reserved by Windows; Common runs its own Ollama on 54321"
     );
 }
 

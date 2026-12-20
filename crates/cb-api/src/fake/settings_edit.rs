@@ -144,7 +144,7 @@ mod tests {
         assert_eq!(style.enrichment.default_style, RefineStyle::Concise);
         let reset =
             apply_edit(&style, &s, &SettingsEdit::reset("/editor/measure_chars")).expect("valid");
-        assert_eq!(reset.editor.measure_chars, 72);
+        assert_eq!(reset.editor.measure_chars, 75);
         assert_eq!(
             reset.enrichment.default_style,
             RefineStyle::Concise,

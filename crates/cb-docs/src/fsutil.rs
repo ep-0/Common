@@ -192,9 +192,36 @@ pub(crate) fn exists(path: &Path) -> io::Result<bool> {
     }
 }
 
-/// `e` with `what` (which names the file) in front of its message; the kind is kept.
+/// `e` with `what` (which names the file) in front of its message; the kind is kept, and [`in_use`] still works.
 pub(crate) fn context(e: io::Error, what: impl std::fmt::Display) -> io::Error {
-    io::Error::new(e.kind(), format!("{what}: {e}"))
+    io::Error::new(e.kind(), Named { what: what.to_string(), error: e })
+}
+
+/// An error with the name of the file in front, and what Windows reported.
+#[derive(Debug)]
+struct Named {
+    what: String,
+    error: io::Error,
+}
+
+impl std::fmt::Display for Named {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}: {}", self.what, self.error)
+    }
+}
+
+impl std::error::Error for Named {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(&self.error)
+    }
+}
+
+/// Whether a file or folder could not be renamed, moved or deleted because another program has it open. Windows says no
+/// more than "access denied" of a folder in which something is open.
+#[must_use]
+pub fn in_use(e: &io::Error) -> bool {
+    Transient::SharingOrDenied.matches(e)
+        || e.get_ref().and_then(|e| e.downcast_ref::<Named>()).is_some_and(|named| in_use(&named.error))
 }
 
 /// An `InvalidInput` error with `msg`.

@@ -12,6 +12,7 @@ use crate::ids::{DialogueId, DocId, EntryId, JobId, TurnId};
 use crate::llm::GenMetrics;
 use crate::resource::{QuoteAttribution, RankedResource};
 use crate::settings::Settings;
+use crate::working::Working;
 use crate::status::{PullProgressView, Stage, StageState, SystemStatus, UserNotice, UserQuestion};
 
 /// Everything the UI event pump receives (one consumer, `CoreApi::subscribe`).
@@ -22,6 +23,8 @@ pub enum CoreEvent {
     EntryCreated(EntrySummary),
     EntryUpdated(EntrySummary),
     EntryRemoved(EntryId),
+    /// It is out of the trash again. A note that is still in there can be `EntryUpdated` too.
+    EntryRestored(EntryId),
     Stage {
         entry: EntryId,
         stage: Stage,
@@ -53,6 +56,8 @@ pub enum CoreEvent {
         job: JobId,
         resources: Vec<RankedResource>,
         is_final: bool,
+        /// False when no source could be reached, so an empty list says nothing about the passage.
+        reached: bool,
     },
     NearDuplicate {
         entry: EntryId,
@@ -63,6 +68,11 @@ pub enum CoreEvent {
         rec: QueryLogEntry,
     },
     Dialogue(DialogueEvent),
+    /// Where `harvest` or `critique_passage` is, by the job the caller gave it.
+    Working {
+        job: JobId,
+        now: Working,
+    },
     Pull {
         job: JobId,
         model: String,
@@ -74,13 +84,29 @@ pub enum CoreEvent {
     /// Emitted after update_settings succeeds (and after a migration on load). The UI stores it in its settings global;
     /// views observe it and re-apply theme, fonts and editor options.
     SettingsChanged(Arc<Settings>),
-    /// A library rename, move, Save As or trash changed a document's path; open views update their DocMeta.
+    /// A library rename, move, Save As or trash changed a document's path or its title; open views update their
+    /// DocMeta. `from` is `to` when only the title changed ("What is time" became "What is time?").
     DocMoved {
         doc: DocId,
         from: PathBuf,
         to: PathBuf,
+        title: String,
         trashed: bool,
     },
+    /// A folder of essays was renamed, moved, deleted or brought back. The `DocMoved` of its essays come after it.
+    FolderMoved {
+        from: PathBuf,
+        to: PathBuf,
+        trashed: bool,
+    },
+    /// A backup was made, or failed.
+    BackupsChanged,
+    /// Many notes or dialogues were added at once: lists are to be read again.
+    ListsChanged,
+    /// A reading was put on the list of what to read, or taken off it, or was read.
+    ReadingListChanged,
+    /// Lessons were added, changed or removed, or the person was somewhere else in them.
+    LessonsChanged,
 }
 
 /// Implemented by cb-core (coalescing, §6.3). Lives in cb-types so cb-enrich and cb-dialogue can both take it.
@@ -101,6 +127,12 @@ pub enum DialogueEvent {
         dialogue: DialogueId,
         turn: TurnId,
         model: String,
+    },
+    /// Where the AI is with the reply: when the step changes, and at most every half second when something came.
+    Working {
+        dialogue: DialogueId,
+        turn: TurnId,
+        now: Working,
     },
     /// Preempted and restarted: discard deltas.
     Restarted { dialogue: DialogueId, turn: TurnId },
@@ -125,6 +157,9 @@ pub enum DialogueEvent {
         dialogue: DialogueId,
         report: ContextReport,
     },
+    Renamed { dialogue: DialogueId, title: String },
+    /// Put in the trash (`deleted`), or brought back from it.
+    Trashed { dialogue: DialogueId, deleted: bool },
 }
 
 #[cfg(test)]

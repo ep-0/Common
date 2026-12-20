@@ -7,8 +7,8 @@ use std::time::Duration;
 
 use cb_types::{
     Analysis, AnnotatePolicy, AttributionStatus, AuthorBasis, CoreEvent, Domain, Entity,
-    EntityKind, EntryId, EntryStatus, FaithMetrics, FaithReport, ModelProvenance, NoticeAction,
-    NoticeLevel, QueryLogEntry, QueryTrigger, QuoteAttribution, QuoteParts, RankedResource,
+    EntityKind, EntryId, EntryStatus, FaithMetrics, FaithReport, HeadlinePref, ModelProvenance,
+    NoticeAction, NoticeLevel, QueryLogEntry, QueryTrigger, QuoteAttribution, QuoteParts, RankedResource,
     RefineStyle, Refinement, RefinementId, RefinementKind, RefinementStatus, RelatedEntry,
     Relation, Resource, ResourceId, ResourceKind, ScoreFeatures, SourceHit, SourceId, Stage,
     StageSet, StageState, StageView, SuggestionState, TagView, Timestamp, UserNotice,
@@ -50,8 +50,8 @@ impl State {
             stages = stages | unfinished;
             style = style.or(old.style);
         }
-        let paused = self.settings.enrichment.paused;
-        let up = self.host_up();
+        let paused = self.held_back().filter(|why| *why == WaitReason::Paused || style.is_none());
+        let up = self.host_up() && self.missing_model().is_none();
         let run = self.generation();
         let Some(e) = self.entries.get_mut(&id).filter(|e| !e.trashed) else {
             return;
@@ -59,12 +59,8 @@ impl State {
         if stages.is_empty() {
             return;
         }
-        if paused || !up {
-            let reason = if paused {
-                WaitReason::Paused
-            } else {
-                WaitReason::ModelUnavailable
-            };
+        if paused.is_some() || !up {
+            let reason = paused.unwrap_or(WaitReason::ModelUnavailable);
             for s in stages.iter() {
                 set_stage(e, s, StageState::Waiting(reason.clone()), fx);
             }
@@ -158,6 +154,7 @@ impl State {
         let annotate_off = self.settings.enrichment.annotate == AnnotatePolicy::Off;
         let refined_when_ok = self.settings.enrichment.headline_refined_when_ok;
         let style = self.refine_style(id);
+        let asked = self.runs.get(&id).is_some_and(|r| r.style.is_some());
         let fast_model = self.settings.models.fast.name.clone();
         let related = if stage == Stage::Link {
             self.related_for(id)
@@ -181,6 +178,8 @@ impl State {
             StageState::Skipped("Annotation is off".to_owned())
         } else if stage == Stage::Provenance && !e.detail.summary.kind.is_verbatim() {
             StageState::Skipped("Not a quotation".to_owned())
+        } else if stage == Stage::Refine && !asked && e.detail.headline == HeadlinePref::Original {
+            StageState::Skipped("Shown as written".to_owned())
         } else if text::unit(text::seed_of(id.as_uuid(), salt)) < fail_rate {
             StageState::Failed {
                 error: format!("{} failed (scripted failure)", stage_name(stage)),
@@ -351,7 +350,8 @@ impl State {
             (Some(model), Some(false)) => self.refuse_foreign(id, &model, fx),
             (Some(model), None) => self.park_refine(id, style, model, fx),
         }
-        Ok(())
+        // Asked for, so it is to be seen.
+        self.set_headline(id, HeadlinePref::Auto, fx)
     }
 
     /// Marks the rewrite of `id` `Waiting(ForeignModel)` until the open gate question is answered.
@@ -468,9 +468,19 @@ impl State {
         Ok(())
     }
 
+    /// Why notes are not worked on, if they are not.
+    fn held_back(&self) -> Option<WaitReason> {
+        let s = &self.settings.enrichment;
+        if s.paused {
+            Some(WaitReason::Paused)
+        } else {
+            (self.on_battery && s.pause_when_busy).then_some(WaitReason::OnBattery)
+        }
+    }
+
     /// Starts the runs that waited for Ollama or for enrichment to be resumed.
     pub(super) fn resume_waiting(&mut self, fx: &mut Fx) {
-        if !self.host_up() || self.settings.enrichment.paused {
+        if !self.host_up() || self.missing_model().is_some() || self.held_back().is_some() {
             return;
         }
         for (id, stages) in std::mem::take(&mut self.waiting_runs) {
@@ -1024,6 +1034,7 @@ fn hit(source: SourceId, native_id: &str, query: &str) -> SourceHit {
 
 fn ranked(resource: Resource, score: f32, relation: Relation) -> RankedResource {
     RankedResource {
+        links: cb_types::links::resolve_links(&resource),
         resource,
         score,
         features: ScoreFeatures {

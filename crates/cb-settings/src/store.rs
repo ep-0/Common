@@ -120,7 +120,7 @@ impl SettingsStore {
                 tracing::warn!(
                     found = version,
                     supported = SETTINGS_VERSION,
-                    "settings.json was written by a newer version of Common Book; it is used read-only"
+                    "settings.json was written by a newer version of the app; it is used read-only"
                 );
                 self.settings_from(&value)
             }
@@ -231,7 +231,7 @@ impl SettingsStore {
             tracing::info!(
                 found = file.v,
                 supported = SECRETS_VERSION,
-                "secrets.bin was written by a newer version of Common Book; reading the keys this version knows"
+                "secrets.bin was written by a newer version of the app; reading the keys this version knows"
             );
         }
         Ok(trimmed(file.keys))
@@ -292,8 +292,9 @@ impl SettingsStore {
     ///
     /// Only an I/O error other than "not found" is returned as an error; every other problem is logged and gives the
     /// default session (or, for single bad values, the default for that value). The result is consistent: `active` is
-    /// a valid tab index (0 with no tabs), `closed_stack` holds at most `SessionState::MAX_CLOSED` entries (the most
-    /// recent, at the end), and non-finite sizes and scroll offsets are dropped.
+    /// a valid tab index (0 with no tabs), the sides are in order, `closed_stack` holds at most
+    /// `SessionState::MAX_CLOSED` entries (the most recent, at the end), and non-finite sizes and scroll offsets are
+    /// dropped.
     pub fn load_session(&self) -> Result<SessionState, SettingsError> {
         let path = self.path(SESSION_FILE);
         let Some(bytes) = read_if_exists(&path)? else {
@@ -310,7 +311,7 @@ impl SettingsStore {
             tracing::warn!(
                 found = version,
                 supported = SESSION_VERSION,
-                "session.json was written by a newer version of Common Book; it is left untouched and the default \
+                "session.json was written by a newer version of the app; it is left untouched and the default \
                  session is used"
             );
             return Ok(SessionState::default());
@@ -530,15 +531,15 @@ fn trimmed(keys: Secrets) -> Secrets {
     }
 }
 
-/// `s` with a valid `active` index, at most `MAX_CLOSED` closed tabs (the most recent ones, at the end of the stack)
-/// and only finite, non-negative sizes and scroll offsets.
+/// `s` with sides that are in order and pages in front that there are (`SessionState::keep_tabs`), at most `MAX_CLOSED`
+/// closed tabs (the most recent ones, at the end of the stack) and only finite, non-negative sizes and scroll offsets.
 fn consistent(mut s: SessionState) -> SessionState {
     let excess = s
         .closed_stack
         .len()
         .saturating_sub(SessionState::MAX_CLOSED);
     s.closed_stack.drain(..excess);
-    s.active = s.active.min(s.tabs.len().saturating_sub(1));
+    s.keep_tabs(|_| true);
     if s.panel_sizes.iter().any(|w| !w.is_finite() || *w < 0.0) {
         s.panel_sizes.clear();
     }
@@ -583,6 +584,7 @@ mod tests {
             target: format!(r"C:\lib\{n}.md"),
             caret: n,
             scroll_y: 1.0,
+            right: false,
         }
     }
 
@@ -612,6 +614,24 @@ mod tests {
         assert!(s.panel_sizes.is_empty());
         assert!(s.tabs[1].scroll_y.abs() < f32::EPSILON);
         assert_eq!(consistent(SessionState::default()), SessionState::default());
+        let s = consistent(SessionState {
+            tabs: vec![
+                TabState {
+                    right: true,
+                    ..tab(0)
+                },
+                tab(1),
+            ],
+            beside: Some(5),
+            left_share: -2.0,
+            ..SessionState::default()
+        });
+        assert_eq!(
+            s.tabs.iter().map(|t| t.caret).collect::<Vec<_>>(),
+            [1, 0],
+            "the left side first"
+        );
+        assert_eq!((s.active, s.beside, s.left_share), (1, Some(0), 0.5));
     }
 
     fn temp_store() -> (tempfile::TempDir, SettingsStore, PathBuf) {
@@ -619,7 +639,7 @@ mod tests {
         let dirs = AppDirs::from_roots(
             &root.path().join("config"),
             &root.path().join("data"),
-            &root.path().join("Common Book"),
+            &root.path().join("Common"),
         );
         fs::create_dir_all(&dirs.config).expect("mkdir");
         let path = dirs.config.join(SECRETS_FILE);

@@ -209,3 +209,34 @@ async fn reorder_uses_midpoints_and_renumbers_when_gaps_run_out() {
     }
     assert!(renumbered, "the gap ran out and positions were renumbered");
 }
+
+#[tokio::test]
+async fn a_folio_keeps_its_order_and_the_place_of_a_note_in_the_trash() {
+    let (s, _dir) = store();
+    let doc = s.docs().upsert(r"C:\lib\On Time.md".into(), String::new(), 10).await.expect("doc").id;
+    let col = s.collections();
+    assert_eq!(col.folio(doc).await.expect("none yet"), cb_types::Folio::default());
+    let f = col.folio_for_doc(doc).await.expect("folio");
+    let (a, b, c) = (add(&s, "one").await.id, add(&s, "two").await.id, add(&s, "three").await.id);
+    for id in [a, b, c] {
+        col.add(f, id).await.expect("add");
+    }
+    col.reorder(f, c, Some(a)).await.expect("move");
+    let payload = cb_types::InsertPayload {
+        target: cb_types::InsertTarget::Entry(b),
+        format: cb_types::InsertFormat::OwnWords { force_original: false },
+        text: "two".into(),
+        cite_key: None,
+        footnote_definition: None,
+        warning: None,
+    };
+    s.docs().record_citation(doc, payload).await.expect("used");
+    let notes = async || -> Vec<(EntryId, bool)> {
+        col.folio(doc).await.expect("folio").notes.iter().map(|n| (n.entry.id, n.in_text)).collect()
+    };
+    assert_eq!(notes().await, [(a, false), (c, false), (b, true)]);
+    s.entries().delete(c, DeleteMode::SoftDelete).await.expect("trash");
+    assert_eq!(notes().await, [(a, false), (b, true)]);
+    s.entries().delete(c, DeleteMode::Restore).await.expect("restore");
+    assert_eq!(notes().await, [(a, false), (c, false), (b, true)]);
+}

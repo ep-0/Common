@@ -8,7 +8,8 @@ use crate::phase::ModeState;
 /// Parses label lines and map lines into state.card; returns lints that tighten the NEXT guide (no auto-regeneration).
 ///
 /// Lints: more than one `?` in Socratic or Clarify; a missing label line (Dialectic, Quaestio); missing map lines
-/// (Toulmin); a reply more than 50% over the word cap; "great question"-style flattery.
+/// (Toulmin); a reply more than 50% over the word cap; "great question"-style flattery; a closing offer ("Would you like
+/// me to ...").
 pub fn lint_reply(spec: &ModeSpec, state: &mut ModeState, reply: &str) -> Vec<String> {
     let mut lints = Vec::new();
     let questions = reply.matches('?').count();
@@ -53,6 +54,14 @@ pub fn lint_reply(spec: &ModeSpec, state: &mut ModeState, reply: &str) -> Vec<St
         .any(|f| start.starts_with(f))
     {
         lints.push("Do not praise the author or the question".to_owned());
+    }
+    let end = reply.trim_end().rsplit(['\n', '.', '!']).find(|s| !s.trim().is_empty());
+    let end = end.unwrap_or_default().trim().to_lowercase();
+    if ["would you like me to", "let me know if", "shall i ", "do you want me to", "i can also"]
+        .iter()
+        .any(|o| end.starts_with(o))
+    {
+        lints.push("Do not end with an offer".to_owned());
     }
     state.lints_for_next.clone_from(&lints);
     lints

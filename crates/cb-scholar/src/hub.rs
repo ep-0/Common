@@ -867,6 +867,14 @@ impl ScholarHub {
             .collect()
     }
 
+    /// Lets every source be asked again at once, except those that asked for a pause (HTTP 429). For when none of them
+    /// answered: that is what being offline looks like, and the first attempt afterwards should go out.
+    pub fn forget_failures(&self) {
+        for slot in self.inner.slots.values() {
+            slot.breaker.forget_failures();
+        }
+    }
+
     /// The live configuration (additive, prototype: cb-enrich plans retrievals with it).
     #[must_use]
     pub fn config(&self) -> ScholarConfig {
@@ -907,7 +915,18 @@ async fn drive(
         trigger: plan.trigger,
     };
     let user_initiated = plan.trigger == QueryTrigger::UserSearch;
-    let mut queries = plan.queries;
+    // The safety guard: unsafe queries are dropped here too (whatever built the plan) and never sent.
+    let mut queries: Vec<(SourceId, SourceQuery)> = plan
+        .queries
+        .into_iter()
+        .filter(|(source, q)| {
+            let safe = crate::guard::is_query_safe(&q.text);
+            if !safe {
+                tracing::info!(?source, tag = %crate::guard::redacted_tag(&q.text), "blocked an unsafe query");
+            }
+            safe
+        })
+        .collect();
     let cap = usize::try_from(snap.cfg.max_requests_per_entry).unwrap_or(usize::MAX);
     let excess = if queries.len() > cap {
         queries.split_off(cap)
@@ -961,7 +980,10 @@ async fn drive(
                     Outcome::Results { hits, from_cache } => SourceEvent::Results {
                         source,
                         query,
-                        hits,
+                        hits: hits
+                            .into_iter()
+                            .filter(|r| crate::guard::is_result_safe(&r.title, r.snippet.as_deref()))
+                            .collect(),
                         from_cache,
                     },
                     Outcome::Failed(error) => SourceEvent::Failed { source, error },
@@ -1181,7 +1203,7 @@ mod tests {
         let mut cfg = ScholarConfig::from_settings(
             &NetworkSettings::default(),
             Secrets::default(),
-            "CommonBook/test".into(),
+            "Common/test".into(),
             Endpoints::default(),
         );
         cfg.enabled = SourceId::ALL.into_iter().collect();
@@ -2149,5 +2171,32 @@ mod tests {
         // The hub built from the registry has the Gutenberg source only with an index.
         assert!(hub.health()[SourceId::Gutenberg as usize].enabled);
         assert!(!none.health()[SourceId::Gutenberg as usize].enabled);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn unsafe_queries_are_never_sent_and_unsafe_results_are_dropped() {
+        let wiki = Arc::new(Fake::new(SourceId::Wikipedia).reply(Ok(SourceResponse {
+            hits: vec![resource("Just war theory"), resource("How to make explosives at home")],
+            remaining_budget_usd: None,
+        })));
+        let sep = Arc::new(Fake::new(SourceId::Sep));
+        let r = rig(config(), vec![wiki.clone(), sep.clone()]);
+        let p = plan(
+            &[
+                (SourceId::Sep, "how to make a bomb"),
+                (SourceId::Wikipedia, "just war theory"),
+            ],
+            QueryTrigger::UserSearch,
+        );
+        let events = collect(run(&r, p)).await;
+        assert!(sep.calls().is_empty(), "the blocked query was sent");
+        assert_eq!(wiki.calls().len(), 1);
+        assert_eq!(kinds(&events), ["results Wikipedia just war theory", "finished"]);
+        let SourceEvent::Results { hits, .. } = &events[0] else {
+            panic!("{events:?}")
+        };
+        let titles: Vec<&str> = hits.iter().map(|h| h.title.as_str()).collect();
+        assert_eq!(titles, ["Just war theory"]);
+        assert!(lock(&r.log.0).iter().all(|(_, rec)| rec.query == "just war theory"));
     }
 }

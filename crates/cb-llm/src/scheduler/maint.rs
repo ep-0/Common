@@ -9,7 +9,7 @@ use std::time::Duration;
 use cb_ollama::LoadOptions;
 use cb_types::{Lane, ModelProfile, ModelRole, Priority};
 
-use super::state::{HostGate, Inner, idx};
+use super::state::{HostGate, Inner, LANES, idx};
 use crate::error::LlmError;
 use crate::gate::{Admission, LoadObservation, Placement, Purpose, UnloadOutcome};
 use crate::profiles::{LanePolicy, ModelProfiles};
@@ -120,11 +120,12 @@ impl Inner {
         let _m = self.maint.lock().await;
         self.gate
             .set_allow_evict_foreign(policy.allow_evict_foreign);
-        let (old, old_r7, deep_active) = {
+        let (old, old_r7, old_fast_on_gpu, deep_active) = {
             let st = self.state();
             (
                 st.profiles.clone(),
                 st.policy.single_model_mode,
+                st.policy.fast_on_gpu,
                 st.deep.is_some(),
             )
         };
@@ -148,6 +149,9 @@ impl Inner {
         }
         if old.fast != p.fast || old_r7 != policy.single_model_mode {
             lanes.insert(idx(Lane::Cpu));
+        }
+        if (old.fast != p.fast && (old_fast_on_gpu || policy.fast_on_gpu)) || old_fast_on_gpu != policy.fast_on_gpu {
+            lanes.insert(idx(Lane::Gpu));
         }
         if old.embed != p.embed {
             lanes.insert(idx(Lane::Embed));
@@ -213,6 +217,15 @@ impl Inner {
                     placement(&st.profiles.primary),
                     st.profiles.primary.keep_alive.clone(),
                 )),
+                // The note will use the model a conversation has loaded (see the router), so nothing is pushed out.
+                ModelRole::Fast
+                    if st.policy.fast_on_gpu
+                        && st.r2(tokio::time::Instant::now())
+                        && self.gate.is_ours(&st.profiles.primary.name)
+                        && self.gate.cached().iter().any(|m| m.name == st.profiles.primary.name) =>
+                {
+                    None
+                }
                 ModelRole::Fast => {
                     let p = if st.policy.single_model_mode {
                         &st.profiles.primary
@@ -281,16 +294,7 @@ impl Inner {
 
     /// EXTERNAL quit (§6.4): our models only, in parallel, at most `per_model` each; no question, no foreign model.
     pub(super) async fn release_models(self: &Arc<Self>, per_model: Duration) -> Vec<String> {
-        let mut names: BTreeSet<String> = self.gate.cached().into_iter().map(|m| m.name).collect();
-        {
-            let st = self.state();
-            names.insert(st.profiles.primary.name.clone());
-            names.insert(st.profiles.fast.name.clone());
-            names.extend(st.profiles.embed.as_ref().map(|e| e.name.clone()));
-            names.extend(st.profiles.deep.as_ref().map(|d| d.name.clone()));
-        }
-        let ours: Vec<String> = names.into_iter().filter(|m| self.gate.is_ours(m)).collect();
-        let unloads = ours.into_iter().map(|m| async move {
+        let unloads = self.ours().into_iter().map(|m| async move {
             let outcome =
                 tokio::time::timeout(per_model, self.gate.release(&m, Purpose::Quit, per_model))
                     .await;
@@ -301,6 +305,43 @@ impl Inner {
             .into_iter()
             .flatten()
             .collect()
+    }
+
+    /// The models this app loaded.
+    fn ours(&self) -> Vec<String> {
+        let mut names: BTreeSet<String> = self.gate.cached().into_iter().map(|m| m.name).collect();
+        {
+            let st = self.state();
+            names.insert(st.profiles.primary.name.clone());
+            names.insert(st.profiles.fast.name.clone());
+            names.extend(st.profiles.embed.as_ref().map(|e| e.name.clone()));
+            names.extend(st.profiles.deep.as_ref().map(|d| d.name.clone()));
+        }
+        names.into_iter().filter(|m| self.gate.is_ours(m)).collect()
+    }
+
+    pub(super) async fn free_memory(self: &Arc<Self>) -> Option<Vec<String>> {
+        let _m = self.maint.lock().await;
+        let idle = {
+            let st = self.state();
+            !st.shutting_down
+                && st.deep.is_none()
+                && st.queue.is_empty()
+                && st.embed.reqs.is_empty()
+                && LANES.iter().all(|&l| st.lane_idle(l))
+        };
+        if !idle || !super::state::lock(&self.prewarming).is_empty() {
+            return None;
+        }
+        // A request that arrives now waits a moment, and so never meets a model on its way out.
+        let _held = self.drain(&LANES).await;
+        let mut freed = Vec::new();
+        for m in self.ours() {
+            if self.gate.unload(&m, Purpose::Background).await == UnloadOutcome::Unloaded {
+                freed.push(m);
+            }
+        }
+        Some(freed)
     }
 
     /// Cancels everything and refuses new work.

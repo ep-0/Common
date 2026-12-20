@@ -42,7 +42,8 @@ pub fn base_key(
         Some(w) => parts.push(w),
         None => parts.extend(title_words(title, 2)),
     }
-    let digits = locator.map(locator_digits).unwrap_or_default();
+    // The numbers in a web address say nothing.
+    let digits = locator.filter(|l| !l.contains("://")).map(locator_digits).unwrap_or_default();
     if !digits.is_empty() {
         parts.push(digits);
     } else if let Some(y) = year {
@@ -226,8 +227,28 @@ fn locator_digits(locator: &str) -> String {
         .join("-")
 }
 
+/// The cite keys in the label of a footnote. A note that cites a work has its key as the label
+/// (`[^seneca-letters-13]`), one that cites several has all of them (`a+b`), and a second note with the same label gets
+/// `.2` after it, so a note still says what it cites when it is moved to another essay. Numbers are no keys.
+pub fn label_keys(label: &str) -> impl Iterator<Item = &str> {
+    let base = match label.rsplit_once('.') {
+        Some((base, n)) if !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) => base,
+        _ => label,
+    };
+    base.split('+').filter(|k| k.starts_with(|c: char| c.is_ascii_lowercase()))
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn labels_say_what_a_note_cites() {
+        let keys = |l| super::label_keys(l).collect::<Vec<_>>().join(" ");
+        assert_eq!(keys("seneca-letters-13"), "seneca-letters-13");
+        assert_eq!(keys("seneca-letters-13.2"), "seneca-letters-13");
+        assert_eq!(keys("kant-critique+hume-treatise.12"), "kant-critique hume-treatise");
+        assert_eq!(keys("12") + &keys("3.4") + &keys("*"), "");
+    }
+
     use super::*;
 
     #[test]

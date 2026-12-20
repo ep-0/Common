@@ -471,13 +471,14 @@ fn summary_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<(i64, EntrySummary)> {
     let ref_version: Option<i64> = r.get(22)?;
     let ref_kind: Option<String> = r.get(23)?;
     let refined = match (headline.as_str(), ref_text) {
+        // Someone else's words are never shown reworded, also when a rewording was chosen before it was a quotation.
+        _ if kind.is_verbatim() => None,
         ("original", _) | (_, None) => None,
         ("refinement", Some(t)) => Some(t),
         (_, Some(t)) => {
             let auto_ok = ref_status.as_deref() == Some("ok")
                 && ref_version == Some(current_version)
-                && matches!(ref_kind.as_deref(), Some("rephrase" | "user_edit"))
-                && !kind.is_verbatim();
+                && matches!(ref_kind.as_deref(), Some("rephrase" | "user_edit"));
             auto_ok.then_some(t)
         }
     };

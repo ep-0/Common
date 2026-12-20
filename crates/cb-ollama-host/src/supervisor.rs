@@ -104,13 +104,16 @@ pub(crate) const MSG_STARTING: &str = "Starting Ollama";
 pub(crate) const MSG_TRAY: &str = "Waiting for the Ollama app to start its server";
 pub(crate) const MSG_UPDATING: &str = "Ollama is updating";
 pub(crate) const MSG_STILL_STOPPING: &str = "The previous Ollama server is still stopping";
-pub(crate) const MSG_GAVE_UP: &str =
-    "Common Book stopped watching Ollama after repeated internal errors; restart the app";
+pub(crate) const MSG_GAVE_UP: &str = concat!(
+    cb_types::app_name!(),
+    " stopped watching Ollama after repeated internal errors; restart the app"
+);
 /// §7.1 step 2, word for word ("Check again" is `NoticeAction::StartOllama`).
 pub(crate) const MSG_TRAY_GUIDANCE: &str = "If your models were downloaded with the Ollama app, start it yourself, then choose Check again.";
 pub(crate) const TITLE_TRAY_GUIDANCE: &str = "Your models may be in the Ollama app";
 pub(crate) const TITLE_PRIVATE_PORT: &str = "Ollama runs on a private port";
-pub(crate) const TITLE_RESTARTED: &str = "Common Book recovered from an internal error";
+pub(crate) const TITLE_RESTARTED: &str =
+    concat!(cb_types::app_name!(), " recovered from an internal error");
 
 /// Where the state machine is. Cloned before each step; committed after it.
 #[derive(Debug, Clone)]
@@ -833,7 +836,10 @@ impl Supervisor {
                 error: reason.to_owned(),
             }));
         }
-        let body = format!("{reason}; Common Book runs its own Ollama on {port}");
+        let body = format!(
+            "{reason}; {} runs its own Ollama on {port}",
+            cb_types::APP_NAME
+        );
         tracing::info!("{body}");
         if !std::mem::replace(&mut self.private_port_noticed, true) {
             self.shared
@@ -909,7 +915,7 @@ impl Supervisor {
         }
         for (key, value) in &self.cfg.extra_env {
             if env.iter().any(|(fixed, _)| fixed.eq_ignore_ascii_case(key)) {
-                tracing::warn!(%key, "ignored an extra spawn variable that Common Book sets itself");
+                tracing::warn!(%key, "ignored an extra spawn variable that the app sets itself");
                 continue;
             }
             env.push((key.clone(), value.clone()));

@@ -7,8 +7,9 @@ use std::time::{Duration, Instant};
 
 use cb_api::fake;
 use cb_types::{
-    Challenge, CoreEvent, CritiqueIssue, DialogueControl, DialogueEvent, DialogueId, DialogueMode,
-    DialogueQuery, LengthHint, Seed, StartDialogue, TurnId, TurnOptions, TurnRole, TurnStatus,
+    Challenge, CoreEvent, CritiqueIssue, Depth, DialogueControl, DialogueEvent, DialogueId, DialogueMode,
+    DialogueQuery, DialogueView, JobId, LengthHint, Seed, StartDialogue, TurnId, TurnOptions, TurnRole,
+    TurnStatus, WorkStep, Working,
 };
 use common::{collect, empty_script, err, get, start_empty, until, wait_for};
 
@@ -22,7 +23,7 @@ fn start(mode: DialogueMode, first: Option<&str>) -> StartDialogue {
         first_message: first.map(str::to_owned),
         challenge: Challenge::Firm,
         use_book: true,
-        think_deeper: false,
+        depth: None,
     }
 }
 
@@ -241,6 +242,162 @@ fn busy_while_streaming_then_stop_regenerate_edit_continue() {
     );
 }
 
+fn at(depth: Depth) -> TurnOptions {
+    TurnOptions { depth: Some(depth), ..TurnOptions::default() }
+}
+
+/// Where the reply was, step by step, until it ended.
+fn steps(events: &cb_api::StreamHandle<CoreEvent>, turn: TurnId) -> (Vec<Working>, TurnStatus) {
+    let seen = std::cell::RefCell::new(Vec::new());
+    let ended = wait_for(events, LONG, |e| match e {
+        CoreEvent::Dialogue(DialogueEvent::Working { turn: t, now, .. }) if *t == turn => {
+            seen.borrow_mut().push(*now);
+            false
+        }
+        CoreEvent::Dialogue(DialogueEvent::TurnFinished { turn: t, .. }) => *t == turn,
+        _ => false,
+    });
+    let Some(CoreEvent::Dialogue(DialogueEvent::TurnFinished { status, .. })) = ended else {
+        panic!("it never ended: {seen:?}");
+    };
+    (seen.into_inner(), status)
+}
+
+fn names(seen: &[Working]) -> Vec<WorkStep> {
+    let mut names: Vec<_> = seen.iter().map(|w| w.step).collect();
+    names.dedup();
+    names
+}
+
+fn live(v: &DialogueView) -> Vec<&cb_types::Turn> {
+    v.turns.iter().filter(|t| t.status != TurnStatus::Superseded).collect()
+}
+
+/// A dialogue with a whole reply to `said`.
+fn answered(api: &std::sync::Arc<dyn cb_api::CoreApi>, said: &str) -> DialogueId {
+    let id = get(api.start_dialogue(start(DialogueMode::Open, Some(said)))).id;
+    until("a reply", LONG, || get(api.dialogue(id)).writing.is_none().then_some(()));
+    id
+}
+
+#[test]
+fn a_reply_goes_through_the_steps_of_its_depth() {
+    use WorkStep::{Loading, OtherLine, Rewriting, Testing, Thinking, WaitingForOther, Writing};
+    let mut script = empty_script();
+    script.tokens_per_s = 300.0;
+    let api = fake::start(script);
+    let id = answered(&api, "Is a heap a thing?");
+    let events = api.subscribe();
+    for (depth, want) in [
+        (Depth::RightAway, vec![Writing]),
+        (Depth::ThinkFirst, vec![Thinking, Writing]),
+        (Depth::ThinkTwice, vec![Thinking, Writing, Testing, Rewriting]),
+        (Depth::TakeYourTime, vec![OtherLine, Thinking, Writing, Testing, Rewriting]),
+    ] {
+        let t = get(api.send_turn(id, "And a pile?".into(), at(depth)));
+        let (seen, status) = steps(&events, t);
+        assert_eq!((names(&seen), status), (want, TurnStatus::Complete));
+        assert!(seen.is_sorted_by_key(|w| (w.signs, w.elapsed_ms)), "{seen:?}");
+        let usual = get(api.expected_times()).into_iter().find(|(d, _)| *d == depth).map(|(_, ms)| ms);
+        assert!(seen.iter().all(|w| w.expected_ms == usual));
+        assert_eq!(seen[0].can_hurry, depth > Depth::RightAway);
+        let v = get(api.dialogue(id));
+        let checked = v.turns.last().unwrap().content.contains("once it was checked");
+        assert_eq!((checked, v.writing), (depth >= Depth::ThinkTwice, None));
+    }
+    let t = get(api.send_turn(id, "And a pile? [waits] [loads]".into(), at(Depth::RightAway)));
+    let (seen, _) = steps(&events, t);
+    assert_eq!(names(&seen), [WaitingForOther, Loading, Writing]);
+    let last = seen.last().unwrap();
+    assert!(last.elapsed_ms >= 4_000 && last.work_ms < 2_000, "waiting is not work: {last:?}");
+}
+
+#[test]
+fn answer_now_and_stop() {
+    let api = start_empty();
+    let id = answered(&api, "Is a heap a thing?");
+    let events = api.subscribe();
+    let writing = || get(api.dialogue(id)).writing;
+    let until_at = |step: WorkStep| until("the step", LONG, || writing().is_some_and(|w| w.step == step).then_some(()));
+
+    // Nothing comes any more; then it is written without the rest of the thinking, and not tested.
+    let t = get(api.send_turn(id, "And a pile? [stalls]".into(), at(Depth::ThinkTwice)));
+    std::thread::sleep(Duration::from_millis(300));
+    let w = writing().expect("still at it");
+    assert!(w.step == WorkStep::Thinking && w.signs == 1 && w.quiet_ms > 100 && w.can_hurry, "{w:?}");
+    get(api.hurry_turn(id));
+    assert!(!writing().expect("still at it").can_hurry);
+    let (seen, status) = steps(&events, t);
+    assert_eq!((names(&seen), status), (vec![WorkStep::Thinking, WorkStep::Writing], TurnStatus::Complete));
+
+    // With a whole draft that is the reply, hurried or stopped. Until then it is not told as one.
+    for hurry in [true, false] {
+        let t = get(api.send_turn(id, "And a pile?".into(), at(Depth::ThinkTwice)));
+        until_at(WorkStep::Testing);
+        assert_eq!(live(&get(api.dialogue(id))).last().unwrap().status, TurnStatus::Streaming);
+        get(if hurry { api.hurry_turn(id) } else { api.stop_turn(id) });
+        let v = get(api.dialogue(id));
+        let last = v.turns.last().unwrap();
+        assert_eq!((last.id, last.status), (t, TurnStatus::Complete));
+        assert!(!last.content.contains("once it was checked") && !last.content.is_empty());
+    }
+    get(api.hurry_turn(id));
+}
+
+#[test]
+fn answering_again_keeps_the_old_reply_until_there_is_a_new_one() {
+    let api = start_empty();
+    let id = answered(&api, "Is a heap a thing? [fails again]");
+    let old = live(&get(api.dialogue(id)))[1].clone();
+    let events = api.subscribe();
+
+    // Stopped early: the old one stays. Meanwhile only the new one is seen.
+    let t = get(api.regenerate(id, at(Depth::ThinkFirst)));
+    assert_eq!(live(&get(api.dialogue(id))).iter().map(|t| t.id).collect::<Vec<_>>()[1..], [t]);
+    get(api.stop_turn(id));
+    assert_eq!(finished(&events, id, t), Some(TurnStatus::Cancelled));
+    assert_eq!(live(&get(api.dialogue(id)))[1..], [&old]);
+
+    // So it does when the new one breaks off.
+    let t = get(api.regenerate(id, at(Depth::RightAway)));
+    assert_eq!(finished(&events, id, t), Some(TurnStatus::Failed));
+    let v = get(api.dialogue(id));
+    assert_eq!(v.turns.last(), Some(&old));
+
+    // A whole new one takes its place.
+    let id = answered(&api, "Is a heap a thing?");
+    let t = get(api.regenerate(id, at(Depth::ThinkTwice)));
+    until("a draft", LONG, || get(api.dialogue(id)).writing.is_some_and(|w| w.step == WorkStep::Testing).then_some(()));
+    get(api.stop_turn(id));
+    let v = get(api.dialogue(id));
+    assert_eq!(live(&v)[1..].iter().map(|t| (t.id, t.status)).collect::<Vec<_>>(), [(t, TurnStatus::Complete)]);
+}
+
+#[test]
+fn other_work_tells_where_it_is() {
+    let mut script = empty_script();
+    script.latency = Duration::from_millis(80);
+    let api = fake::start(script);
+    let id = answered(&api, "A heap is its grains.");
+    let events = api.subscribe();
+    for harvest in [true, false] {
+        let job = JobId::new();
+        if harvest {
+            get(api.harvest(id, job));
+        } else {
+            get(api.critique_passage("A heap is its grains, and nothing else.".into(), 0, None, job));
+        }
+        let mut signs = Vec::new();
+        while let Some(e) = events.try_next() {
+            if let CoreEvent::Working { job: j, now } = e {
+                assert_eq!(j, job);
+                signs.push(now.signs);
+            }
+        }
+        assert_eq!(signs, [0, 1, 2, 3]);
+    }
+}
+
 #[test]
 fn controls_listing_and_archive() {
     let mut script = fake::sample_script();
@@ -316,20 +473,21 @@ fn critique_ranges_point_into_the_document() {
     let api = start_empty();
     let passage =
         "Habits are cheap attention. This sentence is really very hedged, perhaps. A fine one.";
-    let comments = get(api.critique_passage(passage.into(), 1_000, None));
+    let comments = get(api.critique_passage(passage.into(), 1_000, None, cb_types::JobId::new()));
     assert!(comments.len() >= 2);
     for c in &comments {
         assert_eq!(&passage[c.range.0 - 1_000..c.range.1 - 1_000], c.quote);
     }
-    let focused = get(api.critique_passage(passage.into(), 0, Some(CritiqueIssue::Style)));
-    assert!(focused.iter().all(|c| c.issue == CritiqueIssue::Style));
+    let focused = get(api.critique_passage(passage.into(), 0, Some(CritiqueIssue::Counterexample), cb_types::JobId::new()));
+    assert!(focused.iter().all(|c| c.issue == CritiqueIssue::Counterexample));
     // An offset the ranges cannot be added to is bad input, not an internal error, and the core keeps working.
     let e = err(api.critique_passage(
         "One sentence here. Another one.".into(),
         usize::MAX - 3,
         None,
+        cb_types::JobId::new(),
     ));
     assert_eq!(e.title, "Not checked");
-    assert!(!get(api.critique_passage(passage.into(), 0, None)).is_empty());
+    assert!(!get(api.critique_passage(passage.into(), 0, None, cb_types::JobId::new())).is_empty());
     let _ = get(api.settings());
 }

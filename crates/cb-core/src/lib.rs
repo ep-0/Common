@@ -6,13 +6,14 @@
 //! - [`KillSwitch`] (re-exported from `cb-ollama-host`), [`new_recovery_registry`] and [`install_panic_hook`]: created
 //!   and installed by `main()` before anything else, so the panic hook can always kill the owned Ollama server and
 //!   flush unsaved text, even if [`start`] itself panics.
-//! - [`CoreConfig`], [`start`], [`CoreHandle`], [`StartError`], [`BackupInfo`] and [`restore_backup`]: start-up and the
-//!   database recovery window (§9.6, §11).
+//! - [`CoreConfig`], [`start`] and [`start_considerate`], [`CoreHandle`], [`StartError`], [`restore_if_asked`], [`newest_good_backup`] and
+//!   [`restore_backup`]: start-up, and bringing back a backup before it (§9.6, §11).
+//! - [`adopt_previous`] and [`Adopted`]: brings the notes over from the folders of the product's earlier name.
 //!
 //! # `main()` order (§6.4)
 //!
 //! 1. `cb_api::guard::register_main_thread()`; [`KillSwitch::new`]; `cb_settings::AppDirs::resolve()`;
-//!    [`new_recovery_registry`]; [`install_panic_hook`] (with [`crash_marker_path`]).
+//!    [`adopt_previous`] (it decides which folders everything after it uses); [`new_recovery_registry`]; [`install_panic_hook`] (with [`crash_marker_path`]).
 //! 2. The single-instance check (a second instance hands its paths off and returns; nothing else has run).
 //! 3. Settings (loaded and migrated), then tracing.
 //! 4. [`start`]; on [`StartError::Database`] the app shows the recovery window instead of the workspace.
@@ -39,16 +40,37 @@
 //! and the Job Object's `KILL_ON_JOB_CLOSE`.
 
 mod adapters;
+mod adopt;
 mod api;
+mod backup;
+mod bring_in;
+mod citing;
 mod config;
+mod earlier;
+mod essays;
+mod essays_folder;
+mod fit;
+mod export;
 mod handle;
+mod lessons;
+mod line;
 mod panic_hook;
+mod quiet;
 mod recovery;
+mod sessions;
+mod shelf;
 mod start;
+mod trash;
+mod used;
+mod versions;
 
-pub use cb_ollama_host::KillSwitch;
+pub use adopt::{Adopted, adopt_previous};
+pub use backup::{AtStart, newest_good_backup, restore_backup, restore_if_asked};
+pub use cb_ollama_host::{KillSwitch, pc_state};
+pub use cb_store::StoreError;
 pub use config::CoreConfig;
+pub use essays_folder::with_standard_folder;
 pub use handle::CoreHandle;
 pub use panic_hook::{crash_marker_path, install_panic_hook};
 pub use recovery::new_recovery_registry;
-pub use start::{BackupInfo, StartError, restore_backup, start};
+pub use start::{StartError, start, start_considerate};

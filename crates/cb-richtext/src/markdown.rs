@@ -5,7 +5,8 @@
 //! 2. Clean blocks are copied from the source when their container context is unchanged; the
 //!    source between two originally adjacent clean blocks is copied too.
 //! 3. Unsupported constructs are Raw blocks (block level) or atoms (inline: images, footnote
-//!    references, inline HTML, Pandoc citations) and are written back verbatim.
+//!    references, inline HTML, Pandoc citations) and are written back verbatim. A footnote of one
+//!    paragraph is a Note block.
 //! 4. `verify(doc, serialize(doc))`: the saved text reopens as the model (kinds, container
 //!    structure up to id renaming, tightness, canonical inline content).
 
@@ -676,8 +677,54 @@ impl<'s> P<'s> {
         }
     }
 
+    /// A footnote as a block of its own, if it is one paragraph or empty. Anything else is kept as it was written: also
+    /// what is in the source and no event tells of, as a link definition.
+    fn push_note(&mut self, range: Range<usize>, events: Vec<(Event<'_>, Range<usize>)>) {
+        let src = self.src;
+        // The label as it stands, and where the text begins.
+        let label = src[range.clone()].strip_prefix("[^").and_then(|s| s.find("]:").map(|i| &s[..i]));
+        let text = range.start + label.map_or(0, |l| "[^]:".len() + l.len());
+        let blank = |r: Range<usize>| src.get(r).is_some_and(|s| s.trim().is_empty());
+        let one_line = |ev: &Event<'_>, r: &Range<usize>| {
+            !matches!(ev, Event::InlineHtml(_) | Event::Start(Tag::Image { .. })) || !src[r.clone()].contains('\n')
+        };
+        let simple = match events.as_slice() {
+            [] => blank(text..range.end),
+            [(Event::Start(Tag::Paragraph), p), inner @ .., (Event::End(TagEnd::Paragraph), _)] => {
+                blank(text..p.start) && inner.iter().all(|(e, r)| is_inline(e) && one_line(e, r))
+            }
+            _ => false,
+        };
+        let Some(label) = label.filter(|_| simple && self.frames.is_empty()) else {
+            return self.push_leaf(BlockKind::Raw, range.start, range.end);
+        };
+        let end = events.last().map_or(text, |(_, p)| p.end);
+        self.open_leaf(BlockKind::Note(label.into()), None, range.start, false);
+        for (ev, r) in events {
+            if is_inline(&ev) {
+                self.inline_event(ev, r);
+            }
+        }
+        self.close_leaf(end);
+    }
+
     fn run<'e>(mut self, events: impl Iterator<Item = (Event<'e>, Range<usize>)>) -> (Vec<Leaf>, u32) {
+        // The footnote that is being read: how deep it is, and what it holds so far.
+        let mut note: Option<(u32, Vec<(Event<'e>, Range<usize>)>)> = None;
         for (ev, range) in events {
+            if let Some((depth, held)) = &mut note {
+                match &ev {
+                    Event::Start(_) => *depth += 1,
+                    Event::End(_) => *depth -= 1,
+                    _ => {}
+                }
+                if *depth > 0 {
+                    held.push((ev, range));
+                } else if let Some((_, held)) = note.take() {
+                    self.push_note(range, held);
+                }
+                continue;
+            }
             if let Some((depth, start)) = self.raw_skip.as_mut() {
                 match ev {
                     Event::Start(_) => *depth += 1,
@@ -773,8 +820,12 @@ impl<'s> P<'s> {
                     self.close_leaf_if_implicit();
                     self.push_leaf(BlockKind::Rule, range.start, range.end);
                 }
+                Event::Start(Tag::FootnoteDefinition(_)) => {
+                    self.close_leaf_if_implicit();
+                    note = Some((1, Vec::new()));
+                }
                 Event::Start(
-                    Tag::HtmlBlock | Tag::Table(_) | Tag::FootnoteDefinition(_) | Tag::MetadataBlock(_) | Tag::DefinitionList,
+                    Tag::HtmlBlock | Tag::Table(_) | Tag::MetadataBlock(_) | Tag::DefinitionList,
                 ) => {
                     self.close_leaf_if_implicit();
                     self.raw_skip = Some((1, range.start));
@@ -886,7 +937,7 @@ fn leaves_with_gaps(src: &str, leaves: Vec<Leaf>) -> Vec<(Range<usize>, Leaf)> {
 /// Detects the heading map (D4): TitleFirst when there is no level-1 heading, or the only one is
 /// the first block after any leading Raw blocks (front matter, comments) and is top-level.
 fn detect_heading_map(leaves: &[(Range<usize>, Leaf)]) -> HeadingMap {
-    let slot = leaves.iter().position(|(_, l)| l.kind != BlockKind::Raw);
+    let slot = leaves.iter().position(|(_, l)| l.kind != BlockKind::Raw && !l.kind.is_note());
     let h1: Vec<usize> = leaves.iter().enumerate().filter(|(_, (_, l))| l.heading == Some(1)).map(|(i, _)| i).collect();
     match h1.as_slice() {
         [] => HeadingMap::TitleFirst,
@@ -1013,7 +1064,7 @@ fn reparse_inline(md: &str, defs: &str) -> Option<Inline> {
     let (leaves, _) = P::new(text).run(Parser::new_ext(text, options()).into_offset_iter());
     let mut it = leaves.into_iter();
     let first = it.next()?;
-    if first.kind != BlockKind::Paragraph || !first.path.is_empty() || it.any(|l| l.kind != BlockKind::Raw) {
+    if first.kind != BlockKind::Paragraph || !first.path.is_empty() || it.any(|l| l.kind != BlockKind::Raw && !l.kind.is_note()) {
         return None;
     }
     Some(first.inline)
@@ -1118,6 +1169,8 @@ fn definitions_text(doc: &Document) -> String {
 struct Writer<'d> {
     src: &'d str,
     defs: String,
+    /// Those and the footnotes, for text that has marks.
+    defs_and_notes: String,
     /// Normalized labels the definitions define; a clean block whose reference link lost its
     /// definition is rewritten (its link is then written inline) instead of copied.
     defined: HashSet<String>,
@@ -1135,9 +1188,14 @@ pub fn serialize(doc: &Document) -> String {
     let blocks = persisted(doc);
     let defs = definitions_text(doc);
     let defined = Parser::new_ext(&defs, options()).reference_definitions().iter().map(|(l, _)| norm_label(l)).collect();
+    let mut defs_and_notes = defs.clone();
+    for label in doc.blocks.iter().filter(|b| b.kind.is_note()).filter_map(Block::note_label) {
+        defs_and_notes.push_str(&format!("\n\n[^{label}]: x"));
+    }
     let mut w = Writer {
         src: &doc.source,
         defs,
+        defs_and_notes,
         defined,
         map: doc.heading_map,
         out: String::with_capacity(doc.source.len() + 64),
@@ -1281,6 +1339,12 @@ impl Writer<'_> {
         blank()
     }
 
+    /// The definitions that what `b` says is read back with.
+    fn defs_for(&self, b: &Block) -> &str {
+        let marks = b.inline.text.contains("[^") || crate::notes::marks_in(&b.inline).next().is_some();
+        if marks { &self.defs_and_notes } else { &self.defs }
+    }
+
     fn write_block(&mut self, b: &Block, k: usize, numbers: &[Option<u64>]) {
         let mut first = String::new();
         let mut cont = String::new();
@@ -1311,8 +1375,17 @@ impl Writer<'_> {
                 }
             }
         }
+        let defs = self.defs_for(b).to_owned();
         let out = &mut self.out;
         match &b.kind {
+            BlockKind::Note(label) => {
+                let md = inline_markdown(&b.inline, "    ", &defs);
+                out.push_str(&format!("[^{label}]:"));
+                if !md.is_empty() {
+                    out.push(' ');
+                    out.push_str(&md);
+                }
+            }
             BlockKind::Raw => {
                 for (n, line) in b.inline.text.split('\n').enumerate() {
                     if n > 0 {
@@ -1363,7 +1436,7 @@ impl Writer<'_> {
                 out.push_str(&"#".repeat(level));
                 let mut one_line = b.inline.clone();
                 one_line.text = one_line.text.replace('\n', " ");
-                let mut md = inline_markdown(&one_line, &cont, &self.defs);
+                let mut md = inline_markdown(&one_line, &cont, &defs);
                 protect_heading_tail(&mut md);
                 if !md.is_empty() {
                     out.push(' ');
@@ -1371,7 +1444,7 @@ impl Writer<'_> {
                 }
             }
             BlockKind::Paragraph => {
-                let md = inline_markdown(&b.inline, &cont, &self.defs);
+                let md = inline_markdown(&b.inline, &cont, &defs);
                 let task = match b.path.last() {
                     Some(Container::Item(it)) if it.first && k < b.path.len() => it.checked,
                     _ => None,
@@ -1528,7 +1601,7 @@ fn push_dest_char(c: char, rest: &[char], out: &mut String) {
 }
 
 /// Normalized link label (case-insensitive, whitespace collapsed), as CommonMark matches them.
-fn norm_label(s: &str) -> String {
+pub(crate) fn norm_label(s: &str) -> String {
     s.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase()
 }
 
@@ -1600,6 +1673,8 @@ fn write_inline(inl: &Inline, mode: Mode, esc: Esc) -> String {
     let mut stack: Vec<Open> = Vec::new();
     let mut forms: Vec<Option<RefForm>> = Vec::new(); // parallel to Link entries in `stack`
     let mut line_start = true;
+    // After a bracketed atom: whether it began its line.
+    let mut after_bracket = None;
     let mut i = 0;
     while i < n {
         let (range, style) = (runs[i].0.clone(), runs[i].1);
@@ -1671,8 +1746,20 @@ fn write_inline(inl: &Inline, mode: Mode, esc: Esc) -> String {
                 escape_bang_before_bracket(&mut out);
             }
             out.push_str(raw);
+            after_bracket = raw.ends_with(']').then_some(line_start);
             line_start = false;
-        } else if style.marks.contains(Marks::CODE) {
+            i += 1;
+            continue;
+        }
+        // `[^1](x)` would be a link, and `[^1]: x` at the start of a line a definition.
+        if let Some(began) = after_bracket.take()
+            && (text.starts_with('(') || (began && text.starts_with(':')))
+            && out.ends_with(']')
+            && !style.marks.contains(Marks::CODE)
+        {
+            out.push('\\');
+        }
+        if style.marks.contains(Marks::CODE) {
             for (k, part) in text.split('\n').enumerate() {
                 if k > 0 {
                     out.push_str("\\\n");
@@ -1969,7 +2056,7 @@ mod tests {
         assert!(d.blocks.iter().any(|b| b.kind == BlockKind::Raw && b.text().starts_with("| a |")));
         assert!(d.blocks.iter().any(|b| b.kind == BlockKind::Raw && b.text().starts_with("[ref]:")));
         assert!(d.blocks.iter().any(|b| b.kind == BlockKind::Raw && b.text().starts_with("<div>")));
-        assert!(d.blocks.iter().any(|b| b.kind == BlockKind::Raw && b.text().starts_with("[^1]:")));
+        assert!(d.blocks.iter().any(|b| b.kind == BlockKind::Note("1".into()) && b.text() == "The note."));
     }
 
     #[test]

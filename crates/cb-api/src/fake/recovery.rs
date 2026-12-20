@@ -40,6 +40,16 @@ impl FakeRecovery {
         self.journal.load().get(&doc).cloned()
     }
 
+    /// Puts text that could not be saved in the journal.
+    pub(super) fn keep(&self, doc: DocId, path: PathBuf, text: String) {
+        let item = RecoveryItem { doc, path, journal_text: text, journal_time: Timestamp::now(), file_time: None };
+        self.journal.rcu(|journal| {
+            let mut next = HashMap::clone(journal);
+            next.insert(doc, item.clone());
+            next
+        });
+    }
+
     /// Deletes the journal of `doc` (Discard, or a successful save). Returns whether one existed.
     pub(super) fn discard(&self, doc: DocId) -> bool {
         let before = self.journal.rcu(|journal| {

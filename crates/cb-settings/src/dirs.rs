@@ -1,25 +1,31 @@
-//! `AppDirs`: every folder the app uses (§5.2), from `directories::ProjectDirs::from("", "", "CommonBook")` and
-//! `UserDirs::document_dir`.
+//! `AppDirs`: every folder the app uses (§5.2), from `directories::ProjectDirs::from("", "", APP_NAME)` and
+//! `UserDirs::document_dir`, and the folders earlier product names used ([`AppDirs::previous`]).
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use cb_types::APP_NAME;
 use directories::{ProjectDirs, UserDirs};
 
 use crate::error::SettingsError;
 use crate::json;
 
-/// Name of the default library folder inside the user's Documents folder.
-const LIBRARY_FOLDER: &str = "Common Book";
+/// AppData folders used under earlier product names, newest first. `cb_core::adopt_previous` copies the notes from them
+/// on the first start under the current name and never changes them.
+const PREVIOUS_DATA_FOLDERS: [&str; 1] = ["CommonBook"];
+
+/// Default library folders used under earlier product names, newest first. One that exists stays the default: the
+/// essays are the user's own files, and recent files, drafts and recovery journals refer to them by full path.
+const PREVIOUS_LIBRARY_FOLDERS: [&str; 1] = ["Common Book"];
 
 /// The app's folders (§5.2). Constructed with [`AppDirs::resolve`] in the app, or field by field (for example under a
 /// temporary directory) in tests.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct AppDirs {
-    /// `%APPDATA%\CommonBook\config` (`ProjectDirs::config_dir`, roams): `settings.json`, `session.json`,
+    /// `%APPDATA%\Common\config` (`ProjectDirs::config_dir`, roams): `settings.json`, `session.json`,
     /// `secrets.bin`, optional user `themes\` and `dict\`.
     pub config: PathBuf,
-    /// `%LOCALAPPDATA%\CommonBook\data` (`ProjectDirs::data_local_dir`, not roamed): `commonbook.sqlite3`,
+    /// `%LOCALAPPDATA%\Common\data` (`ProjectDirs::data_local_dir`, not roamed): `commonbook.sqlite3`,
     /// `dict\user.dic`, `handoff\`, `crash\`.
     pub data: PathBuf,
     /// `data\logs`: daily app logs (7 kept) and the owned Ollama server's log.
@@ -32,17 +38,48 @@ pub struct AppDirs {
     pub backups: PathBuf,
     /// `data\cache`: the opt-in Gutenberg catalog.
     pub cache: PathBuf,
-    /// `%USERPROFILE%\Documents\Common Book`: the default user-visible library (configurable in Settings).
+    /// `%USERPROFILE%\Documents\Common`: the default user-visible library (configurable in Settings). It stays
+    /// `Documents\Common Book` for people who have that folder from the product's earlier name.
     pub default_library: PathBuf,
 }
 
 impl AppDirs {
-    /// Computes every path (no I/O). Fails with `SettingsError::Dirs` when Windows reports no profile folders.
+    /// Computes every path (the only I/O is a look for an earlier library folder). Fails with `SettingsError::Dirs` when
+    /// Windows reports no profile folders.
     ///
     /// The Documents folder is the known folder (so a Documents folder redirected to OneDrive is honoured); if Windows
     /// reports none, `%USERPROFILE%\Documents` is used.
     pub fn resolve() -> Result<Self, SettingsError> {
-        let project = ProjectDirs::from("", "", "CommonBook").ok_or_else(|| {
+        Self::for_folder(APP_NAME)
+    }
+
+    /// The folders this app used under its earlier names, newest first (they may not exist).
+    pub fn previous() -> Result<Vec<Self>, SettingsError> {
+        PREVIOUS_DATA_FOLDERS
+            .into_iter()
+            .map(Self::for_folder)
+            .collect()
+    }
+
+    /// The same layout below `root` instead of the user's profile (`Roaming`, `Local` and `Documents` in it), for trying
+    /// the app on a copy of someone's data: this app's folders, then the ones of its earlier names.
+    #[must_use]
+    pub fn under(root: &Path) -> (Self, Vec<Self>) {
+        let at = |folder: &str| {
+            Self::from_roots(
+                &root.join("Roaming").join(folder).join("config"),
+                &root.join("Local").join(folder).join("data"),
+                &default_library_in(&root.join("Documents")),
+            )
+        };
+        (
+            at(APP_NAME),
+            PREVIOUS_DATA_FOLDERS.into_iter().map(at).collect(),
+        )
+    }
+
+    fn for_folder(folder: &str) -> Result<Self, SettingsError> {
+        let project = ProjectDirs::from("", "", folder).ok_or_else(|| {
             SettingsError::Dirs("Windows reported no AppData folders for this user".into())
         })?;
         let user = UserDirs::new().ok_or_else(|| {
@@ -62,14 +99,14 @@ impl AppDirs {
         Ok(Self::from_roots(
             project.config_dir(),
             project.data_local_dir(),
-            &documents.join(LIBRARY_FOLDER),
+            &default_library_in(&documents),
         ))
     }
 
     /// Creates every folder that does not exist yet. Idempotent.
     ///
     /// The default library folder is created too, unless `settings.json` names another `library_dir`: a user who
-    /// moved the library does not get an empty `Documents\Common Book` (possibly synced to OneDrive) back on every
+    /// moved the library does not get an empty `Documents\Common` (possibly synced to OneDrive) back on every
     /// start. A configured library elsewhere is never created here (a missing drive or share must not be papered over
     /// with an empty folder); whoever opens the library reports it missing.
     pub fn ensure(&self) -> Result<(), SettingsError> {
@@ -127,6 +164,15 @@ impl AppDirs {
     }
 }
 
+/// `Documents\Common`, or the library folder of an earlier product name when there is one.
+fn default_library_in(documents: &Path) -> PathBuf {
+    PREVIOUS_LIBRARY_FOLDERS
+        .into_iter()
+        .map(|folder| documents.join(folder))
+        .find(|dir| dir.is_dir())
+        .unwrap_or_else(|| documents.join(APP_NAME))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -134,8 +180,8 @@ mod tests {
     #[test]
     fn resolve_follows_the_on_disk_layout() {
         let dirs = AppDirs::resolve().expect("this test runs in a normal Windows user session");
-        assert!(dirs.config.ends_with(r"CommonBook\config"), "{dirs:?}");
-        assert!(dirs.data.ends_with(r"CommonBook\data"), "{dirs:?}");
+        assert!(dirs.config.ends_with(r"Common\config"), "{dirs:?}");
+        assert!(dirs.data.ends_with(r"Common\data"), "{dirs:?}");
         // Config roams (AppData\Roaming); data stays local (AppData\Local).
         assert_ne!(dirs.config.parent(), dirs.data.parent());
         for (dir, name) in [
@@ -147,10 +193,38 @@ mod tests {
         ] {
             assert_eq!(dir, &dirs.data.join(name));
         }
-        assert!(dirs.default_library.ends_with("Common Book"));
+        // "Common Book" on a PC that has that folder from the earlier name.
+        assert!(
+            dirs.default_library.ends_with("Common")
+                || dirs.default_library.ends_with("Common Book")
+        );
         assert!(dirs.default_library.is_absolute());
-        // resolve() does no I/O, so calling it twice gives the same answer.
         assert_eq!(AppDirs::resolve().expect("resolve"), dirs);
+
+        let previous = AppDirs::previous().expect("previous");
+        assert_eq!(previous.len(), 1);
+        assert!(previous[0].config.ends_with(r"CommonBook\config"));
+        assert!(previous[0].data.ends_with(r"CommonBook\data"));
+        assert_eq!(previous[0].default_library, dirs.default_library);
+    }
+
+    #[test]
+    fn an_existing_library_of_the_earlier_name_stays_the_default() {
+        let root = tempfile::tempdir().expect("tempdir");
+        let documents = root.path().join("Documents");
+        let (dirs, _) = AppDirs::under(root.path());
+        assert_eq!(dirs.default_library, documents.join("Common"));
+
+        fs::create_dir_all(documents.join("Common Book")).expect("mkdir");
+        let (dirs, previous) = AppDirs::under(root.path());
+        assert_eq!(dirs.default_library, documents.join("Common Book"));
+        assert_eq!(previous[0].default_library, dirs.default_library);
+        // ...even when someone also has a folder called "Common".
+        fs::create_dir_all(documents.join("Common")).expect("mkdir");
+        assert_eq!(
+            AppDirs::under(root.path()).0.default_library,
+            documents.join("Common Book")
+        );
     }
 
     #[test]
@@ -159,7 +233,7 @@ mod tests {
         let dirs = AppDirs::from_roots(
             &root.path().join("Roaming").join("config"),
             &root.path().join("Local").join("data"),
-            &root.path().join("Documents").join("Common Book"),
+            &root.path().join("Documents").join("Common"),
         );
         dirs.ensure().expect("first ensure");
         dirs.ensure().expect("second ensure");
@@ -183,7 +257,7 @@ mod tests {
         let dirs = AppDirs::from_roots(
             &root.path().join("config"),
             &root.path().join("data"),
-            &root.path().join("Documents").join("Common Book"),
+            &root.path().join("Documents").join("Common"),
         );
         fs::create_dir_all(&dirs.config).expect("mkdir");
         let settings = dirs.config.join("settings.json");

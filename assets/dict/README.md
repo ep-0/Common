@@ -6,11 +6,12 @@
 |---|---|
 | `en_US.aff` | Hunspell affix file (UTF-8) |
 | `en_US.dic` | Hunspell word list (UTF-8, LF line endings, 49,568 stems) |
+| `philosophy.dic` | Words of philosophy en_US lacks, written for this app (nothing upstream), read together with `en_US.dic` |
 | `LICENSE` | The upstream copyright and license notice, copied verbatim |
 
 ## Source
 
-The files are the `dictionary-en` package (version 4.0.0) of the `wooorm/dictionaries` repository, copied unmodified
+The other files are the `dictionary-en` package (version 4.0.0) of the `wooorm/dictionaries` repository, copied unmodified
 (only renamed from `index.aff` / `index.dic` / `license`):
 
 - Repository: <https://github.com/wooorm/dictionaries/tree/main/dictionaries/en>

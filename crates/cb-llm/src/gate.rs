@@ -894,10 +894,11 @@ fn recheck_after(expiry: Option<Expiry>) -> Duration {
 
 /// The gate's question. It names the FOREIGN model first (title, then body), which is what `FakeAsker` keys on.
 fn question(victim: &str, for_model: &str) -> UserQuestion {
+    use cb_types::APP_NAME;
     let body = if victim == for_model {
-        format!("Another app has {victim} loaded. Unload it and load Common Book's copy?")
+        format!("Another app has {victim} loaded. Unload it and load {APP_NAME}'s copy?")
     } else {
-        format!("Another app has {victim} loaded. Unload it so Common Book can load {for_model}?")
+        format!("Another app has {victim} loaded. Unload it so {APP_NAME} can load {for_model}?")
     };
     UserQuestion {
         id: QuestionId::new(),
@@ -924,7 +925,7 @@ mod tests {
         assert_eq!(q.default_choice, CHOICE_DENY);
         assert!(q.offer_remember);
         let same = question("qwen3.5:4b", "qwen3.5:4b");
-        assert!(same.body.contains("Common Book's copy"));
+        assert!(same.body.contains("Common's copy"));
     }
 
     #[test]

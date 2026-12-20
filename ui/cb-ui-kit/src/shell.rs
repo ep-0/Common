@@ -1,21 +1,56 @@
 //! Shell widgets shared by every screen (studio-ui.md §2, §3.2): nav rows, title-strip tabs,
 //! caption buttons, status bar, page header and small text helpers.
 //!
-//! TODO(prototype): tab context menus, tab overflow, collapse animation, accessibility roles.
+//! Everything that can be pressed goes through [`pressable`] (or a kit `Button`), so it has a name and a role for
+//! screen readers, can be reached with Tab and shows where the keyboard is.
+//!
+//! TODO(prototype): collapse animation.
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::{
-    App, ClickEvent, Div, ElementId, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
-    SharedString, StatefulInteractiveElement as _, Stateful, Styled as _, Window, WindowControlArea, div, px,
+    App, ClickEvent, Div, ElementId, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Role,
+    SharedString, StatefulInteractiveElement as _, Stateful, Styled as _, Window, WindowControlArea, div,
 };
 
-use crate::theme::{c, colors};
+use crate::theme::{Token, c, colors, px};
 
 pub type OnClick = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
 
-pub fn icon(name: IconName, size: f32, color: u32) -> Icon {
+pub fn icon(name: IconName, size: f32, color: Token) -> Icon {
     Icon::from(name).size(px(size)).text_color(c(color))
+}
+
+/// Makes a plain box a control: the name and role a screen reader says, Tab reaches it, Enter and Space press it, and
+/// a ring shows when the keyboard is on it. Add `.on_click(..)` after it.
+pub fn pressable(el: Stateful<Div>, role: Role, name: impl Into<SharedString>) -> Stateful<Div> {
+    el.role(role)
+        .aria_label(name)
+        .tab_index(0)
+        .cursor_pointer()
+        .focus_visible(|s| s.border_1().border_color(c(colors::SELECTED_BAR)))
+}
+
+/// A square button with only an icon. `name` is its tooltip and what a screen reader says.
+pub fn icon_button(
+    id: impl Into<ElementId>,
+    glyph: IconName,
+    size: f32,
+    color: Token,
+    name: impl Into<SharedString>,
+) -> Stateful<Div> {
+    let name: SharedString = name.into();
+    pressable(div().id(id), Role::Button, name.clone())
+        .size(px(size))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(6.))
+        .hover(|s| s.bg(c(colors::HOVER)))
+        .tooltip(move |window, cx| Tooltip::new(name.clone()).build(window, cx))
+        .child(icon(glyph, 14., color))
 }
 
 /// A sidebar destination row (30 px) or, with `sub`, a sub-row (28 px, indent 36).
@@ -28,9 +63,12 @@ pub fn nav_row(
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
     let fg = if active { colors::TEXT_STRONG } else { colors::TEXT_NAV };
-    div()
-        .id(id)
+    let label: SharedString = label.into();
+    pressable(div().id(id), Role::Button, label.clone())
+        .aria_selected(active)
         .h(px(if sub { 28. } else { 30. }))
+        // A list longer than the window scrolls; its rows are not pressed together.
+        .flex_none()
         .pl(px(if sub { 36. } else { 10. }))
         .pr(px(8.))
         .flex()
@@ -43,25 +81,49 @@ pub fn nav_row(
         .when_some_else(active && sub, |d| d.bg(c(colors::HOVER)))
         .when_some_else(active && !sub, |d| d.font_weight(FontWeight::MEDIUM))
         .hover(|s| s.bg(c(colors::HOVER)))
-        .cursor_pointer()
         .children(leading.map(|i| icon(i, 16., fg)))
-        .child(div().flex_1().overflow_hidden().text_ellipsis().whitespace_nowrap().child(label.into()))
+        .child(div().flex_1().overflow_hidden().text_ellipsis().whitespace_nowrap().child(label))
         .on_click(on_click)
 }
 
-/// One title-strip tab (28 px).
+/// One title-strip tab (28 px). The cross and a middle click close it. Without its cross there is room for more words.
 pub fn tab(
     id: impl Into<ElementId>,
     leading: IconName,
     title: impl Into<SharedString>,
     active: bool,
+    with_cross: bool,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     on_close: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
+    let on_close = std::rc::Rc::new(on_close);
+    let on_middle = on_close.clone();
     let id: ElementId = id.into();
+    let title: SharedString = title.into();
     let fg = if active { colors::TEXT } else { colors::TEXT_STATUS };
-    div()
-        .id(id.clone())
+    let close_id = ElementId::NamedChild(std::sync::Arc::new(id.clone()), "close".into());
+    let cross = with_cross.then(|| {
+        pressable(div().id(close_id), Role::Button, format!("Close {title}"))
+            .size(px(18.))
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(4.))
+            .hover(|s| s.bg(c(colors::BORDER)))
+            // A tab is not taken hold of by its cross.
+            .on_mouse_down(gpui_kit::MouseButton::Left, |_, window, cx| {
+                window.prevent_default();
+                cx.stop_propagation();
+            })
+            .child(icon(IconName::X, 12., fg))
+            .on_click(move |e, w, cx| {
+                cx.stop_propagation();
+                on_close(e, w, cx)
+            })
+    });
+    pressable(div().id(id), Role::Tab, title.clone())
+        .aria_selected(active)
         .h(px(28.))
         .max_w(px(200.))
         .pl(px(10.))
@@ -75,34 +137,28 @@ pub fn tab(
         .text_color(c(fg))
         .when_some_else(active, |d| d.bg(c(colors::HOVER)).font_weight(FontWeight::MEDIUM))
         .hover(|s| s.bg(c(colors::HOVER)))
-        .cursor_pointer()
+        // The keyboard stays in the page: the tab may only be taken hold of, or asked for its menu.
+        .on_any_mouse_down(|_, window, _| window.prevent_default())
         .on_mouse_down(gpui_kit::MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .child(icon(leading, 14., fg))
-        .child(div().overflow_hidden().text_ellipsis().whitespace_nowrap().child(title.into()))
-        .child(
-            div()
-                .id(ElementId::NamedChild(std::sync::Arc::new(id), "close".into()))
-                .size(px(18.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(4.))
-                .hover(|s| s.bg(c(colors::BORDER)))
-                .child(icon(IconName::X, 12., fg))
-                .on_click(move |e, w, cx| {
-                    cx.stop_propagation();
-                    on_close(e, w, cx)
-                }),
-        )
+        .child(icon(leading, 14., fg).flex_none())
+        .child(div().flex_grow(1.).overflow_hidden().text_ellipsis().whitespace_nowrap().child(title))
+        .children(cross)
         .on_click(on_click)
+        .on_aux_click(move |e, w, cx| {
+            if e.is_middle_click() {
+                on_middle(e, w, cx)
+            }
+        })
 }
 
 /// Minimize / Maximize / Close (46 px each), drawn with Segoe Fluent Icons; Windows handles them
 /// through `WindowControlArea`, so snap layouts work.
 pub fn caption_buttons() -> Div {
-    let button = |id: &'static str, glyph: &'static str, area: WindowControlArea, close: bool| {
+    let button = |id: &'static str, name: &'static str, glyph: &'static str, area: WindowControlArea, close: bool| {
         div()
             .id(id)
+            .role(Role::Button)
+            .aria_label(name)
             .w(px(46.))
             .h_full()
             .flex()
@@ -119,9 +175,9 @@ pub fn caption_buttons() -> Div {
         .flex()
         .flex_row()
         .h_full()
-        .child(button("caption-min", "\u{E921}", WindowControlArea::Min, false))
-        .child(button("caption-max", "\u{E922}", WindowControlArea::Max, false))
-        .child(button("caption-close", "\u{E8BB}", WindowControlArea::Close, true))
+        .child(button("caption-min", "Minimize", "\u{E921}", WindowControlArea::Min, false))
+        .child(button("caption-max", "Maximize", "\u{E922}", WindowControlArea::Max, false))
+        .child(button("caption-close", "Close window", "\u{E8BB}", WindowControlArea::Close, true))
 }
 
 /// The 28 px status bar with its two slots.
@@ -140,7 +196,7 @@ pub fn status_bar(left: impl IntoElement, right: impl IntoElement) -> Div {
 }
 
 /// The 44 px page header: breadcrumb left, actions right.
-pub fn page_header(breadcrumb: impl Into<SharedString>, actions: impl IntoElement) -> Div {
+pub fn page_header(breadcrumb: impl IntoElement, actions: impl IntoElement) -> Div {
     div()
         .h(px(44.))
         .pl(px(20.))
@@ -153,13 +209,15 @@ pub fn page_header(breadcrumb: impl Into<SharedString>, actions: impl IntoElemen
         .border_color(c(colors::BORDER))
         .text_size(px(13.))
         .text_color(c(colors::TEXT_NAV))
-        .child(breadcrumb.into())
+        .child(breadcrumb)
         .child(div().flex().flex_row().items_center().gap(px(2.)).child(actions))
 }
 
 /// A key-cap ("Ctrl P").
 pub fn kbd(text: impl Into<SharedString>) -> Div {
     div()
+        .flex_none()
+        .whitespace_nowrap()
         .px(px(5.))
         .py(px(1.))
         .rounded(px(4.))

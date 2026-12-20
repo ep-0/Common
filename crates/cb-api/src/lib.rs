@@ -45,6 +45,11 @@ impl CoreError {
     pub const INTERNAL_TITLE: &'static str = "Internal error";
     /// Title of the non-retryable error for a send-like dialogue call while a reply is streaming (§2.3).
     pub const BUSY_TITLE: &'static str = "Busy";
+    /// Title of the error for saving an essay whose file another program changed. The file is as that program left it.
+    pub const CHANGED_ELSEWHERE_TITLE: &'static str = "This essay was changed in another program";
+
+    /// Title of the error for a folder whose name is taken. Nothing has changed.
+    pub const NAME_TAKEN_TITLE: &'static str = "That name is taken";
 
     /// Builds an error from its parts.
     #[must_use]
@@ -61,7 +66,7 @@ impl CoreError {
     pub fn core_stopped() -> Self {
         Self::new(
             Self::CORE_STOPPED_TITLE,
-            "Common Book's background service stopped before it answered. Your text is safe.",
+            concat!(cb_types::app_name!(), "'s background service stopped before it answered. Your text is safe."),
             false,
         )
     }
@@ -82,6 +87,37 @@ impl CoreError {
             "A reply is still being written. Stop it first, or wait for it to finish.",
             false,
         )
+    }
+
+    /// The error for saving an essay whose file another program changed. Both texts are kept as versions, and the one
+    /// that was to be saved waits in the recovery journal, until the person chooses (`SaveReason::KeepMine`,
+    /// `CoreApi::took_text`).
+    #[must_use]
+    pub fn changed_elsewhere() -> Self {
+        Self::new(Self::CHANGED_ELSEWHERE_TITLE, "What you wrote is kept. Open the essay to choose between the two.", false)
+    }
+
+    /// The error for a folder that would get the name of another one. `place` is the folder that has it, `None` at the top
+    /// level.
+    #[must_use]
+    pub fn name_taken(folder: &str, place: Option<&str>) -> Self {
+        let detail = match place {
+            Some(place) => format!("\u{201c}{place}\u{201d} already has a folder called \u{201c}{folder}\u{201d}."),
+            None => format!("There is already a folder called \u{201c}{folder}\u{201d} here."),
+        };
+        Self::new(Self::NAME_TAKEN_TITLE, detail, false)
+    }
+
+    /// True for an error built by [`CoreError::name_taken`].
+    #[must_use]
+    pub fn is_name_taken(&self) -> bool {
+        self.title == Self::NAME_TAKEN_TITLE
+    }
+
+    /// True for an error built by [`CoreError::changed_elsewhere`].
+    #[must_use]
+    pub fn is_changed_elsewhere(&self) -> bool {
+        self.title == Self::CHANGED_ELSEWHERE_TITLE
     }
 
     /// True for an error built by [`CoreError::busy`].

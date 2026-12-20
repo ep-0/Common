@@ -825,10 +825,10 @@ fn harvested_insights_are_reviewed_and_derived_from_the_seed() {
         first_message: Some("Disagreement between notes is the point.".into()),
         challenge: cb_types::Challenge::Firm,
         use_book: true,
-        think_deeper: false,
+        depth: None,
     }));
     get(api.stop_turn(view.id));
-    let harvest = get(api.harvest(view.id));
+    let harvest = get(api.harvest(view.id, cb_types::JobId::new()));
     let mine = harvest
         .insights
         .iter()

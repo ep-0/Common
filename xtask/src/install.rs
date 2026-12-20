@@ -1,7 +1,8 @@
 //! `cargo xtask install [--uninstall]` (DESIGN §3.1): builds and stages the exe (`dist`), copies it to
-//! `%LOCALAPPDATA%\Programs\CommonBook\CommonBook.exe` and creates the per-user Start Menu shortcut
-//! `%APPDATA%\Microsoft\Windows\Start Menu\Programs\Common Book.lnk` (PowerShell `WScript.Shell`, run by xtask, never
-//! by the app). No admin rights, no installer; idempotent. `--uninstall` removes both; data and the library stay.
+//! `%LOCALAPPDATA%\Programs\Common Desktop\Common.exe` and creates the per-user Start Menu shortcut
+//! `%APPDATA%\Microsoft\Windows\Start Menu\Programs\Common.lnk` (PowerShell `WScript.Shell`, run by xtask, never
+//! by the app). No admin rights, no installer; idempotent. `--uninstall` removes both; data and the library stay. Both
+//! also remove a copy installed under an earlier product name: notes written in it would not reach this one.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -11,7 +12,15 @@ use anyhow::{Context, bail};
 use crate::dist::{self, EXE_NAME};
 
 /// The shortcut's file name.
-pub const SHORTCUT_NAME: &str = "Common Book.lnk";
+pub const SHORTCUT_NAME: &str = "Common.lnk";
+
+/// The app's folder in `%LOCALAPPDATA%\Programs`. Not plain `Common`: that one is Windows' shared folder for the parts
+/// programs have in common (`FOLDERID_UserProgramFilesCommon`).
+const INSTALL_FOLDER: &str = "Common Desktop";
+
+/// What earlier product names installed: the folder in `Programs`, the exe in it and the shortcut.
+const EARLIER_NAMES: [(&str, &str, &str); 1] =
+    [("CommonBook", "CommonBook.exe", "Common Book.lnk")];
 
 fn env_dir(var: &str) -> anyhow::Result<PathBuf> {
     match std::env::var_os(var) {
@@ -20,16 +29,18 @@ fn env_dir(var: &str) -> anyhow::Result<PathBuf> {
     }
 }
 
-/// `%LOCALAPPDATA%\Programs\CommonBook`.
+/// `%LOCALAPPDATA%\Programs\Common Desktop`.
 ///
 /// # Errors
 ///
 /// `LOCALAPPDATA` is not set.
 pub fn install_dir() -> anyhow::Result<PathBuf> {
-    Ok(env_dir("LOCALAPPDATA")?.join("Programs").join("CommonBook"))
+    Ok(env_dir("LOCALAPPDATA")?
+        .join("Programs")
+        .join(INSTALL_FOLDER))
 }
 
-/// `%APPDATA%\Microsoft\Windows\Start Menu\Programs\Common Book.lnk`.
+/// `%APPDATA%\Microsoft\Windows\Start Menu\Programs\Common.lnk`.
 ///
 /// # Errors
 ///
@@ -79,6 +90,12 @@ pub fn install(root: &Path) -> anyhow::Result<()> {
     let exe = install_files(&staged, &dir, &shortcut)?;
     println!("install: installed {}", exe.display());
     println!("install: Start Menu shortcut {}", shortcut.display());
+    for path in uninstall_earlier_names(&dir, &shortcut)? {
+        println!(
+            "install: removed {} (the app's earlier name)",
+            path.display()
+        );
+    }
     Ok(())
 }
 
@@ -88,9 +105,11 @@ pub fn install(root: &Path) -> anyhow::Result<()> {
 ///
 /// A file exists but cannot be removed (for example the app is running).
 pub fn uninstall() -> anyhow::Result<()> {
-    let removed = uninstall_files(&install_dir()?, &shortcut_path()?)?;
+    let (dir, shortcut) = (install_dir()?, shortcut_path()?);
+    let mut removed = uninstall_files(&dir, EXE_NAME, &shortcut)?;
+    removed.extend(uninstall_earlier_names(&dir, &shortcut)?);
     if removed.is_empty() {
-        println!("install: nothing to remove (Common Book is not installed)");
+        println!("install: nothing to remove (Common is not installed)");
     }
     for path in removed {
         println!("install: removed {}", path.display());
@@ -105,7 +124,7 @@ fn install_files(staged: &Path, dir: &Path, shortcut: &Path) -> anyhow::Result<P
     let exe = dir.join(EXE_NAME);
     std::fs::copy(staged, &exe).with_context(|| {
         format!(
-            "copying {} to {} (if Common Book is running, quit it and run install again)",
+            "copying {} to {} (if Common is running, quit it and run install again)",
             staged.display(),
             exe.display()
         )
@@ -143,15 +162,28 @@ fn install_files(staged: &Path, dir: &Path, shortcut: &Path) -> anyhow::Result<P
 const SHORTCUT_SCRIPT: &str = "$ErrorActionPreference = 'Stop'; \
      $s = (New-Object -ComObject WScript.Shell).CreateShortcut($env:CB_SHORTCUT); \
      $s.TargetPath = $env:CB_EXE; $s.WorkingDirectory = $env:CB_DIR; $s.IconLocation = $env:CB_EXE + ',0'; \
-     $s.Description = 'Common Book'; $s.Save()";
+     $s.Description = 'Common'; $s.Save()";
 
-/// Removes `dir\CommonBook.exe`, `dir` if it is then empty, and `shortcut`; returns what was removed.
-fn uninstall_files(dir: &Path, shortcut: &Path) -> anyhow::Result<Vec<PathBuf>> {
+/// Removes what [`EARLIER_NAMES`] installed beside `dir` and `shortcut`; returns what was removed.
+fn uninstall_earlier_names(dir: &Path, shortcut: &Path) -> anyhow::Result<Vec<PathBuf>> {
     let mut removed = Vec::new();
-    let exe = dir.join(EXE_NAME);
+    for (folder, exe_name, link) in EARLIER_NAMES {
+        removed.extend(uninstall_files(
+            &dir.with_file_name(folder),
+            exe_name,
+            &shortcut.with_file_name(link),
+        )?);
+    }
+    Ok(removed)
+}
+
+/// Removes `dir\<exe_name>`, `dir` if it is then empty, and `shortcut`; returns what was removed.
+fn uninstall_files(dir: &Path, exe_name: &str, shortcut: &Path) -> anyhow::Result<Vec<PathBuf>> {
+    let mut removed = Vec::new();
+    let exe = dir.join(exe_name);
     if remove_file(&exe).with_context(|| {
         format!(
-            "removing {} (if Common Book is running, quit it and run uninstall again)",
+            "removing {} (if it is running, quit it and try again)",
             exe.display()
         )
     })? {
@@ -185,13 +217,13 @@ mod tests {
     #[test]
     fn per_user_locations() {
         if std::env::var_os("LOCALAPPDATA").is_some() {
-            assert!(install_dir().unwrap().ends_with("Programs/CommonBook"));
+            assert!(install_dir().unwrap().ends_with("Programs/Common Desktop"));
         }
         if std::env::var_os("APPDATA").is_some() {
             assert!(
                 shortcut_path()
                     .unwrap()
-                    .ends_with("Microsoft/Windows/Start Menu/Programs/Common Book.lnk")
+                    .ends_with("Microsoft/Windows/Start Menu/Programs/Common.lnk")
             );
         }
     }
@@ -215,8 +247,9 @@ mod tests {
     fn uninstall_of_nothing_is_fine() {
         let t = TempTree::new("install", &[]);
         let removed = uninstall_files(
-            &t.0.join("Programs/CommonBook"),
-            &t.0.join("Common Book.lnk"),
+            &t.0.join("Programs/Common Desktop"),
+            EXE_NAME,
+            &t.0.join("Common.lnk"),
         )
         .unwrap();
         assert!(removed.is_empty());
@@ -227,14 +260,34 @@ mod tests {
         let t = TempTree::new(
             "install",
             &[
-                ("Programs/CommonBook/CommonBook.exe", "x"),
-                ("Programs/CommonBook/notes.txt", "keep"),
+                ("Programs/Common Desktop/Common.exe", "x"),
+                ("Programs/Common Desktop/notes.txt", "keep"),
             ],
         );
-        let dir = t.0.join("Programs/CommonBook");
-        let removed = uninstall_files(&dir, &t.0.join("Common Book.lnk")).unwrap();
+        let dir = t.0.join("Programs/Common Desktop");
+        let removed = uninstall_files(&dir, EXE_NAME, &t.0.join("Common.lnk")).unwrap();
         assert_eq!(removed, [dir.join(EXE_NAME)]);
         assert!(dir.join("notes.txt").is_file());
+    }
+
+    #[test]
+    fn a_copy_under_the_earlier_name_is_removed_and_the_new_one_stays() {
+        let t = TempTree::new(
+            "install",
+            &[
+                ("Programs/CommonBook/CommonBook.exe", "old"),
+                ("Programs/Common Desktop/Common.exe", "new"),
+                ("Start/Common Book.lnk", "old"),
+                ("Start/Common.lnk", "new"),
+            ],
+        );
+        let dir = t.0.join("Programs").join(INSTALL_FOLDER);
+        let shortcut = t.0.join("Start").join(SHORTCUT_NAME);
+        assert_eq!(uninstall_earlier_names(&dir, &shortcut).unwrap().len(), 3);
+        assert!(!t.0.join("Programs/CommonBook").exists());
+        assert!(!t.0.join("Start/Common Book.lnk").exists());
+        assert!(dir.join(EXE_NAME).is_file() && shortcut.is_file());
+        assert!(uninstall_earlier_names(&dir, &shortcut).unwrap().is_empty());
     }
 
     /// Runs PowerShell's WScript.Shell into a temp folder (never the real Start Menu), through folders whose names
@@ -242,13 +295,11 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn install_and_uninstall_round_trip_in_a_temp_folder() {
-        let t = TempTree::new("install", &[("dist/CommonBook/CommonBook.exe", "fake exe")]);
-        let staged = t.0.join("dist/CommonBook/CommonBook.exe");
+        let t = TempTree::new("install", &[("dist/Common/Common.exe", "fake exe")]);
+        let staged = t.0.join("dist/Common/Common.exe");
         let odd = "O'Brien O\u{2019}Neil $(x) `n";
-        let dir = t.0.join(odd).join("Local/Programs/CommonBook");
-        let shortcut =
-            t.0.join(odd)
-                .join("Roaming/Start Menu/Programs/Common Book.lnk");
+        let dir = t.0.join(odd).join("Local/Programs/Common Desktop");
+        let shortcut = t.0.join(odd).join("Roaming/Start Menu/Programs/Common.lnk");
 
         let exe = install_files(&staged, &dir, &shortcut).unwrap();
         assert_eq!(exe, dir.join(EXE_NAME));
@@ -260,10 +311,14 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&exe).unwrap(), "new exe");
         assert!(shortcut.is_file());
 
-        let removed = uninstall_files(&dir, &shortcut).unwrap();
+        let removed = uninstall_files(&dir, EXE_NAME, &shortcut).unwrap();
         assert_eq!(removed, [exe, dir.clone(), shortcut.clone()]);
         assert!(t.0.join(odd).is_dir());
         assert!(!dir.exists() && !shortcut.exists());
-        assert!(uninstall_files(&dir, &shortcut).unwrap().is_empty());
+        assert!(
+            uninstall_files(&dir, EXE_NAME, &shortcut)
+                .unwrap()
+                .is_empty()
+        );
     }
 }

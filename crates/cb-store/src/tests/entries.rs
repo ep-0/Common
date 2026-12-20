@@ -5,8 +5,8 @@ use cb_types::{
     EntryKind, EntryPatch, EntryQuery, EntryStatus, HeadlinePref, InsightCapture, InsightKind,
     JobOwner, Lane, LinkKind, LlmAuditRecord, ModelProvenance, Provenance, QuoteAttribution,
     RankedResource, RefineStyle, Refinement, RefinementId, RefinementKind, RefinementStatus,
-    Resource, ResourceId, ResourceKind, RunId, ScoreFeatures, SourceHit, SourceId, SuggestionState,
-    TaskKind, TextAuthor, Visibility,
+    Resource, ResourceId, ResourceKind, RunId, ScoreFeatures, SourceHit, SourceId, StatedSource,
+    SuggestionState, TaskKind, TextAuthor, Visibility,
 };
 
 use super::{add, capture, count, read, store};
@@ -82,6 +82,7 @@ pub(crate) fn resource(title: &str, authors: &[&str], year: Option<i32>, url: &s
 
 pub(crate) fn ranked(r: Resource, state: SuggestionState) -> RankedResource {
     RankedResource {
+        links: cb_types::links::resolve_links(&r),
         resource: r,
         score: 0.7,
         features: ScoreFeatures {
@@ -427,6 +428,66 @@ async fn analyses_and_model_metadata_respect_user_and_heuristic_choices() {
 }
 
 #[tokio::test]
+async fn an_edited_note_shows_the_words_of_the_person_and_keeps_what_they_set() {
+    let (s, _dir) = store();
+    let en = s.entries();
+    let mut c = capture("Fear is mostly imagined, says Seneca");
+    c.tags = vec!["fear".into()];
+    let e = en.create(c, EntryKind::Thought, "Fear is mostly".into()).await.expect("create");
+    let r = refinement(
+        e.id,
+        1,
+        RefinementKind::Rephrase(RefineStyle::Clarify),
+        RefinementStatus::Ok,
+        "Fear is, for the most part, imagined.",
+    );
+    en.insert_refinement(r.clone()).await.expect("r");
+    // Even a rewording they had chosen gives way to what they write, and to the original of a quotation.
+    en.set_headline(e.id, HeadlinePref::Refinement(r.id)).await.expect("pin");
+    for (kind, reworded) in [(EntryKind::Quote, false), (EntryKind::Thought, true)] {
+        let sm = en.patch(e.id, EntryPatch { kind: Some(kind), ..Default::default() }).await.expect("kind");
+        assert_eq!(sm.showing_refinement, reworded, "{kind:?}");
+        assert_eq!(sm.display_text == r.text, reworded, "{kind:?}");
+    }
+    en.add_original(e.id, "Fear is in the mind.".into(), TextAuthor::User).await.expect("edit");
+    let d = en.detail(e.id).await.expect("d").expect("e");
+    assert_eq!((d.summary.display_text.as_str(), d.headline), ("Fear is in the mind.", HeadlinePref::Original));
+    assert_eq!(d.originals.len(), 2, "the text before is kept");
+    en.set_display_refinement(e.id, Some(r.id)).await.expect("a late rewording");
+    assert_eq!(en.summary(e.id).await.expect("s").expect("e").display_text, "Fear is in the mind.");
+    // A title nobody gave follows the text; one they gave does not.
+    en.follow_text(e.id, "Fear is in the mind.".into(), None).await.expect("follow");
+    assert_eq!(en.summary(e.id).await.expect("s").expect("e").title, "Fear is in the mind.");
+    let source = StatedSource {
+        author: Some(" Samuel Alexander ".into()),
+        work: Some("Space, Time and Deity".into()),
+        place: Some(" ".into()),
+    };
+    let patch = EntryPatch {
+        title: Some("Fear".into()),
+        tags_remove: vec!["fear".into()],
+        tags_add: vec!["mind".into()],
+        source: Some(source.clone()),
+        ..Default::default()
+    };
+    en.patch(e.id, patch).await.expect("patch");
+    en.follow_text(e.id, "Another".into(), None).await.expect("follow");
+    let sm = en
+        .apply_model_metadata(e.id, &analysis(2, EntryKind::Thought, "On fear", &["fear", "mind", "stoicism"]))
+        .await
+        .expect("analysis");
+    assert_eq!((sm.title.as_str(), sm.author.as_deref()), ("Fear", Some("Samuel Alexander")));
+    let tags: Vec<_> = sm.tags.iter().map(|t| (t.name.as_str(), t.provenance)).collect();
+    assert_eq!(tags, [("mind", Provenance::User), ("stoicism", Provenance::Model)], "a tag they took off stays off");
+    // Read off the text before and after an edit, while the source they gave was on its way.
+    let read = |work: &str| StatedSource { author: Some("Alexander".into()), work: Some(work.into()), place: None };
+    en.follow_text(e.id, "Another".into(), Some((read("Space"), read("Time")))).await.expect("follow");
+    let d = en.detail(e.id).await.expect("d").expect("e");
+    assert_eq!(d.source, source.tidy());
+    assert_eq!(d.user_source.as_deref(), Some("Samuel Alexander, Space, Time and Deity"));
+}
+
+#[tokio::test]
 async fn patch_flags_sources_and_status() {
     let (s, _dir) = store();
     let en = s.entries();
@@ -632,6 +693,22 @@ async fn put_links_upserts_and_replaces_computed_kinds() {
         en.put_links(EntryId::new(), vec![]).await,
         Err(crate::StoreError::NotFound)
     );
+}
+
+/// "Delete for good" takes only what the person put in the trash, whatever it is asked to take.
+#[tokio::test]
+async fn only_deleted_notes_can_be_purged() {
+    let (s, _dir) = store();
+    let en = s.entries();
+    let (kept, gone, merged) = (add(&s, "kept").await, add(&s, "gone").await, add(&s, "merged").await);
+    en.delete(gone.id, DeleteMode::SoftDelete).await.expect("trash");
+    en.merge(kept.id, merged.id).await.expect("merge");
+    let trash = en.trashed().await.expect("trash");
+    assert_eq!(trash.iter().map(|t| t.0).collect::<Vec<_>>(), vec![gone.id]);
+    let asked = vec![kept.id, merged.id, gone.id, EntryId::new()];
+    assert_eq!(en.purge(asked).await.expect("purge"), vec![gone.id]);
+    assert!(en.summary(kept.id).await.expect("summary").is_some());
+    assert!(en.trashed().await.expect("trash").is_empty());
 }
 
 #[tokio::test]
@@ -865,6 +942,8 @@ async fn create_insight_is_one_reviewed_transaction() {
         })
         .await
         .expect("user insight");
+    assert_eq!(en.texts_kept_of(dialogue).await.expect("texts"), ["Distinguish A from B.", "my own words about it"]);
+    assert!(en.texts_kept_of(cb_types::DialogueId::new()).await.expect("texts").is_empty());
     assert_eq!(u.kind, EntryKind::Insight);
     assert_eq!(u.insight_kind, Some(InsightKind::Distinction));
     assert!(!u.in_inbox, "created reviewed");
@@ -1133,4 +1212,25 @@ async fn detail_assembles_every_part() {
     assert_eq!(d.sent_to_internet.len(), 1);
     assert!(d.placements.is_empty());
     assert_eq!(d.summary, en.summary(e.id).await.expect("s").expect("e"));
+}
+
+/// What related notes are found by: the words and tags of live notes, and the notes nobody looked for yet.
+#[tokio::test]
+async fn notes_are_found_by_a_word_and_by_a_tag() {
+    use crate::Shared;
+    let (s, _dir) = store();
+    let (a, b, c) = (add(&s, "Identity through time").await, add(&s, "Two identities").await, add(&s, "Heaps").await);
+    s.entries().apply_model_metadata(c.id, &analysis(1, EntryKind::Thought, "Heaps", &["personal identity"])).await.expect("tags");
+    let ask = || vec![Shared::Word("identity".into()), Shared::Tag("personal identity".into()), Shared::Word("?".into())];
+    let sorted = |mut v: Vec<EntryId>| {
+        v.sort();
+        v
+    };
+    let (notes, found) = s.search().having(ask()).await.expect("search");
+    assert_eq!((notes, sorted(found[0].clone())), (3, sorted(vec![a.id, b.id, c.id])));
+    assert_eq!((&found[1], &found[2]), (&vec![c.id], &vec![]));
+    s.entries().delete(b.id, DeleteMode::SoftDelete).await.expect("trash");
+    let (_, found) = s.search().having(ask()).await.expect("search");
+    assert!(!found[0].contains(&b.id));
+    assert_eq!(s.stages().to_link(false).await.expect("ids"), vec![c.id, a.id]);
 }

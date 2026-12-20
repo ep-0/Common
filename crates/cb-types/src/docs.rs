@@ -34,6 +34,20 @@ pub enum SaveReason {
     Explicit,
     Autosave,
     BeforeClose,
+    /// "Keep mine": over what another program wrote, which is kept as a version first.
+    KeepMine,
+    /// The text of an earlier version. What it takes the place of is kept as a version first.
+    Restored,
+}
+
+/// What an essay's file holds now.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileText {
+    pub text: String,
+    /// Why it can only be read, as in [`OpenedDoc`].
+    pub read_only: Option<String>,
+    /// Another program wrote it since the editor's text was last read from the file or written to it.
+    pub changed: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -83,6 +97,20 @@ pub enum ExportFormat {
     Markdown,
     Html,
     Docx,
+    Pdf,
+}
+
+impl ExportFormat {
+    /// The extension of its files, without the dot.
+    #[must_use]
+    pub fn extension(self) -> &'static str {
+        match self {
+            Self::Markdown => "md",
+            Self::Html => "html",
+            Self::Docx => "docx",
+            Self::Pdf => "pdf",
+        }
+    }
 }
 
 /// Stored kind (`doc_citations.insert_kind`, usage tracking). Derived from `InsertFormat::kind()`. How the save-time
@@ -203,6 +231,24 @@ pub struct InsertPayload {
     pub cite_key: Option<String>,
     pub footnote_definition: Option<String>,
     pub warning: Option<String>,
+}
+
+/// The bibliography of an essay (`CoreApi::bibliography`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Bibliography {
+    /// The works it cites, in order.
+    pub works: Vec<WorkCited>,
+    /// Every entry the app made for this essay so far. Anything else under the heading was written by the person.
+    pub written: Vec<String>,
+}
+
+/// One work in a bibliography.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkCited {
+    /// Its entry, in Markdown.
+    pub text: String,
+    /// The last name of its first author and its title: an entry that has both is about this work.
+    pub known_by: Vec<String>,
 }
 
 /// Which spelling dictionary the editor loads. `dictionary: None` = the en_US dictionary embedded in cb-spell.
@@ -343,7 +389,7 @@ mod tests {
     fn doc_types_round_trip() {
         let meta = DocMeta {
             id: DocId::new(),
-            path: PathBuf::from(r"C:\Users\me\Documents\Common Book\essay.md"),
+            path: PathBuf::from(r"C:\Users\me\Documents\Common\essay.md"),
             title: "Essay".into(),
             word_count: 1200,
             updated_at: ts("2026-12-15T10:00:00Z"),

@@ -182,19 +182,6 @@ fn fold(c: char) -> Option<&'static str> {
     })
 }
 
-/// A file or folder name with the characters Windows forbids removed, and the trailing dots and spaces Windows drops;
-/// `None` when nothing is left or only dots are (`.`, `..`).
-pub(super) fn sanitize_file_name(name: &str) -> Option<String> {
-    let cleaned: String = name
-        .chars()
-        .filter(|c| {
-            !matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*') && !c.is_control()
-        })
-        .collect();
-    let cleaned = cleaned.trim_start().trim_end_matches(['.', ' ']).trim_end();
-    (!cleaned.is_empty() && !cleaned.chars().all(|c| c == '.')).then(|| cleaned.to_owned())
-}
-
 /// Byte ranges of the sentences in `text` (ending at `.`, `!`, `?` or `…` followed by whitespace or the end),
 /// leading whitespace excluded. Every range falls on char boundaries.
 pub(super) fn sentences(text: &str) -> Vec<(usize, usize)> {
@@ -342,16 +329,7 @@ mod tests {
     }
 
     #[test]
-    fn file_names_and_randomness() {
-        assert_eq!(
-            sanitize_file_name(" What? A: draft. ").as_deref(),
-            Some("What A draft")
-        );
-        assert_eq!(sanitize_file_name("<>|"), None);
-        assert_eq!(sanitize_file_name(". ."), None, "only dots and spaces");
-        assert_eq!(sanitize_file_name(".."), None);
-        assert_eq!(sanitize_file_name("notes. . ").as_deref(), Some("notes"));
-        assert_eq!(sanitize_file_name(".hidden").as_deref(), Some(".hidden"));
+    fn randomness_repeats() {
         let a = unit(1);
         assert!((0.0..1.0).contains(&a));
         assert_eq!(a, unit(1));

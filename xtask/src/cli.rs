@@ -4,7 +4,7 @@ use anyhow::bail;
 
 /// Shown for `cargo xtask help`, `-h`, `--help` and after an argument error.
 pub const USAGE: &str = "\
-cargo xtask: Common Book workspace tasks (DESIGN §13 devtools)
+cargo xtask: Common workspace tasks (DESIGN §13 devtools)
 
 USAGE:
     cargo xtask ci                      fmt --check, clippy -D warnings, tests, check-dag, check-contracts
@@ -13,8 +13,8 @@ USAGE:
     cargo xtask contracts [--write]     print (or write into docs/contracts.md) the generated API listings
     cargo xtask bench-guard [--update-baseline]
                                         editor benches vs the committed baseline (20%) and the DESIGN §10 budgets
-    cargo xtask dist                    release build staged as dist\\CommonBook\\CommonBook.exe
-    cargo xtask install [--uninstall]   dist, then copy to %LOCALAPPDATA%\\Programs\\CommonBook and add the Start Menu shortcut
+    cargo xtask dist                    release build staged as dist\\Common\\Common.exe
+    cargo xtask install [--uninstall]   dist, then copy to %LOCALAPPDATA%\\Programs\\Common Desktop and add the Start Menu shortcut
     cargo xtask help
 ";
 

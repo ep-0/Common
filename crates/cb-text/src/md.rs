@@ -437,6 +437,16 @@ pub fn cite_keys(text: &str) -> Vec<(String, Range<usize>)> {
         .collect()
 }
 
+/// The labels of the footnotes in `text`, in the order of their marks.
+#[must_use]
+pub fn note_labels(text: &str) -> Vec<String> {
+    let marks = parser(text).filter_map(|(event, _)| match event {
+        Event::FootnoteReference(label) => Some(label.to_string()),
+        _ => None,
+    });
+    marks.collect()
+}
+
 /// Every `[..](cb://entry/<uuid>)` link with its byte range, for usage reconcile.
 ///
 /// Inline, reference and autolink forms all count; the range covers the whole link. Links in code are ignored.

@@ -10,6 +10,7 @@
 
 mod enricher;
 mod error;
+mod words;
 
 // Both defined in cb-types (§4.1): `CoreApi::enrich` takes `StageSet`; cb-dialogue takes `EventSink`.
 pub use cb_types::{EventSink, StageSet};

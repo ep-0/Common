@@ -6,7 +6,7 @@ use anyhow::{Context as _, anyhow, bail};
 
 /// Shown for `cb-eval help`, `-h`, `--help` and after an argument error.
 pub const USAGE: &str = "\
-cb-eval: Common Book evaluation harness (DESIGN §12)
+cb-eval: Common evaluation harness (DESIGN §12)
 
 USAGE:
     cb-eval run [OPTIONS]                 run the corpus against a live Ollama, write the report, apply the gates

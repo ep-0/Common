@@ -7,9 +7,11 @@
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
+use cb_types::title::{UNTITLED, file_stem_for, is_untitled, title_for_file};
 use cb_types::{
-    DocId, DocMeta, EntryId, LibraryNodeView, OpenedDoc, RecentDoc, RecoveryItem, SaveReason,
-    SavedDoc, SnapshotMeta, Timestamp,
+    Cutting, CuttingId, DocId, DocMeta, EntryId, FileText, FolderContents, LibraryNodeView, OpenedDoc, RecentDoc,
+    RecoveryItem, SaveReason, SavedDoc, SessionState, ShelfEssay, SnapshotMeta, TabState, Timestamp, folder_name, kept,
+    natural_cmp,
 };
 
 use super::state::{Fx, State, not_found, refused};
@@ -56,8 +58,13 @@ impl FileNode {
 pub(super) struct FakeDoc {
     path: PathBuf,
     title: String,
-    /// The text as last loaded or saved (what `check_external_change` compares the file with).
+    /// The text as last loaded or saved: a file with another one was changed by another program.
     known_text: String,
+    /// What cb-core calls `Known`: the text the essay was opened with until something else is written, what another
+    /// program wrote once it was kept, and whether anything was written since it was opened.
+    opened: Option<String>,
+    asked: Option<String>,
+    written: bool,
     updated_at: Timestamp,
     word_count: u32,
     /// (when, open counter): the counter breaks ties between opens in the same instant.
@@ -84,10 +91,20 @@ pub(super) struct Library {
     by_path: HashMap<PathBuf, DocId>,
     opens: u64,
     next_snapshot: i64,
+    /// Where each file or folder in the trash was, its title, and when it went there.
+    pub(super) origins: HashMap<PathBuf, (PathBuf, String, Timestamp)>,
+    /// The essays made by `save_new_doc`, by the caller's id.
+    drafts: HashMap<DocId, DocId>,
+    /// The folders that essays without a file are to be made in, by the caller's id.
+    places: HashMap<DocId, PathBuf>,
+    /// The title the app gave a document; an empty one when a person named it.
+    own_titles: HashMap<DocId, String>,
+    /// What was put aside with the essays, and whether it was deleted again.
+    cuttings: Vec<(Cutting, bool)>,
 }
 
-/// (doc, from, to) for every document a path operation moved: one `DocMoved` each.
-pub(super) type Moves = Vec<(DocId, PathBuf, PathBuf)>;
+/// (doc, from, to, title) for every document a path operation moved: one `DocMoved` each.
+pub(super) type Moves = Vec<(DocId, PathBuf, PathBuf, String)>;
 
 impl Library {
     pub(super) fn new(root: PathBuf, nodes: &[LibraryNodeView]) -> Self {
@@ -98,6 +115,11 @@ impl Library {
             by_path: HashMap::new(),
             opens: 0,
             next_snapshot: 1,
+            origins: HashMap::new(),
+            drafts: HashMap::new(),
+            places: HashMap::new(),
+            own_titles: HashMap::new(),
+            cuttings: Vec::new(),
         };
         for node in nodes {
             lib.add_script_node(node);
@@ -135,7 +157,56 @@ impl Library {
         p.starts_with(self.trash_dir())
     }
 
-    fn is_dir(&self, p: &Path) -> bool {
+    pub(super) fn root(&self) -> &Path {
+        &self.root
+    }
+
+    /// Everything below `dir`, and whether it is a folder.
+    pub(super) fn below(&self, dir: &Path) -> impl Iterator<Item = (&Path, bool)> {
+        self.files.iter().filter(move |(p, _)| p.starts_with(dir) && *p != dir).map(|(p, n)| (p.as_path(), n.is_dir))
+    }
+
+    /// A file that was in the library without being known is an essay from now on, last changed `at`.
+    pub(super) fn found(&mut self, path: &Path, doc: DocId, at: Timestamp) -> bool {
+        if !self.register(path, doc) {
+            return false;
+        }
+        if let Some(d) = self.docs.get_mut(&doc) {
+            (d.updated_at, d.last_opened) = (at, Some((at, 0)));
+            if is_untitled(&d.title) {
+                self.own_titles.insert(doc, String::new());
+            }
+        }
+        true
+    }
+
+    /// The essays in `files`, each with the place of its folder, and the others that were opened.
+    pub(super) fn on_shelf(&self, files: &[(PathBuf, Option<u32>)]) -> Vec<ShelfEssay> {
+        let there = files.iter().filter_map(|(path, folder)| {
+            let id = self.doc_at(path)?;
+            let title = self.docs.get(&id)?.title.clone();
+            Some(ShelfEssay { id, title, path: path.clone(), folder: *folder, exists: true })
+        });
+        let others = self.docs.iter().filter(|(_, d)| {
+            d.last_opened.is_some() && !self.in_trash(&d.path) && !files.iter().any(|(path, _)| *path == d.path)
+        });
+        there
+            .chain(others.map(|(id, d)| ShelfEssay {
+                id: *id,
+                title: d.title.clone(),
+                path: d.path.clone(),
+                folder: None,
+                exists: self.files.contains_key(&d.path),
+            }))
+            .collect()
+    }
+
+    /// The essay of this draft is to be made in `dir`.
+    pub(super) fn draft_in(&mut self, draft: DocId, dir: PathBuf) {
+        self.places.insert(draft, dir);
+    }
+
+    pub(super) fn is_dir(&self, p: &Path) -> bool {
         p == self.root || self.files.get(p).is_some_and(|n| n.is_dir)
     }
 
@@ -201,9 +272,12 @@ impl Library {
             doc,
             FakeDoc {
                 path: path.to_path_buf(),
-                title: doc_title(path, &body),
+                title: title_at(path, ""),
                 word_count,
                 known_text: body,
+                opened: None,
+                asked: None,
+                written: false,
                 updated_at: Timestamp::now(),
                 last_opened: None,
                 snapshots: Vec::new(),
@@ -230,12 +304,16 @@ impl Library {
         self.children(&root)
     }
 
-    fn children(&self, dir: &Path) -> Vec<LibraryNodeView> {
+    pub(super) fn children(&self, dir: &Path) -> Vec<LibraryNodeView> {
         let trash = self.trash_dir();
         let mut out: Vec<LibraryNodeView> = self
             .files
             .iter()
-            .filter(|(p, _)| p.parent() == Some(dir) && **p != trash)
+            .filter(|(p, node)| {
+                // Folders with a dot belong to other programs.
+                let dotted = node.is_dir && p.file_name().is_some_and(|n| n.to_string_lossy().starts_with('.'));
+                p.parent() == Some(dir) && **p != trash && !dotted
+            })
             .map(|(p, node)| LibraryNodeView {
                 path: p.clone(),
                 name: p
@@ -263,7 +341,7 @@ impl Library {
         out.sort_by(|a, b| {
             b.is_dir
                 .cmp(&a.is_dir)
-                .then_with(|| text::casefold(&a.name).cmp(&text::casefold(&b.name)))
+                .then_with(|| natural_cmp(&a.name, &b.name))
         });
         out
     }
@@ -292,6 +370,16 @@ impl Library {
             .collect()
     }
 
+    /// An editor takes the text of this essay now.
+    pub(super) fn start_editing(&mut self, doc: DocId) {
+        let Some(d) = self.docs.get_mut(&doc) else { return };
+        if let Some(node) = self.files.get(&d.path) {
+            d.known_text.clone_from(&node.text);
+            d.opened = Some(node.text.clone());
+        }
+        (d.asked, d.written) = (None, false);
+    }
+
     /// Opens a file: assigns a `DocId` on first open, re-reads the file and records the open for Recent files.
     pub(super) fn open(
         &mut self,
@@ -317,7 +405,10 @@ impl Library {
                     FakeDoc {
                         path: path.to_path_buf(),
                         title: String::new(),
-                        known_text: String::new(),
+                        known_text: text_now.clone(),
+                        opened: Some(text_now.clone()),
+                        asked: None,
+                        written: false,
                         updated_at: Timestamp::now(),
                         word_count: 0,
                         last_opened: None,
@@ -333,14 +424,14 @@ impl Library {
             .docs
             .get_mut(&id)
             .ok_or_else(|| not_found("document"))?;
-        doc.title = doc_title(path, &text_now);
+        doc.title = title_at(path, &doc.title);
         doc.word_count = text::word_count(&text_now);
-        doc.known_text.clone_from(&text_now);
         doc.last_opened = Some((Timestamp::now(), opens));
         Ok(OpenedDoc {
             meta: doc.meta(id),
+            recovery: recovery
+                .filter(|r| r.doc == id && r.journal_text != text_now && !r.journal_text.trim().is_empty()),
             text: text_now,
-            recovery: recovery.filter(|r| r.doc == id),
             read_only,
             markdown,
         })
@@ -354,19 +445,14 @@ impl Library {
     ) -> Result<PathBuf, CoreError> {
         let dir = dir.unwrap_or_else(|| self.root.clone());
         self.check_dir(&dir)?;
-        let title = if title.trim().is_empty() {
-            "Untitled"
-        } else {
-            title.trim()
-        };
-        let mut stem = text::sanitize_file_name(title).unwrap_or_else(|| "Untitled".to_owned());
-        // A title is free text; one that is a Windows device name ("Con") gets a file name Windows accepts.
-        if is_device_name(&stem) {
-            stem.push('_');
-        }
-        let path = self.dedupe(&dir, &format!("{stem}.md"));
+        let path = self.dedupe(&dir, &format!("{}.md", file_stem_for(title)));
         self.files
-            .insert(path.clone(), FileNode::file(format!("# {title}\n\n")));
+            .insert(path.clone(), FileNode::file(String::new()));
+        // The title as it was typed is the document's from the start.
+        let doc = DocId::new();
+        if self.register(&path, doc) {
+            self.doc_mut(doc)?.title = title_at(&path, title);
+        }
         Ok(path)
     }
 
@@ -375,38 +461,57 @@ impl Library {
         parent: &Path,
         name: &str,
     ) -> Result<PathBuf, CoreError> {
+        let name = good_name(name)?;
         self.check_dir(parent)?;
-        let name = text::sanitize_file_name(name)
-            .ok_or_else(|| refused("Not created", "A folder needs a name."))?;
-        check_reserved(&name, "Not created")?;
-        let path = self.dedupe(parent, &name);
+        let path = parent.join(&name);
+        if self.taken(&path) {
+            return Err(self.name_taken(&name, parent));
+        }
         self.files.insert(path.clone(), FileNode::dir(false));
         Ok(path)
     }
 
-    /// Moves a file or folder (with everything under it) and every document inside.
-    fn move_node(&mut self, from: &Path, to: &Path) -> Moves {
+    /// `dir` has a folder called `name` already.
+    fn name_taken(&self, name: &str, dir: &Path) -> CoreError {
+        let place = (dir != self.root).then(|| dir.file_name().map(|n| n.to_string_lossy().into_owned())).flatten();
+        CoreError::name_taken(name, place.as_deref())
+    }
+
+    /// Moves a file or folder (with everything under it) and every document inside. `named` is what the person just
+    /// called the document.
+    fn move_node(&mut self, from: &Path, to: &Path, named: Option<&str>) -> Moves {
         let keys: Vec<PathBuf> = self
             .files
             .keys()
             .filter(|k| k.starts_with(from))
             .cloned()
             .collect();
+        let after = |path: &Path| match path.strip_prefix(from) {
+            Ok(rest) if !rest.as_os_str().is_empty() => to.join(rest),
+            _ => to.to_path_buf(),
+        };
+        // The essays begun in a folder, and what was deleted from it, belong where it is now.
+        for dir in self.places.values_mut().filter(|dir| dir.starts_with(from)) {
+            *dir = after(dir);
+        }
+        for (was, _, _) in self.origins.values_mut().filter(|o| o.0.starts_with(from) && o.0 != from) {
+            *was = after(was);
+        }
         let mut moves = Vec::new();
         for old in keys {
-            let new = match old.strip_prefix(from) {
-                Ok(rest) if !rest.as_os_str().is_empty() => to.join(rest),
-                _ => to.to_path_buf(),
-            };
+            let new = after(&old);
             if let Some(node) = self.files.remove(&old) {
                 self.files.insert(new.clone(), node);
             }
             if let Some(id) = self.by_path.remove(&old) {
+                let mut title = String::new();
                 if let Some(doc) = self.docs.get_mut(&id) {
                     doc.path.clone_from(&new);
+                    doc.title = title_at(&new, named.unwrap_or(&doc.title));
+                    title.clone_from(&doc.title);
                 }
                 self.by_path.insert(new.clone(), id);
-                moves.push((id, old, new));
+                moves.push((id, old, new, title));
             }
         }
         moves
@@ -425,32 +530,35 @@ impl Library {
         to_name: &str,
     ) -> Result<(PathBuf, Moves), CoreError> {
         self.check_movable(from)?;
-        let mut name = text::sanitize_file_name(to_name)
-            .ok_or_else(|| refused("Not renamed", "A name can't be empty."))?;
-        let is_dir = self.is_dir(from);
-        if !is_dir
-            && Path::new(&name).extension().is_none()
-            && let Some(ext) = from.extension()
-        {
-            name = format!("{name}.{}", ext.to_string_lossy());
+        if to_name.trim().is_empty() {
+            return Err(refused("Not renamed", "A name can't be empty."));
         }
-        check_reserved(&name, "Not renamed")?;
+        let named = (!self.is_dir(from)).then_some(to_name.trim());
+        let name = match named {
+            Some(title) => {
+                let ext = from.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
+                format!("{}{ext}", file_stem_for(title.strip_suffix(&ext).unwrap_or(title)))
+            }
+            None => good_name(to_name)?,
+        };
         let parent = from
             .parent()
             .map_or_else(|| self.root.clone(), Path::to_path_buf);
         let wanted = parent.join(&name);
         if wanted == from {
-            return Ok((from.to_path_buf(), Vec::new()));
+            return Ok((wanted, self.move_node(from, from, named)));
         }
         // A rename that only changes case keeps the name (it is not a clash with itself).
         let same_but_case =
             text::casefold(&wanted.to_string_lossy()) == text::casefold(&from.to_string_lossy());
         let to = if same_but_case {
             wanted
+        } else if named.is_none() && self.taken(&wanted) {
+            return Err(self.name_taken(&name, &parent));
         } else {
             self.dedupe(&parent, &name)
         };
-        let moves = self.move_node(from, &to);
+        let moves = self.move_node(from, &to, named);
         Ok((to, moves))
     }
 
@@ -461,18 +569,29 @@ impl Library {
     ) -> Result<(PathBuf, Moves), CoreError> {
         self.check_movable(from)?;
         self.check_dir(to_dir)?;
+        if self.in_trash(from) {
+            return self.put_back(from, Some(to_dir));
+        }
         if to_dir.starts_with(from) {
-            return Err(refused("Not moved", "A folder can't move into itself."));
+            return Err(refused("Not moved", "A folder can't go into itself."));
         }
         if from.parent() == Some(to_dir) {
             return Ok((from.to_path_buf(), Vec::new()));
         }
-        let name = from
+        let mut name = from
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
+        if self.is_dir(from) && self.taken(&to_dir.join(&name)) {
+            return Err(self.name_taken(&name, to_dir));
+        }
+        if let Some(title) = self.doc_at(from).and_then(|d| self.docs.get(&d)).map(|d| &d.title) {
+            // The number it got where its name was taken goes where that is free.
+            let ext = from.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
+            name = format!("{}{ext}", file_stem_for(title));
+        }
         let to = self.dedupe(to_dir, &name);
-        let moves = self.move_node(from, &to);
+        let moves = self.move_node(from, &to, None);
         Ok((to, moves))
     }
 
@@ -490,8 +609,55 @@ impl Library {
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
         let to = self.dedupe(&trash, &name);
-        let moves = self.move_node(path, &to);
+        let title = self.by_path.get(path).and_then(|d| self.docs.get(d)).map(|d| d.title.clone());
+        let title = title.unwrap_or_else(|| if self.is_dir(path) { name.clone() } else { title_at(path, "") });
+        self.origins.insert(to.clone(), (path.to_path_buf(), title, Timestamp::now()));
+        let moves = self.move_node(path, &to, None);
         Ok((to, moves))
+    }
+
+    /// What is directly in the trash: path, title, what it holds if it is a folder, and when it went there.
+    pub(super) fn trashed(&self) -> Vec<(PathBuf, String, Option<FolderContents>, Option<Timestamp>)> {
+        let trash = self.trash_dir();
+        let inside = self.files.iter().filter(|(p, _)| p.parent() == Some(trash.as_path()));
+        inside
+            .map(|(p, node)| {
+                let origin = self.origins.get(p);
+                let title = origin.map_or_else(|| title_at(p, ""), |o| o.1.clone());
+                let holds = node.is_dir.then(|| self.contents(p).ok()).flatten();
+                (p.clone(), title, holds, origin.map(|o| o.2))
+            })
+            .collect()
+    }
+
+    /// Back to where it was, or into `to_dir`, beside anything that is there now.
+    pub(super) fn put_back(&mut self, from: &Path, to_dir: Option<&Path>) -> Result<(PathBuf, Moves), CoreError> {
+        if !self.in_trash(from) || !self.files.contains_key(from) {
+            return Err(not_found("essay"));
+        }
+        let (was, title) = match self.origins.remove(from) {
+            Some((was, title, _)) => (was, Some(title)),
+            None => (from.to_path_buf(), None),
+        };
+        let dir = to_dir.or(was.parent()).filter(|d| self.check_dir(d).is_ok()).map_or_else(|| self.root.clone(), Path::to_path_buf);
+        let name = was.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let to = self.dedupe(&dir, &name);
+        // The title of a folder is not that of the essays in it.
+        let title = title.filter(|_| !self.is_dir(from));
+        let moves = self.move_node(from, &to, title.as_deref());
+        Ok((to, moves))
+    }
+
+    /// Deletes one thing directly in the trash for good, with the documents in it.
+    pub(super) fn delete_for_good(&mut self, p: &Path) -> bool {
+        if p.parent() != Some(self.trash_dir().as_path()) || !self.files.contains_key(p) {
+            return false;
+        }
+        self.files.retain(|k, _| !k.starts_with(p));
+        self.by_path.retain(|k, _| !k.starts_with(p));
+        self.docs.retain(|_, d| !d.path.starts_with(p));
+        self.origins.remove(p);
+        true
     }
 
     /// Most recently opened first; `limit` 0 = all.
@@ -499,7 +665,7 @@ impl Library {
         let mut docs: Vec<(&DocId, &FakeDoc)> = self
             .docs
             .iter()
-            .filter(|(_, d)| d.last_opened.is_some())
+            .filter(|(_, d)| d.last_opened.is_some() && !self.in_trash(&d.path))
             .collect();
         docs.sort_by_key(|(_, d)| std::cmp::Reverse(d.last_opened));
         let limit = if limit == 0 {
@@ -532,6 +698,59 @@ impl Library {
         self.docs.get_mut(&doc).ok_or_else(|| not_found("document"))
     }
 
+    /// Keeps a version, unless the last one has this text or there is nothing in it.
+    pub(super) fn keep(&mut self, doc: DocId, body: &str, reason: &str) -> Result<bool, CoreError> {
+        let last = self.doc_mut(doc)?.snapshots.last_mut();
+        if let Some((meta, text)) = last
+            && text == body
+        {
+            if kept::is_automatic(&meta.reason) && !kept::is_automatic(reason) {
+                reason.clone_into(&mut meta.reason);
+            }
+            return Ok(false);
+        }
+        if body.trim().is_empty() {
+            return Ok(false);
+        }
+        self.snapshot(doc, body.to_owned(), reason).map(|_| true)
+    }
+
+    /// What cb-core does before it writes an essay: another program's text stays, and is an error.
+    fn before_writing(&mut self, doc: DocId, body: &str, reason: SaveReason) -> Result<(), CoreError> {
+        let d = self.doc_mut(doc)?;
+        let (path, known) = (d.path.clone(), d.known_text.clone());
+        let Some(theirs) = self.files.get(&path).map(|n| n.text.clone()).filter(|t| t != body) else { return Ok(()) };
+        let d = self.doc_mut(doc)?;
+        let first = d.opened.take();
+        let asked = d.asked.as_ref() == Some(&theirs);
+        if theirs != known && reason != SaveReason::KeepMine {
+            if !asked {
+                if let Some(first) = first {
+                    self.keep(doc, &first, kept::OPENED)?;
+                }
+                self.keep(doc, &theirs, kept::ELSEWHERE)?;
+                self.keep(doc, body, kept::OURS)?;
+                self.doc_mut(doc)?.asked = Some(theirs);
+            }
+            return Err(CoreError::changed_elsewhere());
+        }
+        match reason {
+            SaveReason::KeepMine if !asked => {
+                self.keep(doc, &theirs, kept::ELSEWHERE)?;
+            }
+            SaveReason::Restored => {
+                self.keep(doc, &theirs, kept::BEFORE_RESTORE)?;
+            }
+            _ => {
+                if let Some(first) = first {
+                    self.keep(doc, &first, kept::OPENED)?;
+                }
+            }
+        }
+        self.doc_mut(doc)?.written = true;
+        Ok(())
+    }
+
     /// Writes the document's file. An explicit save takes a snapshot when the text changed since the last one.
     pub(super) fn save(
         &mut self,
@@ -549,32 +768,122 @@ impl Library {
             }
             _ => {}
         }
+        self.before_writing(doc, &body, reason)?;
         self.files
             .insert(path.clone(), FileNode::file(body.clone()));
-        let snapshot_id = self.next_snapshot;
         let d = self.doc_mut(doc)?;
-        d.title = doc_title(&path, &body);
+        d.title = title_at(&path, &d.title);
         d.word_count = text::word_count(&body);
         d.updated_at = Timestamp::now();
-        let changed = d.snapshots.last().is_none_or(|(_, t)| *t != body);
-        let snapshot = reason == SaveReason::Explicit && changed;
-        if snapshot {
-            d.snapshots.push((
-                SnapshotMeta {
-                    id: snapshot_id,
-                    created_at: d.updated_at,
-                    reason: "save".to_owned(),
-                    words: d.word_count,
-                },
-                body.clone(),
-            ));
-        }
-        d.known_text = body;
+        d.known_text.clone_from(&body);
+        d.asked = None;
         let meta = d.meta(doc);
-        if snapshot {
-            self.next_snapshot += 1;
-        }
+        let snapshot = reason == SaveReason::Explicit && self.keep(doc, &body, kept::SAVED)?;
         Ok(SavedDoc { meta, snapshot })
+    }
+
+    /// The document `save_new` made for `draft`, or `draft` itself when that is one.
+    pub(super) fn known(&self, draft: DocId) -> Option<DocId> {
+        self.drafts.get(&draft).copied().or_else(|| self.docs.contains_key(&draft).then_some(draft))
+    }
+
+    pub(super) fn path_of(&self, doc: DocId) -> Result<PathBuf, CoreError> {
+        self.docs.get(&doc).map(|d| d.path.clone()).ok_or_else(|| not_found("document"))
+    }
+
+    /// Writes to the file made for `draft`, which is made now if there is none.
+    pub(super) fn save_new(&mut self, draft: DocId, body: String, reason: SaveReason) -> Result<SavedDoc, CoreError> {
+        let doc = match self.drafts.get(&draft) {
+            Some(doc) => *doc,
+            None => {
+                let dir = self.places.remove(&draft).filter(|dir| self.check_dir(dir).is_ok());
+                let path = self.new_doc(dir, UNTITLED)?;
+                let meta = self.open(&path, None)?.meta;
+                self.drafts.insert(draft, meta.id);
+                self.own_titles.insert(meta.id, meta.title);
+                meta.id
+            }
+        };
+        self.save(doc, body, reason)
+    }
+
+    fn is_unnamed(&self, doc: DocId) -> bool {
+        self.docs.get(&doc).is_some_and(|d| {
+            d.path.starts_with(&self.root)
+                && !self.in_trash(&d.path)
+                && self.own_titles.get(&doc).map_or_else(|| is_untitled(&d.title), |own| *own == d.title)
+        })
+    }
+
+    /// The document has the name the app gave it.
+    pub(super) fn named_by_the_app(&mut self, doc: DocId) {
+        if let Some(d) = self.docs.get(&doc) {
+            self.own_titles.insert(doc, d.title.clone());
+        }
+    }
+
+    /// The title of an essay that isn't in the trash.
+    pub(super) fn title_of_kept(&self, doc: DocId) -> Option<String> {
+        let d = self.docs.get(&doc)?;
+        (self.files.contains_key(&d.path) && !self.in_trash(&d.path)).then(|| d.title.clone())
+    }
+
+    /// The text in a file, if there is one.
+    pub(super) fn text_at(&self, path: &Path) -> Option<String> {
+        self.files.get(path).filter(|n| !n.is_dir).map(|n| n.text.clone())
+    }
+
+    /// The document at `path` has the name a person gave it.
+    pub(super) fn named_by_a_person(&mut self, path: &Path) {
+        if let Some(doc) = self.by_path.get(path) {
+            self.own_titles.insert(*doc, String::new());
+        }
+    }
+
+    /// Names the document after its first line, unless a person named it.
+    pub(super) fn name_after_text(&mut self, doc: DocId, title: &str) -> Result<Moves, CoreError> {
+        let d = self.docs.get(&doc).ok_or_else(|| not_found("document"))?;
+        let path = d.path.clone();
+        if self.files.get(&path).is_some_and(|n| n.text != d.known_text) {
+            return Ok(Moves::new());
+        }
+        if title.trim().is_empty() || d.title == title.trim() || !self.is_unnamed(doc) {
+            return Ok(Moves::new());
+        }
+        let (_, moves) = self.rename(&path, title)?;
+        let title = self.doc_mut(doc)?.title.clone();
+        self.own_titles.insert(doc, title);
+        Ok(moves)
+    }
+
+    /// Writes what is unsaved, names the document, and puts one without a word and without a name in the trash, unless
+    /// notes were `gathered` for it. The moves this made, and whether it went to the trash.
+    pub(super) fn close(
+        &mut self,
+        doc: DocId,
+        unsaved: Option<String>,
+        title: Option<&str>,
+        gathered: bool,
+    ) -> Result<(Moves, Moves), CoreError> {
+        let doc = match (self.known(doc), unsaved) {
+            (Some(doc), Some(text)) => self.save(doc, text, SaveReason::BeforeClose)?.meta.id,
+            (Some(doc), None) => doc,
+            (None, Some(text)) if !text.trim().is_empty() => self.save_new(doc, text, SaveReason::BeforeClose)?.meta.id,
+            (None, _) => return Ok((Moves::new(), Moves::new())),
+        };
+        let named = title.map_or_else(|| Ok(Moves::new()), |t| self.name_after_text(doc, t))?;
+        let d = self.doc_mut(doc)?;
+        if std::mem::take(&mut d.written) {
+            let last = d.known_text.clone();
+            self.keep(doc, &last, kept::CLOSED)?;
+        }
+        let d = self.docs.get(&doc).ok_or_else(|| not_found("document"))?;
+        let blank = self.files.get(&d.path).is_some_and(|n| !n.is_dir && !n.lossy && n.text.trim().is_empty())
+            && d.snapshots.iter().all(|(s, _)| s.words == 0)
+            && self.cuttings(doc).is_empty();
+        let path = d.path.clone();
+        let trashed = if blank && !gathered && self.is_unnamed(doc) { self.trash(&path)?.1 } else { Moves::new() };
+        Ok((named, trashed))
     }
 
     /// Writes `body` to `dest` and moves the `DocId` there; the old file keeps its content and loses its id.
@@ -610,10 +919,11 @@ impl Library {
         self.by_path.insert(dest.clone(), doc);
         let d = self.doc_mut(doc)?;
         d.path.clone_from(&dest);
-        d.title = doc_title(&dest, &body);
+        d.title = title_at(&dest, &d.title);
         d.word_count = text::word_count(&body);
         d.updated_at = Timestamp::now();
         d.known_text = body;
+        d.asked = None;
         let meta = d.meta(doc);
         Ok((
             SavedDoc {
@@ -643,13 +953,46 @@ impl Library {
         Ok(())
     }
 
-    pub(super) fn external_change(&self, doc: DocId) -> Result<Option<String>, CoreError> {
+    pub(super) fn text_in_file(&self, doc: DocId) -> Result<FileText, CoreError> {
         let d = self.docs.get(&doc).ok_or_else(|| not_found("document"))?;
-        Ok(self
-            .files
-            .get(&d.path)
-            .filter(|n| !n.is_dir && n.text != d.known_text)
-            .map(|n| n.text.clone()))
+        let node = self.files.get(&d.path).filter(|n| !n.is_dir).ok_or_else(|| not_found("file"))?;
+        Ok(FileText {
+            text: node.text.clone(),
+            read_only: node.lossy.then(|| LOSSY_REASON.to_owned()),
+            changed: node.text != d.known_text,
+        })
+    }
+
+    pub(super) fn took_text(&mut self, doc: DocId, body: String, before: &str) -> Result<(), CoreError> {
+        let asked = self.doc_mut(doc)?.asked.take();
+        self.keep(doc, before, if asked.is_some() { kept::OURS } else { kept::WRITING })?;
+        let d = self.doc_mut(doc)?;
+        d.opened = (asked.as_ref() != Some(&body)).then(|| body.clone());
+        d.known_text = body;
+        Ok(())
+    }
+
+    /// Whether it is asked which of two texts to keep.
+    pub(super) fn is_asked(&self, doc: DocId) -> bool {
+        self.docs.get(&doc).is_some_and(|d| d.asked.is_some())
+    }
+
+    pub(super) fn put_aside(&mut self, doc: DocId, text: String) -> Result<Cutting, CoreError> {
+        self.doc_mut(doc)?;
+        let cutting = Cutting { id: CuttingId::new(), doc, text, created_at: Timestamp::now() };
+        self.cuttings.push((cutting.clone(), false));
+        Ok(cutting)
+    }
+
+    pub(super) fn cuttings(&self, doc: DocId) -> Vec<Cutting> {
+        let there = self.cuttings.iter().rev().filter(|(c, deleted)| c.doc == doc && !deleted);
+        there.map(|(c, _)| c.clone()).collect()
+    }
+
+    pub(super) fn mark_cutting(&mut self, id: CuttingId, deleted: bool) -> Result<(), CoreError> {
+        let found = self.cuttings.iter_mut().find(|(c, _)| c.id == id).ok_or_else(|| not_found("passage"))?;
+        found.1 = deleted;
+        Ok(())
     }
 
     pub(super) fn snapshot(
@@ -731,63 +1074,75 @@ impl State {
         self.library.open(path, recovery)
     }
 
+    /// As in cb-core: what was saved needs no journal, and what could not be saved waits there. Text from before a crash
+    /// that was in it becomes a version.
+    pub(super) fn saving<T>(
+        &mut self,
+        doc: DocId,
+        text: String,
+        save: impl FnOnce(&mut Library, String) -> Result<T, CoreError>,
+    ) -> Result<T, CoreError> {
+        if let Some(doc) = self.library.known(doc).filter(|doc| !self.library.is_asked(*doc))
+            && let Some(left) = self.recovery.item(doc).filter(|i| i.journal_text != text)
+        {
+            self.library.keep(doc, &left.journal_text, kept::UNSAVED)?;
+        }
+        let saved = save(&mut self.library, text.clone());
+        if let Some(doc) = self.library.known(doc) {
+            match &saved {
+                Ok(_) => {
+                    self.recovery.discard(doc);
+                }
+                Err(_) => self.recovery.keep(doc, self.library.path_of(doc)?, text),
+            }
+        }
+        saved
+    }
+
+    /// The last session, without the essays and dialogues that are gone or in the trash.
+    pub(super) fn session_now(&self) -> SessionState {
+        let mut session = self.session.clone();
+        let there = |tab: &mut TabState| match tab.kind.as_str() {
+            TabState::ESSAY => tab.target.parse().ok().and_then(|d| self.library.known(d)).is_some_and(|doc| {
+                tab.target = doc.to_string();
+                self.library.path_of(doc).is_ok_and(|p| !self.library.in_trash(&p) && self.library.files.contains_key(&p))
+            }),
+            TabState::DIALOGUE => tab.target.is_empty() || tab.target.parse().is_ok_and(|d| self.dialogue_is_there(d)),
+            _ => true,
+        };
+        session.keep_tabs(there);
+        for u in &mut session.unsent {
+            if let Some(said) = self.said_last(u.dialogue) {
+                u.leave_out(said);
+            }
+        }
+        session.unsent.retain(|u| !u.is_empty());
+        session
+    }
+
     /// One `DocMoved` per moved document; recovery slots and journals follow.
     pub(super) fn apply_moves(&mut self, moves: Moves, trashed: bool, fx: &mut Fx) {
-        for (doc, from, to) in moves {
+        for (doc, from, to, title) in moves {
             self.recovery.moved(doc, to.clone());
             fx.emit(cb_types::CoreEvent::DocMoved {
                 doc,
                 from,
                 to,
+                title,
                 trashed,
             });
         }
     }
 }
 
-/// Refuses a file or folder name the library or Windows reserves: the trash folder's name (in any case) and the
-/// device names (CON, PRN, AUX, NUL, COM1-9, LPT1-9, with or without an extension).
-fn check_reserved(name: &str, title: &str) -> Result<(), CoreError> {
-    if text::casefold(name) == TRASH {
-        return Err(refused(
-            title,
-            "That name is reserved for the library's trash.",
-        ));
-    }
-    if is_device_name(name) {
-        return Err(refused(
-            title,
-            format!("Windows reserves the name \"{name}\"."),
-        ));
-    }
-    Ok(())
+fn good_name(name: &str) -> Result<String, CoreError> {
+    folder_name(name).map_err(|why| refused("Choose another name", why))
 }
 
-/// A Windows device name, alone or with an extension ("nul", "COM1.txt").
-fn is_device_name(name: &str) -> bool {
-    let stem = name.split('.').next().unwrap_or(name).trim_end();
-    let upper = stem.to_ascii_uppercase();
-    if matches!(upper.as_str(), "CON" | "PRN" | "AUX" | "NUL") {
-        return true;
-    }
-    upper
-        .strip_prefix("COM")
-        .or_else(|| upper.strip_prefix("LPT"))
-        .is_some_and(|n| n.len() == 1 && n.chars().all(|c| matches!(c, '1'..='9')))
-}
-
-/// The first `# heading`, else the file stem.
-fn doc_title(path: &Path, body: &str) -> String {
-    body.lines()
-        .map(str::trim)
-        .find_map(|l| {
-            l.strip_prefix("# ")
-                .map(str::trim)
-                .filter(|t| !t.is_empty())
-        })
-        .map(str::to_owned)
-        .or_else(|| path.file_stem().map(|s| s.to_string_lossy().into_owned()))
-        .unwrap_or_else(|| "Untitled".to_owned())
+/// The title of the document at `path`, when `stored` is the one kept for it.
+fn title_at(path: &Path, stored: &str) -> String {
+    let stem = path.file_stem().map_or_else(|| UNTITLED.to_owned(), |s| s.to_string_lossy().into_owned());
+    title_for_file(&stem, Some(stored))
 }
 
 /// Generated content for a scripted file (about `words` long when given).
@@ -812,4 +1167,13 @@ fn sample_text(stem: &str, lossy: bool, words: Option<u32>) -> String {
         i += 1;
     }
     body
+}
+
+impl State {
+    /// The fake never starts again, so a change stays asked for.
+    pub(super) fn essays_folder(&self) -> cb_types::EssaysFolder {
+        let (now, next) = (self.library.root.clone(), self.settings.library_dir.clone());
+        let changes = now != next;
+        cb_types::EssaysFolder { now, next: changes.then_some(next), moves: changes && self.essays_move, left: None }
+    }
 }

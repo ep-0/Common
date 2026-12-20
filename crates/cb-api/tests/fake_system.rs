@@ -139,7 +139,7 @@ fn settings_edits_apply_one_by_one_and_emit_settings_changed() {
         api.update_settings(SettingsEdit::set("/editor/font_size", json!(19.0)).then(
             SettingsOp::Set {
                 pointer: "/editor/cite_style".into(),
-                value: json!("chicago"),
+                value: json!("mla"),
             },
         )),
     );
@@ -153,7 +153,7 @@ fn settings_edits_apply_one_by_one_and_emit_settings_changed() {
     assert!(Arc::ptr_eq(&s, &next), "the event carries the new settings");
     let reset = get(api.update_settings(SettingsEdit::reset("/editor/font_size")));
     assert!((reset.editor.font_size - 17.0).abs() < f32::EPSILON);
-    assert_eq!(reset.editor.cite_style, cb_types::CiteStyle::Chicago);
+    assert_eq!(reset.editor.cite_style, cb_types::CiteStyle::Mla);
     let before = get(api.settings());
     assert!(
         err(api.update_settings(SettingsEdit::set("/editor/font_size", json!(400.0))))
@@ -505,6 +505,9 @@ fn drafts_attention_and_status() {
         private: false,
         context: None,
         pending_id: None,
+        source: None,
+        passage: None,
+        lesson: None,
         updated_at: cb_types::Timestamp::now(),
     };
     get(api.save_draft(Some(draft.clone())));

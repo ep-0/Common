@@ -126,10 +126,16 @@ fn is_ia_id(s: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
 }
 
-/// `"Subjects: Procrastination; Popular psychology; .."` (the first few, de-duplicated case-insensitively).
+/// `"Subjects: Procrastination; Popular psychology; .."` (the first few, de-duplicated case-insensitively). A plain
+/// "Fiction" goes first wherever it stands: cb-rank tells novels from studies by it.
 fn subjects_snippet(subjects: &[String]) -> Option<String> {
     let mut picked: Vec<String> = Vec::new();
-    for s in subjects {
+    let is_fiction = |s: &&String| {
+        let s = s.trim().to_lowercase();
+        s == "fiction" || s.ends_with(" fiction") || s.starts_with("fiction,")
+    };
+    let fiction = subjects.iter().find(is_fiction);
+    for s in fiction.into_iter().chain(subjects) {
         let s = collapse_ws(s);
         if s.is_empty() || picked.iter().any(|p| p.eq_ignore_ascii_case(&s)) {
             continue;

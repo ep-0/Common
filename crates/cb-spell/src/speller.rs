@@ -25,6 +25,9 @@ pub const BUNDLED_LANGUAGE: &str = "en_US";
 const BUNDLED_AFF: &str = include_str!("../../../assets/dict/en_US.aff");
 const BUNDLED_DIC: &str = include_str!("../../../assets/dict/en_US.dic");
 
+/// Words of philosophy en_US lacks ("qualia", "supervenience", "Dasein"), in the same form. `#` starts a comment.
+const PHILOSOPHY: &str = include_str!("../../../assets/dict/philosophy.dic");
+
 /// Paragraph-cache entries per generation (at most twice this many are held). A 50k-word essay has a few thousand
 /// paragraphs at most, so several open documents plus their recent edit states fit.
 const CACHE_GENERATION: usize = 16_384;
@@ -138,9 +141,16 @@ impl Speller {
         Self::load(&aff, &dic, user_dict)
     }
 
-    /// The en_US dictionary embedded with include_str! from assets/dict (no runtime asset folder).
+    /// The en_US dictionary embedded with include_str! from assets/dict (no runtime asset folder), with the words of
+    /// philosophy it lacks.
     pub fn load_bundled(user_dict: PathBuf) -> Result<Self, SpellError> {
-        Self::load(BUNDLED_AFF, BUNDLED_DIC, user_dict)
+        let mut dic = String::with_capacity(BUNDLED_DIC.len() + PHILOSOPHY.len() + 1);
+        dic.push_str(BUNDLED_DIC.trim_end());
+        for word in philosophy() {
+            dic.push('\n');
+            dic.push_str(word);
+        }
+        Self::load(BUNDLED_AFF, &dic, user_dict)
     }
 
     /// Checks one paragraph; cached by hash, so unchanged paragraphs cost one hash lookup. Skips code spans,
@@ -323,6 +333,11 @@ impl Speller {
     }
 }
 
+/// The lines of [`PHILOSOPHY`] that hold a word, with its affix flags.
+fn philosophy() -> impl Iterator<Item = &'static str> {
+    PHILOSOPHY.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#'))
+}
+
 /// Checks `paragraph` without the cache: its misspelled ranges and the candidates that produced them.
 fn check_text(dict: &Dictionary, paragraph: &str) -> (Vec<Range<usize>>, Vec<Flagged>) {
     let mut ranges = Vec::new();
@@ -354,9 +369,13 @@ fn accepts(dict: &Dictionary, word: &str) -> bool {
 }
 
 /// Adds a user word as a flagless stem (Hunspell casing rules then apply: "hapax" also accepts "Hapax" and "HAPAX").
-/// A word with a typographic apostrophe is also added with `'`, which is what an `ICONV ’ '` rule looks up.
+/// A word with a typographic apostrophe is also added with `'`, which is what an `ICONV ’ '` rule looks up. Its
+/// possessive comes with it: a learned "Zorbas" also accepts "Zorbas's".
 fn add_word(dict: &mut Dictionary, word: &str) -> Result<(), spellbook::ParseFlagError> {
     dict.add(word)?;
+    if !word.contains(['\'', '’']) {
+        dict.add(&format!("{word}'s"))?;
+    }
     if word.contains('’') {
         dict.add(&word.replace('’', "'"))?;
     }
@@ -453,6 +472,30 @@ mod tests {
         for word in ["teh", "TEH", "TeH", "I", "A’", "McCarthy", "’Tis"] {
             assert_eq!(lower_initial(word), None, "{word:?}");
         }
+    }
+
+    /// Each word is one en_US lacks (so the list says what it adds), is accepted with it, and so is its possessive.
+    #[test]
+    fn the_philosophy_list_adds_words_en_us_lacks() {
+        let plain = Speller::load(BUNDLED_AFF, BUNDLED_DIC, PathBuf::new()).expect("en_US loads");
+        let full = Speller::load_bundled(PathBuf::new()).expect("with the list");
+        let check = |s: &Speller, w: &str| accepts(&read(&s.state).dict, w);
+        let (mut known, mut refused) = (Vec::new(), Vec::new());
+        for line in philosophy() {
+            let (word, flags) = line.split_once('/').unwrap_or((line, ""));
+            if check(&plain, word) {
+                known.push(word);
+            }
+            if !check(&full, word) || (flags.contains('M') && !check(&full, &format!("{word}'s"))) {
+                refused.push(word);
+            }
+        }
+        assert!(refused.is_empty(), "not accepted: {refused:?}");
+        assert!(known.is_empty(), "en_US has: {known:?}");
+        let text = "Qualia, haecceity, perdurantism, Dasein, the noumenon, supervenience, mereology and aporias: the \
+                    Kantian's counterfactually supervening truthmakers, and Wittgenstein\u{2019}s epistemology.";
+        assert_eq!(full.check_paragraph(text).len(), 0);
+        assert_eq!(full.check_paragraph("The supervenince of qualya").len(), 2, "typing errors are still found");
     }
 
     #[test]

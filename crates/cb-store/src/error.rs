@@ -25,7 +25,8 @@ pub enum StoreError {
     },
     /// The database was written by a newer app version (`PRAGMA user_version` above the newest known migration).
     #[error(
-        "the database was created by a newer version of Common Book (schema {found}, this version supports {supported})"
+        "the database was created by a newer version of {app} (schema {found}, this version supports {supported})",
+        app = cb_types::APP_NAME
     )]
     NewerSchema {
         /// `PRAGMA user_version` found in the file.

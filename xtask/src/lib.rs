@@ -17,7 +17,7 @@
 //! | [`contracts`] | `check-contracts` and `contracts --write`: public API vs `docs/contracts.md`, the `.set_value(` guard and the lifecycle guard |
 //! | [`ci`] | `ci`: fmt, clippy `-D warnings`, tests, check-dag, check-contracts |
 //! | [`bench_guard`] | `bench-guard`: §10 editor budgets and the 20% regression limit |
-//! | [`dist`] | `dist`: release build staged as `dist\CommonBook\CommonBook.exe` |
+//! | [`dist`] | `dist`: release build staged as `dist\Common\Common.exe` |
 //! | [`install`] | `install [--uninstall]`: per-user copy and Start Menu shortcut |
 //! | [`linker`] | the MSVC `link.exe` check |
 //!

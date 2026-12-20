@@ -142,7 +142,7 @@ mod tests {
         assert_eq!(s.models.primary.num_ctx, 12288);
         assert_eq!(s.models.fast, ModelProfile::recommended_fast());
         assert!((s.editor.font_size - 19.0).abs() < f32::EPSILON);
-        assert_eq!(s.ui.theme, cb_types::settings::ThemeChoice::Sepia);
+        assert_eq!(s.ui.theme, cb_types::settings::ThemeChoice::Dark);
     }
 
     #[test]

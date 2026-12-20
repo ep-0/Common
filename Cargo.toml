@@ -1,7 +1,7 @@
 [workspace]
 resolver = "3"
-# crates/* never depend on gpui; the GUI lives in ui/* (Studio UI) and app/common-book (the binary).
-members = ["crates/*", "tools/cb-eval", "xtask", "ui/*", "app/common-book"]
+# crates/* never depend on gpui; the GUI lives in ui/* (Studio UI) and app/common (the binary).
+members = ["crates/*", "tools/cb-eval", "xtask", "ui/*", "app/common"]
 
 [workspace.package]
 version = "0.1.0"
@@ -46,6 +46,7 @@ tokio = { version = "1.54", features = ["rt-multi-thread", "macros", "time", "sy
 tokio-util = "0.7.20"
 futures = "0.3.34"
 async-channel = "2"
+url = "2.5.9"   # already in the tree via reqwest; link policy (cb_types::links)
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "http2", "charset", "json", "stream", "query", "gzip"] }
 
 # data
@@ -83,9 +84,13 @@ docx-rs = { version = "0.4.22", default-features = false }
 directories = "6.0"
 process-wrap = { version = "11.1", default-features = false, features = ["std", "creation-flags", "job-object", "kill-on-drop"] }
 sysinfo = { version = "0.40.5", default-features = false, features = ["system", "disk"] }
+# The version gpui brings along. Only for what `windows-sys` has no interfaces for: UI Automation.
+windows = { version = "0.62.2", features = ["Win32_Foundation", "Win32_System_Com", "Win32_System_Ole", "Win32_System_Variant",
+  "Win32_UI_Accessibility"] }
 windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Cryptography",
-  "Win32_System_Threading", "Win32_System_Registry", "Win32_Storage_FileSystem", "Win32_UI_Accessibility",
-  "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"] }
+  "Win32_System_Threading", "Win32_System_Registry", "Win32_Storage_FileSystem", "Win32_Globalization", "Win32_UI_Accessibility",
+  "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging", "Win32_System_IO", "Win32_System_Pipes",
+  "Win32_System_Power", "Win32_UI_Shell", "Win32_Graphics_Gdi", "Win32_Graphics_Dwm"] }
 arc-swap = "1.9.5"
 spellbook = "0.4.2"                           # not in the offline registry cache: fetched once by scaffold
 

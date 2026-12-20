@@ -242,14 +242,6 @@ fn operators_are_stripped_from_queries() {
             assert!(!q.contains(bad), "{q:?} contains {bad:?}");
         }
     }
-    let first: Vec<String> = out.keyword_queries[0]
-        .split_whitespace()
-        .map(str::to_lowercase)
-        .collect();
-    assert!(
-        first.iter().all(|w| original.contains(w.as_str())),
-        "first query uses the entry's words: {first:?}"
-    );
     let mut sets: Vec<Vec<String>> = out
         .keyword_queries
         .iter()
@@ -399,9 +391,7 @@ fn harvest_rejects_invented_turns_and_words() {
                 user_words: "Only big decisions shape who we are.".into(),
             },
         ],
-        thesis_suggestion: String::new(),
         open_questions: Vec::new(),
-        strongest_unanswered_objection: String::new(),
     };
     let issues = out.validate(&p.ctx);
     assert!(issues.iter().all(|i| !i.fatal), "{issues:?}");
@@ -417,8 +407,8 @@ fn harvest_rejects_invented_turns_and_words() {
 
     let mut empty = harvest::Out::default();
     assert!(
-        empty.validate(&p.ctx).iter().any(|i| i.fatal),
-        "no insight is a fatal output"
+        empty.validate(&p.ctx).iter().all(|i| !i.fatal),
+        "a dialogue may have settled nothing"
     );
     let result = out.into_result(&p.ctx, "qwen3.5:9b");
     assert_eq!(result.insights.len(), 2);
@@ -434,15 +424,13 @@ fn critic_drops_comments_that_do_not_quote_the_passage() {
         quote: quote.into(),
         issue: issue.into(),
         comment: "Why?".into(),
-        suggestion: "Say more.".into(),
     };
     let mut out = critic::Out {
         comments: vec![
-            comment("Everyone knows this", "evidence"),
-            comment("Nobody doubts the power of habit", "logic"),
+            comment("Everyone knows this", "support"),
+            comment("Nobody doubts the power of habit", "inference"),
             comment("so it needs no argument", "rudeness"),
         ],
-        overall: "Clear opening.".into(),
     };
     let issues = out.validate(&p.ctx);
     assert!(issues.iter().all(|i| !i.fatal));
@@ -493,4 +481,52 @@ fn verify_and_rephrase_and_ledger_repair_or_reject() {
     assert!(issues.iter().all(|i| !i.fatal));
     assert_eq!(record.user_positions.len(), 8);
     assert_eq!(record.challenges_raised, ["x"]);
+}
+
+/// Further reading names topics, not the entry's words: a topic query is kept as given, nothing is prepended.
+#[test]
+fn topic_queries_need_not_use_the_entrys_words() {
+    let original = "maybe I'm not the same person who made that promise ten years ago";
+    let mut out = analyze_out("thought", QuoteOut::default());
+    out.domains = vec!["philosophy".into()];
+    out.keyword_queries = vec!["personal identity".into(), "Locke on personal identity".into()];
+    let issues = out.validate(&ctx_for(original));
+    assert_eq!(
+        out.keyword_queries,
+        ["personal identity", "Locke on personal identity"]
+    );
+    assert!(issues.iter().all(|i| !i.path.starts_with("keyword_queries")), "{issues:?}");
+}
+
+/// A to-do or trivial remark has nothing to read about: an empty list stays empty and is not an issue.
+#[test]
+fn a_trivial_note_may_have_no_queries() {
+    let mut out = analyze_out("thought", QuoteOut::default());
+    out.domains = vec!["personal".into()];
+    out.keyword_queries = Vec::new();
+    out.semantic_query = String::new();
+    let issues = out.validate(&ctx_for("buy milk and call the plumber"));
+    assert!(out.keyword_queries.is_empty() && out.semantic_query.is_empty());
+    assert!(issues.iter().all(|i| !i.fatal));
+    assert!(
+        issues
+            .iter()
+            .all(|i| !i.path.starts_with("keyword_queries") && i.path != "semantic_query"),
+        "{issues:?}"
+    );
+    let schema = analyze::Out::schema(&ValidationCtx::default());
+    let q = &schema["properties"]["keyword_queries"];
+    assert!(q.get("minItems").is_none_or(|m| m == 0), "{q}");
+    assert_eq!(q["maxItems"], 3);
+}
+
+/// The catalog prompt asks for further reading on the idea (metaphysics first), not evidence for the note.
+#[test]
+fn the_catalog_prompt_asks_for_further_reading() {
+    let sys = cb_prompts::catalog::CATALOG_SYSTEM;
+    for needle in ["further reading", "metaphysics", "personal identity", "Give []"] {
+        assert!(sys.contains(needle), "{needle}");
+    }
+    let p = cb_prompts::catalog::prefix("x", &[]);
+    assert!(p[2].content.contains(r#""keyword_queries":["personal identity""#), "{}", p[2].content);
 }

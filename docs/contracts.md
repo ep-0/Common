@@ -505,7 +505,7 @@ pub struct ContextReport { pub num_ctx: u32, pub system: u32, pub seed: u32, pub
     pub reserved: u32, pub folded_turns: u32 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct DialogueView { pub id: DialogueId, pub mode: DialogueMode, pub title: String, pub seed: Seed,
-    pub seed_preview: String, pub turns: Vec<Turn>, pub state: ModeStateView, pub context: ContextReport }
+    pub seed_text: String, pub turns: Vec<Turn>, pub state: ModeStateView, pub context: ContextReport }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DialogueSummary { pub id: DialogueId, pub mode: DialogueMode, pub title: String, pub turns: u32,
     pub updated_at: Timestamp }
@@ -833,7 +833,7 @@ entry, Georgia 17 px, 72-character measure, autosave 1500/10000 ms, dialogue pre
 
 Values chosen by scaffold where §4.3 is silent (a settings unit may propose different ones through a contract-change
 request): `allow_spawn` true, `suggestions_while_writing` true, `auto_enrich` true, spellcheck on with language
-"en_US", `cite_style` AuthorYear, smart punctuation and typewriter off, dialogue `default_mode` Open,
+"en_US", `cite_style` Chicago, smart punctuation and typewriter off, dialogue `default_mode` Open,
 `default_challenge` Firm, `use_book_default` true, `show_thinking` true, `restore_focus` true, theme Paper, `ui_scale`
 1.0, caret blink on, reduce motion off, `first_run_done` false, `consent_version` 0; Deep recommended profile
 (qwen3.6:35b-a3b, 8192, `draft_num_predict` 0, no `num_gpu`, Ollama's default thread count, keep_alive "10m");
@@ -1414,7 +1414,8 @@ pub trait CoreApi: Send + Sync + 'static {
     fn forget_recent(&self, doc: DocId) -> Pending<()>;
     fn save_doc(&self, doc: DocId, text: String, reason: SaveReason) -> Pending<SavedDoc>;
     fn save_doc_as(&self, doc: DocId, text: String, dest: PathBuf) -> Pending<SavedDoc>;
-    fn check_external_change(&self, doc: DocId) -> Pending<Option<String>>;
+    fn text_in_file(&self, doc: DocId) -> Pending<FileText>;
+    fn took_text(&self, doc: DocId, text: String, before: String) -> Pending<()>;
     fn record_insertion(&self, doc: DocId, payload: InsertPayload) -> Pending<()>;
     fn export_doc(&self, doc: DocId, text: String, fmt: ExportFormat, dest: PathBuf) -> Pending<()>;
     fn print_doc(&self, doc: DocId, text: String) -> Pending<PathBuf>;

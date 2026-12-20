@@ -27,6 +27,10 @@ use cb_types::CiteStyle;
 
 use crate::rich::{self, Rich};
 
+mod notes;
+
+pub use notes::{Source, Work, note, quote_text, same_work, works};
+
 /// One citable item (an entry or a cited source).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct BibItem {

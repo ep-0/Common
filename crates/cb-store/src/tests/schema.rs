@@ -612,6 +612,38 @@ async fn every_fixture_database_migrates_to_head() {
     assert_eq!(backups, 1);
 }
 
+/// The program's own error text used to be stored as the reply; what the model wrote stays where it is.
+#[test]
+fn migration_4_takes_error_text_out_of_the_conversation() {
+    let c = Connection::open_in_memory().expect("open");
+    for m in MIGRATIONS.iter().take(3) {
+        // Comparison keys and sort keys are filled in Rust; this test does not need them.
+        c.execute_batch(m.sql).expect("migrate");
+    }
+    c.execute_batch(
+        "INSERT INTO dialogues(id, mode, title, seed_kind, system_prompt, created_at, updated_at)
+           VALUES (x'01', 'open', 't', 'none', '', 'x', 'x');
+         INSERT INTO dialogue_turns(id, dialogue_id, n, role, content, sent_content, mode, status, created_at) VALUES
+           (x'11', x'01', 1, 'user', 'Ollama error: is what I typed', '', 'open', 'complete', 'x'),
+           (x'12', x'01', 2, 'assistant', 'Ollama error: Ollama did not answer in time', '', 'open', 'failed', 'x'),
+           (x'13', x'01', 3, 'assistant', 'Half a reply', '', 'open', 'failed', 'x');",
+    )
+    .expect("rows");
+    c.execute_batch(MIGRATIONS[3].sql).expect("migration 4");
+    let rows: Vec<(String, Option<String>)> = c
+        .prepare("SELECT content, problem FROM dialogue_turns ORDER BY n")
+        .and_then(|mut s| s.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect())
+        .expect("rows");
+    assert_eq!(
+        rows,
+        vec![
+            ("Ollama error: is what I typed".into(), None),
+            (String::new(), Some("The reply could not be finished.".into())),
+            ("Half a reply".into(), None),
+        ]
+    );
+}
+
 #[tokio::test]
 async fn backup_to_writes_a_consistent_copy() {
     let (s, dir) = store();

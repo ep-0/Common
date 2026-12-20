@@ -99,6 +99,7 @@ fn turn(n: u32, role: TurnRole, status: TurnStatus) -> Turn {
         status,
         model: None,
         metrics: None,
+        problem: None,
         created_at: Timestamp::now(),
     }
 }
@@ -146,6 +147,7 @@ async fn review_finish_turn_never_revives_a_superseded_turn() {
         "partial reply".into(),
         None,
         TurnStatus::Cancelled,
+        None,
         None,
     )
     .await

@@ -589,6 +589,22 @@ async fn transient_errors_retry_and_overflow_is_refused() {
     h.check();
 }
 
+/// What is sent while the installed models are still being listed goes to the model that is chosen then, not to the one
+/// in the settings, which may not be on this PC.
+#[tokio::test]
+async fn work_waits_until_the_models_are_chosen() {
+    let h = start(Setup::default()).await;
+    h.sched.wait_for_models();
+    let waiting = h.sched.submit(turn("dialogue"));
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    assert!(h.fake.requests().iter().all(|r| !is_generating_chat(r)), "{}", dump(&h));
+    let (p, pol) = r7_profiles();
+    h.sched.update_profiles(p, pol).await;
+    h.sched.models_chosen();
+    assert_eq!(waiting.finish().await.unwrap().model, F4B);
+    assert!(h.naming(P9B).is_empty());
+}
+
 /// A profile change unloads our copy before the new options are used, so the invariants hold per segment.
 #[tokio::test]
 async fn update_profiles_unloads_ours_before_switching() {
@@ -730,5 +746,45 @@ async fn critique_does_not_reserve_the_gpu() {
         .unwrap();
     // Only R2a's 2 s yield applies.
     assert!(first_chat(&h, "annotate").unwrap() < t_end + Duration::from_secs(5));
+    h.check();
+}
+
+/// Somebody who asks for a critical reading just after a reply does not wait for the two minutes after a conversation.
+#[tokio::test(start_paused = true)]
+async fn a_critical_reading_waits_for_a_moment_after_a_reply() {
+    let h = start(Setup::default()).await;
+    h.sched.submit(turn("dialogue")).finish().await.unwrap();
+    let t = Instant::now();
+    let critic = job(TaskKind::Critic, Priority::UserVisible, &[ModelRole::Primary], "critic");
+    h.sched.submit(critic).finish().await.unwrap();
+    assert!(t.elapsed() < Duration::from_secs(10), "it waited for a moment only");
+    h.check();
+}
+
+/// Notes are done by the Fast model on the graphics card, and one that somebody just wrote does not wait for the two
+/// minutes after a conversation. While the Primary is loaded for that conversation, the note uses it.
+#[tokio::test(start_paused = true)]
+async fn a_new_note_uses_one_model_and_swaps_none_during_a_conversation() {
+    let mut p = profiles();
+    p.fast = ModelProfile { lane: Lane::Gpu, num_gpu: None, ..p.fast };
+    let h = start(Setup {
+        profiles: p,
+        policy: LanePolicy { fast_on_gpu: true, ..policy() },
+        ..Setup::default()
+    })
+    .await;
+    let note = |key: &str| {
+        let mut j = job(TaskKind::Analyze, Priority::UserVisible, &[ModelRole::Fast, ModelRole::Primary], key);
+        j.owner = JobOwner::Entry(cb_types::EntryId::new());
+        j
+    };
+    let out = h.sched.submit(note("first")).finish().await.unwrap();
+    assert_eq!((out.model.as_str(), out.lane), (F4B, Lane::Gpu));
+
+    h.sched.submit(turn("dialogue")).finish().await.unwrap();
+    let t = Instant::now();
+    let out = h.sched.submit(note("second")).finish().await.unwrap();
+    assert_eq!((out.model.as_str(), out.lane), (P9B, Lane::Gpu));
+    assert!(t.elapsed() < Duration::from_secs(10), "it waited for a moment only");
     h.check();
 }

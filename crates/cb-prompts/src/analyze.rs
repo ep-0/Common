@@ -32,7 +32,7 @@ use crate::out::{EntityOut, QuoteOut};
 use crate::presets::sampling;
 use crate::schema;
 use crate::util::{
-    DASHES, clip, content_set, inline_block, lexicon_lang, one_line, unquoted_range,
+    DASHES, clip, inline_block, one_line, unquoted_range,
     without_double_quotes, word_count,
 };
 
@@ -244,7 +244,8 @@ pub struct Out {
     pub tags: Vec<String>,
     /// 1 or 2 of the `Domain` values.
     pub domains: Vec<String>,
-    /// 2 or 3; quotes and operators stripped, deduplicated by token set; the first uses only words of the entry.
+    /// 0 to 3 further-reading queries (topics, philosophers, works); quotes and operators stripped, deduplicated by
+    /// token set. Empty when the entry has no substantive idea to read about.
     pub keyword_queries: Vec<String>,
     /// One sentence, at most 240 characters.
     pub semantic_query: String,
@@ -276,8 +277,7 @@ impl Validate for Out {
         validate_entities(&mut self.entities, original, &mut issues);
         validate_tags(&mut self.tags, &ctx.blocked_tags, &mut issues);
         validate_domains(&mut self.domains, &mut issues);
-        let lang = lexicon_lang(&self.language, original);
-        validate_queries(&mut self.keyword_queries, original, lang, &mut issues);
+        validate_queries(&mut self.keyword_queries, &mut issues);
         validate_semantic_query(&mut self.semantic_query, &mut issues);
         issues
     }
@@ -508,12 +508,10 @@ pub struct QueriesPart {
 }
 
 impl Validate for QueriesPart {
-    /// The query language is guessed from the original (the language field travels in the kind part).
-    fn validate(&mut self, ctx: &ValidationCtx) -> Vec<ValidationIssue> {
-        let original = ctx.original.as_deref().unwrap_or("");
+    /// Queries are cleaned and deduplicated; an empty list (nothing to read about) is kept.
+    fn validate(&mut self, _ctx: &ValidationCtx) -> Vec<ValidationIssue> {
         let mut issues = Vec::new();
-        let lang = crate::util::guess_lang(original);
-        validate_queries(&mut self.keyword_queries, original, lang, &mut issues);
+        validate_queries(&mut self.keyword_queries, &mut issues);
         validate_semantic_query(&mut self.semantic_query, &mut issues);
         issues
     }
@@ -566,8 +564,8 @@ pub(crate) fn entity_schema() -> Value {
     ])
 }
 
-/// The one definition of each analyze property, shared by the full schema and the Split sub-schemas.
-fn property(name: &str) -> Value {
+/// The one definition of each analyze property, shared by the full schema, the Split sub-schemas and the note prompt.
+pub(crate) fn property(name: &str) -> Value {
     match name {
         "language" => schema::string_enum(&LANGUAGES),
         "kind" => schema::string_enum(&KINDS),
@@ -577,7 +575,7 @@ fn property(name: &str) -> Value {
         "tags" => schema::array(schema::string_max(MAX_TAG_CHARS), Some(1), MAX_TAGS),
         "domains" => schema::array(schema::string_enum(&DOMAINS), Some(1), MAX_DOMAINS),
         "keyword_queries" => {
-            schema::array(schema::string_max(MAX_QUERY_CHARS), Some(2), MAX_QUERIES)
+            schema::array(schema::string_max(MAX_QUERY_CHARS), None, MAX_QUERIES)
         }
         "semantic_query" => schema::string_max(MAX_SEMANTIC_CHARS),
         _ => schema::string(),
@@ -1241,12 +1239,7 @@ fn token_set(q: &str) -> BTreeSet<String> {
     q.split_whitespace().map(str::to_lowercase).collect()
 }
 
-fn validate_queries(
-    queries: &mut Vec<String>,
-    original: &str,
-    lang: &str,
-    issues: &mut Vec<ValidationIssue>,
-) {
+fn validate_queries(queries: &mut Vec<String>, issues: &mut Vec<ValidationIssue>) {
     let mut kept: Vec<String> = Vec::new();
     let mut sets: Vec<BTreeSet<String>> = Vec::new();
     for (i, raw) in queries.drain(..).enumerate() {
@@ -1274,27 +1267,7 @@ fn validate_queries(
         kept.push(q);
     }
 
-    // The first query uses only words of the entry (§8.4); otherwise a deterministic one is prepended.
-    let original_words = content_set(original, lang);
-    let first_ok = kept.first().is_some_and(|q| {
-        let words = content_set(q, lang);
-        !words.is_empty() && words.is_subset(&original_words)
-    });
-    if !first_ok {
-        let det = deterministic_query(original, lang);
-        if !det.is_empty() {
-            let set = token_set(&det);
-            if let Some(pos) = sets.iter().position(|s| *s == set) {
-                kept.remove(pos);
-                sets.remove(pos);
-            }
-            issues.push(ValidationIssue::non_fatal(
-                "keyword_queries[0]",
-                format!("the first query must use only words of the entry; added \"{det}\""),
-            ));
-            kept.insert(0, det);
-        }
-    }
+    // Queries are further-reading topics, not the entry's wording, and may be empty (nothing to read about).
     if kept.len() > MAX_QUERIES {
         issues.push(ValidationIssue::non_fatal(
             "keyword_queries",
@@ -1304,12 +1277,6 @@ fn validate_queries(
             ),
         ));
         kept.truncate(MAX_QUERIES);
-    }
-    if kept.is_empty() {
-        issues.push(ValidationIssue::non_fatal(
-            "keyword_queries",
-            "no usable query",
-        ));
     }
     *queries = kept;
 }
@@ -1354,9 +1321,6 @@ fn validate_semantic_query(query: &mut String, issues: &mut Vec<ValidationIssue>
             format!("longer than {MAX_SEMANTIC_CHARS} characters; shortened"),
         ));
         cleaned = clip(&cleaned, MAX_SEMANTIC_CHARS, false);
-    }
-    if cleaned.is_empty() {
-        issues.push(ValidationIssue::non_fatal("semantic_query", "empty"));
     }
     *query = cleaned;
 }
@@ -1404,14 +1368,10 @@ fn parse_source(source: &str) -> Option<StatedSource> {
     if line.is_empty() || line.contains("://") || line.starts_with("www.") {
         return None;
     }
-    let flat = match (line.find(" ("), line.ends_with(')')) {
-        (Some(i), true) => format!("{}, {}", &line[..i], &line[i + 2..line.len() - 1]),
-        _ => line.to_owned(),
-    };
-    let mut parts = flat.split(',').map(str::trim).filter(|p| !p.is_empty());
-    let author = parts.next()?.to_owned();
-    let work = parts.next().map(str::to_owned);
-    let rest: Vec<&str> = parts.collect();
+    let mut parts = cb_text::quotation::split_source(line).into_iter();
+    let author = parts.next()?;
+    let work = parts.next();
+    let rest: Vec<String> = parts.filter(|p| !cb_text::quotation::is_year(p)).collect();
     let locator = (!rest.is_empty()).then(|| rest.join(", "));
     Some(StatedSource {
         author,

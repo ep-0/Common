@@ -30,7 +30,8 @@ impl TokenEstimator {
     }
 
     /// Estimated tokens of a text of `chars` characters for `model`.
-    pub(crate) fn estimate_chars(&self, model: &str, chars: usize) -> u32 {
+    #[must_use]
+    pub fn estimate_chars(&self, model: &str, chars: usize) -> u32 {
         let ratio = self.ratio(model);
         let tokens = (chars as f64 / f64::from(ratio)).ceil();
         if tokens >= f64::from(u32::MAX) {

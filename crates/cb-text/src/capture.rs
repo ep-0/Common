@@ -255,7 +255,7 @@ fn first_closing(raw: &str, from: usize, c: char) -> Option<(usize, usize)> {
 
 /// Every properly closed quotation (marks included), scanning left to right; quotes inside a quotation are part of
 /// it. Linear: once a mark has no closing, its later openings are skipped without scanning.
-fn quote_regions(raw: &str) -> Vec<Range<usize>> {
+pub(crate) fn quote_regions(raw: &str) -> Vec<Range<usize>> {
     let mut out = Vec::new();
     let mut unclosed: Vec<char> = Vec::new();
     let mut pos = 0;
@@ -399,6 +399,14 @@ fn parse_dash_attribution(raw: &str, pos: usize, lenient: bool) -> Option<AttrPa
     let attr = trim_range_with(raw, start..end, |c| {
         c.is_whitespace() || matches!(c, '.' | ',' | ';' | ':')
     });
+    let (author, work, locator) = read_source(raw, attr, lenient)?;
+    Some((dash, author, work, locator))
+}
+
+type SourceParts = (Range<usize>, Option<Range<usize>>, Option<Range<usize>>);
+
+/// `Author[, Work][, locator]` or `Author (Work, locator)` at `attr`, when its first part can be a name.
+pub(crate) fn read_source(raw: &str, attr: Range<usize>, lenient: bool) -> Option<SourceParts> {
     let text = &raw[attr.clone()];
     if !text.starts_with(char::is_alphabetic) {
         return None;
@@ -433,7 +441,7 @@ fn parse_dash_attribution(raw: &str, pos: usize, lenient: bool) -> Option<AttrPa
         }
         [first, .., last] => (Some(first.clone()), Some(rest_parts[1].start..last.end)),
     };
-    Some((dash, author, work, locator))
+    Some((author, work, locator))
 }
 
 /// Splits `range` of `raw` at commas, trimming each part.
@@ -450,7 +458,7 @@ fn split_commas(raw: &str, range: Range<usize>) -> Vec<Range<usize>> {
     out
 }
 
-fn trim_range(raw: &str, r: Range<usize>) -> Range<usize> {
+pub(crate) fn trim_range(raw: &str, r: Range<usize>) -> Range<usize> {
     trim_range_with(raw, r, char::is_whitespace)
 }
 
@@ -684,7 +692,7 @@ fn opens_tag(prev: char) -> bool {
 }
 
 /// Every `#tag`: its span (from `#` to the end of the tag) and its name, NFC-normalized and lowercased.
-fn find_tags(raw: &str) -> Vec<(Range<usize>, String)> {
+pub(crate) fn find_tags(raw: &str) -> Vec<(Range<usize>, String)> {
     let mut out = Vec::new();
     for (i, c) in raw.char_indices() {
         if c != '#' || !prev_char(raw, i).is_none_or(opens_tag) {
@@ -751,7 +759,7 @@ pub fn heuristic_kind(text: &str) -> EntryKind {
     }
 }
 
-fn word_count(s: &str) -> usize {
+pub(crate) fn word_count(s: &str) -> usize {
     s.split_whitespace()
         .filter(|w| w.chars().any(char::is_alphanumeric))
         .count()

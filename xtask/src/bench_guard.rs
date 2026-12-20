@@ -1093,7 +1093,7 @@ mod tests { fn t() { cx.subscribe(i, |_, _, _: &InputEditsEvent, _| i.value()); 
                     "crates/cb-core/src/lib.rs",
                     "fn f(e: &InputEditsEvent) { s.value(); }",
                 ),
-                ("app/common-book/src/main.rs", "fn main() {}"),
+                ("app/common/src/main.rs", "fn main() {}"),
             ],
         );
         let f = input_edits_guard(&t.0).unwrap();

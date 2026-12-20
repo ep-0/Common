@@ -348,7 +348,7 @@ mod tests {
             http: reqwest::Client::new(),
             endpoints: unreachable_endpoints(),
             keys: Secrets::default(),
-            user_agent: "CommonBook/test".into(),
+            user_agent: "Common/test".into(),
         };
         let q = SourceQuery {
             text: "stoicism virtue".into(),

@@ -37,7 +37,7 @@ pub struct InsightOut {
     pub kind: String,
     /// Numbers of the dialogue turns the insight comes from (at most 6; each must fall inside the dialogue).
     pub turns: Vec<u32>,
-    /// An exact excerpt (at most 40 words) of an AUTHOR turn, or `""` if it came from the assistant.
+    /// An exact excerpt (at most 60 words) of an AUTHOR turn, or `""` if no turn says it.
     pub user_words: String,
 }
 
@@ -46,10 +46,8 @@ pub struct InsightOut {
 pub struct CommentOut {
     /// The exact words of the passage the comment is about (at most 25 words); aligned to the passage or dropped.
     pub quote: String,
-    /// `thesis|evidence|logic|structure|counterargument|clarity|concision|style` (schema enum).
+    /// `premise|ambiguity|inference|counterexample|support` (schema enum).
     pub issue: String,
-    /// One or two sentences explaining the issue.
+    /// The question or the objection, in one or two sentences.
     pub comment: String,
-    /// A direction for fixing it, not a rewrite.
-    pub suggestion: String,
 }

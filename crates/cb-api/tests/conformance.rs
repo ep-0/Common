@@ -36,7 +36,7 @@ fn question() -> UserQuestion {
     }
 }
 
-const CASES: [&str; 27] = [
+const CASES: [&str; 33] = [
     "capture_idempotent_by_id",
     "cite_key_stable",
     "format_insert_every_format",
@@ -51,6 +51,8 @@ const CASES: [&str; 27] = [
     "record_insertion_houses",
     "merge_keeps_alias",
     "library_rename_move_trash_keep_docid",
+    "folders_never_share_a_name",
+    "folders_take_their_essays_along",
     "save_doc_as_moves_docid",
     "recent_docs_order",
     "recovery_discard",
@@ -64,6 +66,10 @@ const CASES: [&str; 27] = [
     "retry_unknown_job_fails",
     "dialogue_busy_while_streaming",
     "answer_question_resumes_waiting_job",
+    "lessons_are_updated_and_put_back",
+    "lessons_removed_leave_what_was_made",
+    "an_idea_begins_with_its_question",
+    "an_essay_begins_from_a_chapter",
 ];
 
 #[test]

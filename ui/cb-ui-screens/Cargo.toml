@@ -15,6 +15,7 @@ fake = ["cb-api/fake"]
 
 [dependencies]
 cb-api = { workspace = true }
+cb-text = { workspace = true }
 cb-types = { workspace = true }
 cb-richtext = { workspace = true }
 cb-ui-richtext = { workspace = true }
@@ -24,3 +25,4 @@ gpui-kit = { workspace = true }
 [dev-dependencies]
 cb-api = { workspace = true, features = ["fake"] }
 gpui-kit = { workspace = true, features = ["test-support"] }
+serde_json = { workspace = true }

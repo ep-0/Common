@@ -1,5 +1,5 @@
-//! `cargo xtask dist` (DESIGN §3.1): `cargo build --release --locked -p common-book`, then stage the exe as
-//! `dist\CommonBook\CommonBook.exe` (one self-contained file: themes, dictionaries and icons are embedded).
+//! `cargo xtask dist` (DESIGN §3.1): `cargo build --release --locked -p common`, then stage the exe as
+//! `dist\Common\Common.exe` (one self-contained file: themes, dictionaries and icons are embedded).
 //! The app package arrives with the UI redesign; until then `dist` reports that it does not exist.
 
 use std::path::{Path, PathBuf};
@@ -9,13 +9,13 @@ use anyhow::{Context, bail};
 use crate::metadata::{Metadata, Package};
 
 /// The app package.
-pub const APP_PACKAGE: &str = "common-book";
+pub const APP_PACKAGE: &str = "common";
 /// The staged file name.
-pub const EXE_NAME: &str = "CommonBook.exe";
+pub const EXE_NAME: &str = "Common.exe";
 /// The staging folder, relative to the workspace root.
-pub const DIST_DIR: &str = "dist/CommonBook";
+pub const DIST_DIR: &str = "dist/Common";
 
-/// The staged exe, `<root>\dist\CommonBook\CommonBook.exe`.
+/// The staged exe, `<root>\dist\Common\Common.exe`.
 pub fn staged_exe(root: &Path) -> PathBuf {
     root.join(DIST_DIR).join(EXE_NAME)
 }
@@ -51,7 +51,7 @@ fn built_exe(meta: &Metadata, root: &Path, bin: &str) -> PathBuf {
         .join(format!("{bin}{}", std::env::consts::EXE_SUFFIX))
 }
 
-/// Copies `exe` to `<dist_dir>\CommonBook.exe`, creating the folder; returns the staged path.
+/// Copies `exe` to `<dist_dir>\Common.exe`, creating the folder; returns the staged path.
 fn stage(exe: &Path, dist_dir: &Path) -> anyhow::Result<PathBuf> {
     std::fs::create_dir_all(dist_dir)
         .with_context(|| format!("creating {}", dist_dir.display()))?;
@@ -108,7 +108,7 @@ mod tests {
         Package {
             name: APP_PACKAGE.to_string(),
             id: "app".into(),
-            manifest_path: PathBuf::from("/w/app/common-book/Cargo.toml"),
+            manifest_path: PathBuf::from("/w/app/common/Cargo.toml"),
             dependencies: vec![],
             features: Default::default(),
             targets: bins
@@ -116,7 +116,7 @@ mod tests {
                 .map(|b| Target {
                     name: b.to_string(),
                     kind: vec!["bin".to_string()],
-                    src_path: PathBuf::from(format!("/w/app/common-book/src/bin/{b}.rs")),
+                    src_path: PathBuf::from(format!("/w/app/common/src/bin/{b}.rs")),
                 })
                 .collect(),
         }
@@ -124,11 +124,11 @@ mod tests {
 
     #[test]
     fn picks_the_app_binary() {
-        assert_eq!(app_bin(&app(&["common-book"])).unwrap(), "common-book");
-        assert_eq!(app_bin(&app(&["CommonBook"])).unwrap(), "CommonBook");
+        assert_eq!(app_bin(&app(&["common"])).unwrap(), "common");
+        assert_eq!(app_bin(&app(&["Common"])).unwrap(), "Common");
         assert_eq!(
-            app_bin(&app(&["helper", "common-book"])).unwrap(),
-            "common-book"
+            app_bin(&app(&["helper", "common"])).unwrap(),
+            "common"
         );
         assert!(app_bin(&app(&[])).is_err());
         assert!(app_bin(&app(&["a", "b"])).is_err());
@@ -136,8 +136,8 @@ mod tests {
 
     #[test]
     fn stages_the_exe_idempotently() {
-        let t = TempTree::new("dist", &[("target/release/common-book.exe", "v1")]);
-        let exe = t.0.join("target/release/common-book.exe");
+        let t = TempTree::new("dist", &[("target/release/common.exe", "v1")]);
+        let exe = t.0.join("target/release/common.exe");
         let dist = t.0.join(DIST_DIR);
         let staged = stage(&exe, &dist).unwrap();
         assert_eq!(staged, staged_exe(&t.0));
@@ -156,12 +156,12 @@ mod tests {
             workspace_root: PathBuf::from("/w"),
             target_directory: Some(PathBuf::from("/w/target/p1")),
         };
-        let exe = built_exe(&meta, Path::new("/w"), "common-book");
+        let exe = built_exe(&meta, Path::new("/w"), "common");
         if std::env::var_os("CARGO_BUILD_TARGET").is_none() {
             assert_eq!(
                 exe,
                 PathBuf::from(format!(
-                    "/w/target/p1/release/common-book{}",
+                    "/w/target/p1/release/common{}",
                     std::env::consts::EXE_SUFFIX
                 ))
             );

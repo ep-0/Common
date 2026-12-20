@@ -16,7 +16,7 @@ use cb_types::{
 const MAX_SYSTEM_CHARS: usize = 2_400;
 const MAX_CATALOG_PREFIX_CHARS: usize = 4_800;
 /// `COMMON_RULES` + a mode's system text (the part of a dialogue's system message the app owns).
-const MAX_DIALOGUE_SYSTEM_CHARS: usize = 1_600;
+const MAX_DIALOGUE_SYSTEM_CHARS: usize = 2_400;
 
 fn input<'a>(
     note: &'a str,
@@ -253,5 +253,19 @@ fn system_prompts_stay_within_budget() {
     for mode in DialogueMode::ALL {
         let n = COMMON_RULES.chars().count() + dialogue::spec(mode).system.chars().count();
         assert!(n <= MAX_DIALOGUE_SYSTEM_CHARS, "{mode:?}: {n} characters");
+    }
+}
+
+/// A dialogue about a lesson says more about whose words are whose, and still leaves its room to what was said.
+#[test]
+fn the_rules_for_reading_together_stay_short() {
+    let seed = "David Hume, A Treatise of Human Nature";
+    for mode in DialogueMode::ALL {
+        let system = dialogue::system_message(dialogue::spec(mode), dialogue::LESSON_SEED, seed, None);
+        assert!(system.contains(dialogue::READING_RULES), "{mode:?}");
+        let n = system.chars().count() - seed.len();
+        assert!(n <= 3_400, "{mode:?}: {n} characters");
+        let other = dialogue::system_message(dialogue::spec(mode), "selection", seed, None);
+        assert!(!other.contains(dialogue::READING_RULES));
     }
 }

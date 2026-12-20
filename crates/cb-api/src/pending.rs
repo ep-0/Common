@@ -55,6 +55,11 @@ impl<T> Resolver<T> {
     pub fn is_canceled(&self) -> bool {
         self.tx.is_canceled()
     }
+
+    /// Completes once the paired [`Pending`] was dropped, for work that should end when nobody waits for it.
+    pub async fn canceled(&mut self) {
+        self.tx.cancellation().await;
+    }
 }
 
 impl<T> Future for Pending<T> {

@@ -17,7 +17,7 @@ pub struct ModeState {
     pub user_turns_in_phase: u32,
     /// Number of completed user turns in the dialogue.
     pub turn: u32,
-    /// Move ids in the order used (the planner skips the last two).
+    /// Move ids in the order used.
     pub moves_used: Vec<String>,
     /// Label and map lines parsed from replies ("Thesis", "Claim", ...), shown in the state card.
     pub card: BTreeMap<String, String>,

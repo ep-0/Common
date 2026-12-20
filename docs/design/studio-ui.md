@@ -736,7 +736,9 @@ Every chord has exactly one meaning per context, and contexts that can be active
 | | `Ctrl+\` / `Ctrl+Shift+\` | Show/hide sidebar / right panel (inspector, detail, context) |
 | | `Ctrl+N`, `Ctrl+O`, `Ctrl+S`, `Ctrl+Shift+S`, `Ctrl+W` | New essay, open essay, save, save as, close tab |
 | | `Ctrl+Shift+T`, `Ctrl+Tab`, `Ctrl+Shift+Tab` | Reopen closed tab, next tab, previous tab |
-| | `F6` / `Shift+F6` | Move focus to the next / previous region: title strip → sidebar → page header → toolbar (essays) → main area → right panel → status bar |
+| | `Ctrl+Alt+Right` / `Ctrl+Alt+Left` | Show the page in front on the right / left side, beside the others (side-by-side.md) |
+| | `F6` | With two pages side by side: to the other one |
+| | `F6` / `Shift+F6` (P1, with one page) | Move focus to the next / previous region: title strip → sidebar → page header → toolbar (essays) → main area → right panel → status bar |
 | | `Ctrl+=`, `Ctrl+-`, `Ctrl+0` | Zoom the active tab: page zoom in essays, transcript text size in dialogues (90–150%) |
 | | `Ctrl+Shift+Enter`, `F11` | Focus mode, full screen |
 | | `Ctrl+Shift+R` (P1) | Inbox review |

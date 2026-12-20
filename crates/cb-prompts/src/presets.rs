@@ -65,7 +65,8 @@ pub fn sampling(task: TaskKind, family: ModelFamily, think: bool) -> Sampling {
         TaskKind::SeedBrief => base(0.2, 600),
         TaskKind::ClusterLabel => base(0.2, 24),
         TaskKind::DialogueTurn | TaskKind::DialoguePrefill => {
-            let mut s = base(0.7, 600);
+            // As much as the context budget keeps free for a reply.
+            let mut s = base(0.7, 1200);
             if other {
                 s.repeat_penalty = 1.1;
             } else {
@@ -163,7 +164,7 @@ mod tests {
         let turn = sampling(TaskKind::DialogueTurn, f, false);
         assert!(approx(turn.temperature, 0.7) && approx(turn.top_p, 0.8));
         assert!(approx(turn.presence_penalty, 1.0));
-        assert_eq!((turn.top_k, turn.num_predict), (20, 600));
+        assert_eq!((turn.top_k, turn.num_predict), (20, 1200));
 
         let deep = sampling(TaskKind::DialogueTurn, f, true);
         assert!(approx(deep.temperature, 1.0) && approx(deep.top_p, 0.95));

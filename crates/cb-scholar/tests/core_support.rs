@@ -114,7 +114,7 @@ pub fn config(fake: &FakeScholar) -> ScholarConfig {
     ScholarConfig::from_settings(
         &NetworkSettings::default(),
         Secrets::default(),
-        "CommonBook/0.0 (+https://example.invalid; desktop app; tests)".into(),
+        "Common/0.0 (+https://example.invalid; desktop app; tests)".into(),
         endpoints(fake),
     )
 }

@@ -146,8 +146,8 @@ mod tests {
     #[test]
     fn command_lines_quote_spaces() {
         assert_eq!(
-            command_line("cargo", &["build", "-p", "common-book", "C:\\Common Book"]),
-            "cargo build -p common-book \"C:\\Common Book\""
+            command_line("cargo", &["build", "-p", "common", "C:\\Common Book"]),
+            "cargo build -p common \"C:\\Common Book\""
         );
     }
 
