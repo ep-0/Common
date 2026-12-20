@@ -171,6 +171,9 @@ fn main() {
         _ => None,
     };
 
+    // The words read in the pictures of scanned books, for the next time such a book is opened.
+    cb_ui_screens::reader::keep_read_pages_in(dirs.cache.join("read pages"));
+
     gpui_kit::application()
         .with_assets(cb_ui_screens::ScreenAssets)
         .run(move |cx| {

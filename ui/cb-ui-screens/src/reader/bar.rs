@@ -36,6 +36,8 @@ pub(super) struct Finding {
     at: Option<usize>,
     /// Nothing is in the whole book.
     nothing: bool,
+    /// The whole book was searched.
+    over: bool,
     search: Option<Search>,
     _sub: Subscription,
 }
@@ -85,7 +87,7 @@ impl ReaderScreen {
                 InputEvent::PressEnter { shift, .. } => this.next_found(!*shift, cx),
                 _ => {}
             });
-            self.finding = Some(Finding { input, hits: Vec::new(), at: None, nothing: false, search: None, _sub: sub });
+            self.finding = Some(Finding { input, hits: Vec::new(), at: None, nothing: false, over: false, search: None, _sub: sub });
         }
         if let Some(f) = &self.finding {
             let input = f.input.clone();
@@ -97,7 +99,7 @@ impl ReaderScreen {
     fn search(&mut self, cx: &mut Context<Self>) {
         let Some(f) = &mut self.finding else { return };
         let words = f.input.read(cx).value().trim().to_string();
-        (f.hits, f.at, f.nothing, f.search) = (Vec::new(), None, false, None);
+        (f.hits, f.at, f.nothing, f.over, f.search) = (Vec::new(), None, false, false, None);
         cx.notify();
         let Some(book) = self.open.as_ref().map(|o| o.book.clone()).filter(|_| !words.is_empty()) else { return };
         let stop = Arc::new(AtomicBool::new(false));
@@ -140,6 +142,7 @@ impl ReaderScreen {
         let here = self.place().0;
         let Some(f) = &mut self.finding else { return };
         f.hits.extend(hits);
+        f.over |= over;
         f.nothing = over && f.hits.is_empty();
         if f.at.is_none() {
             let next = f.hits.iter().position(|(page, _)| *page >= here);
@@ -147,6 +150,29 @@ impl ReaderScreen {
                 f.at = Some(ix);
                 self.show_found(cx);
             }
+        }
+        cx.notify();
+    }
+
+    /// A page's words came after the whole book was searched (they were read in its picture): what is on it is found too.
+    pub(super) fn search_page(&mut self, page: usize, cx: &mut Context<Self>) {
+        let Some(book) = self.open.as_ref().map(|o| o.book.clone()) else { return };
+        let Some(f) = self.finding.as_mut().filter(|f| f.over && !f.hits.iter().any(|(p, _)| *p == page)) else { return };
+        let found = cb_pdf::find_on(&book, f.input.read(cx).value().trim(), page);
+        if found.is_empty() {
+            return;
+        }
+        let at = f.hits.partition_point(|(p, _)| *p < page);
+        let many = found.len();
+        f.hits.splice(at..at, found.into_iter().map(|r| (page, r)));
+        f.nothing = false;
+        f.at = match f.at {
+            Some(shown) if shown >= at => Some(shown + many),
+            Some(shown) => Some(shown),
+            None => Some(at),
+        };
+        if f.at == Some(at) {
+            self.show_found(cx);
         }
         cx.notify();
     }

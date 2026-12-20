@@ -238,3 +238,86 @@ mod tests {
         assert!(book.text(0).text.trim().is_empty());
     }
 }
+
+/// The same book as it comes from a scanner: each page only a picture (drawn here at 300 dots to the inch, in shades of
+/// grey, compressed), without its words. Its pages are numbered from 214 too, and it has its title and author.
+pub fn scanned() -> Vec<u8> {
+    use std::io::Write as _;
+    let Ok(book) = crate::Book::from_bytes(metaphysics()) else { return Vec::new() };
+    let pictures = (0..book.pages()).map(|page| {
+        let drawn = book.draw(page, 300. / 72.);
+        // Grey from the green, which is as good as any on a page of black and white.
+        let grey: Vec<u8> = drawn.bgra.chunks_exact(4).map(|p| p[1]).collect();
+        let mut packed = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+        let packed = packed.write_all(&grey).and_then(|()| packed.finish()).unwrap_or_default();
+        (drawn.width, drawn.height, packed)
+    });
+    let mut objects: Vec<Vec<u8>> = vec![
+        b"<< /Type /Catalog /Pages 2 0 R /PageLabels << /Nums [0 << /S /D /St 214 >>] >> >>".to_vec(),
+        Vec::new(),
+        b"<< /Title (Metaphysics) /Author (Aristotle) >>".to_vec(),
+    ];
+    let mut kids = String::new();
+    for (width, height, packed) in pictures {
+        let at = objects.len() + 1;
+        kids.push_str(&format!("{at} 0 R "));
+        objects.push(
+            format!(
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {} {}] /Contents {} 0 R /Resources << /XObject << /Im0 {} 0 R >> >> >>",
+                SIZE.0,
+                SIZE.1,
+                at + 1,
+                at + 2
+            )
+            .into_bytes(),
+        );
+        let draw = format!("q {} 0 0 {} 0 0 cm /Im0 Do Q", SIZE.0, SIZE.1);
+        objects.push(format!("<< /Length {} >>\nstream\n{draw}\nendstream", draw.len()).into_bytes());
+        let mut image = format!(
+            "<< /Type /XObject /Subtype /Image /Width {width} /Height {height} /ColorSpace /DeviceGray /BitsPerComponent 8 \
+             /Filter /FlateDecode /Length {} >>\nstream\n",
+            packed.len()
+        )
+        .into_bytes();
+        image.extend(packed);
+        image.extend(b"\nendstream");
+        objects.push(image);
+    }
+    let pages = objects.len().saturating_sub(3) / 3;
+    objects[1] = format!("<< /Type /Pages /Kids [{kids}] /Count {pages} >>").into_bytes();
+    let mut out = b"%PDF-1.7\n".to_vec();
+    let mut places = Vec::new();
+    for (i, object) in objects.iter().enumerate() {
+        places.push(out.len());
+        out.extend(format!("{} 0 obj\n", i + 1).into_bytes());
+        out.extend(object);
+        out.extend(b"\nendobj\n");
+    }
+    let start = out.len();
+    out.extend(format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1).into_bytes());
+    for place in places {
+        out.extend(format!("{place:010} 00000 n \n").into_bytes());
+    }
+    let size = objects.len() + 1;
+    out.extend(format!("trailer\n<< /Size {size} /Root 1 0 R /Info 3 0 R >>\nstartxref\n{start}\n%%EOF\n").into_bytes());
+    out
+}
+
+#[cfg(test)]
+mod scanned_tests {
+    use crate::Book;
+
+    #[test]
+    fn the_scanned_book_is_pictures_of_its_pages() {
+        let book = Book::from_bytes(super::scanned()).expect("it opens");
+        assert_eq!((book.pages(), book.label(0), book.size(0)), (3, "214".to_owned(), (420., 595.)));
+        assert!(book.text(0).text.trim().is_empty(), "it has no words");
+        // Something dark stands where the first line is drawn, and nothing at the foot of the page.
+        let drawn = book.draw(0, 1.);
+        let dark = |x0: usize, y0: usize, x1: usize, y1: usize| {
+            (y0..y1).any(|y| (x0..x1).any(|x| drawn.bgra[(y * drawn.width as usize + x) * 4 + 1] < 128))
+        };
+        assert!(dark(50, 60, 250, 72));
+        assert!(!dark(50, 500, 370, 590));
+    }
+}

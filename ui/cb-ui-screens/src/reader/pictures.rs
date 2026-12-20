@@ -60,6 +60,7 @@ fn picture(drawn: Drawn, scale: u32) -> Option<Picture> {
 impl ReaderScreen {
     /// Begins the next picture that is missing, or not of the right size, unless one is being drawn.
     pub(super) fn draw(&mut self, in_sight: Range<usize>, near: Range<usize>, window: &Window, cx: &mut Context<Self>) {
+        self.read_pictures(in_sight.clone(), near.clone(), window, cx);
         let Some(open) = self.open.as_ref().filter(|_| !self.pictures.under_way) else { return };
         let (k, screen) = (self.laid.k, window.scale_factor());
         let scale_of = |page: usize| {

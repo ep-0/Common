@@ -178,7 +178,7 @@ impl ReaderScreen {
         let Some((page, ..)) = self.on_paper(at) else { return };
         if !self.said_picture && self.text_of(page).chars.is_empty() {
             self.said_picture = true;
-            set_status(window, cx, "This page is a picture; its words can't be selected.");
+            set_status(window, cx, self.why_no_words(page));
         }
     }
 
