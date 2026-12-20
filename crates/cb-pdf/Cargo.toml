@@ -16,3 +16,5 @@ hayro = { workspace = true }
 hayro-interpret = { workspace = true }
 hayro-syntax = { workspace = true }
 unicode-normalization = { workspace = true }
+# Only for the made scanned book (`made::scanned`): its pictures are compressed as PDFs compress them.
+flate2 = { workspace = true }

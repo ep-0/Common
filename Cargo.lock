@@ -1202,6 +1202,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "cb-ocr"
+version = "0.1.0"
+dependencies = [
+ "cb-pdf",
+ "windows 0.62.2",
+]
+
+[[package]]
 name = "cb-ollama"
 version = "0.1.0"
 dependencies = [
@@ -1242,6 +1250,7 @@ dependencies = [
 name = "cb-pdf"
 version = "0.1.0"
 dependencies = [
+ "flate2",
  "hayro",
  "hayro-interpret",
  "hayro-syntax",
@@ -1443,6 +1452,7 @@ name = "cb-ui-screens"
 version = "0.1.0"
 dependencies = [
  "cb-api",
+ "cb-ocr",
  "cb-pdf",
  "cb-richtext",
  "cb-text",

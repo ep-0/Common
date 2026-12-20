@@ -5,6 +5,7 @@
 mod bar;
 mod pages;
 mod pictures;
+mod recognised;
 mod words;
 
 use std::collections::HashMap;
@@ -28,6 +29,8 @@ use gpui_kit::{
 use self::bar::{Finding, GoTo, Naming};
 use self::pages::Laid;
 use self::pictures::Pictures;
+pub use self::recognised::keep_read_pages_in;
+use self::recognised::Reading;
 use crate::{page_width, set_status, with_workspace};
 
 actions!(
@@ -152,6 +155,8 @@ pub struct ReaderScreen {
     texts: HashMap<usize, Arc<PageText>>,
     reading_texts: bool,
     pictures: Pictures,
+    /// The words of pages that are only pictures (`recognised.rs`).
+    reading: Reading,
     /// From where the mouse was pressed to where it is.
     pub selected: Option<(Spot, Spot)>,
     selecting: bool,
@@ -208,6 +213,7 @@ impl ReaderScreen {
             texts: HashMap::new(),
             reading_texts: false,
             pictures: Pictures::default(),
+            reading: Reading::default(),
             selected: None,
             selecting: false,
             marks: Vec::new(),

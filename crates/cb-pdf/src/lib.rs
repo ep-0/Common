@@ -7,12 +7,13 @@
 
 mod about;
 mod find;
+mod given;
 mod glyphs;
 pub mod made;
 mod reading;
 mod words;
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::panic::AssertUnwindSafe;
 use std::path::Path;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, mpsc};
@@ -24,6 +25,7 @@ use hayro_interpret::InterpreterSettings;
 use hayro_syntax::{DecryptionError, LoadPdfError, Pdf};
 
 pub use find::find;
+pub use given::GivenWord;
 pub use words::{CharBox, PageText};
 
 /// Larger files are not read: the whole file is held in memory.
@@ -75,6 +77,8 @@ struct Inner {
     searched: Vec<OnceLock<Arc<str>>>,
     /// Pages that took too long to draw: they are not tried again.
     slow: Mutex<HashSet<usize>>,
+    /// Words of pages that have none of their own, given from elsewhere (`given.rs`).
+    given: Mutex<HashMap<usize, PageText>>,
 }
 
 /// A page's picture.
@@ -121,7 +125,8 @@ impl Book {
             None => return Err(PdfError::Damaged("reading it failed".to_owned())),
         };
         let searched = (0..about.sizes.len()).map(|_| OnceLock::new()).collect();
-        Ok(Book { inner: Arc::new(Inner { pdf, about, searched, slow: Mutex::new(HashSet::new()) }) })
+        let (slow, given) = (Mutex::new(HashSet::new()), Mutex::new(HashMap::new()));
+        Ok(Book { inner: Arc::new(Inner { pdf, about, searched, slow, given }) })
     }
 
     /// How many pages there are: at least one.
@@ -196,10 +201,13 @@ impl Book {
         }
     }
 
-    /// Its text in reading order. Empty for a scanned page without text.
+    /// Its text in reading order. Empty for a scanned page without text, unless it was given words.
     pub fn text(&self, page: usize) -> PageText {
         if page >= self.pages() {
             return PageText::default();
+        }
+        if let Some(given) = self.given_text(page) {
+            return given;
         }
         let pdf = self.inner.pdf.clone();
         apart(TELLING * 2, move || {
@@ -210,6 +218,9 @@ impl Book {
 
     /// The text alone, kept for the next search.
     fn searched(&self, page: usize) -> Arc<str> {
+        if let Some(given) = self.given_text(page) {
+            return given.text.into();
+        }
         match self.inner.searched.get(page) {
             Some(kept) => kept.get_or_init(|| self.text(page).text.into()).clone(),
             None => "".into(),
