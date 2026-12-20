@@ -8,7 +8,7 @@ use super::ReaderScreen;
 /// What is asked to be shown, until the pages are there.
 pub(super) struct Quoted {
     /// The words of the quotation as they stand in the essay.
-    words: String,
+    pub(super) words: String,
     /// The page as printed, from the footnote, for when no mark has the words.
     label: Option<String>,
 }
@@ -49,6 +49,12 @@ impl ReaderScreen {
 
     /// Shows what was asked, once the pages and the marks are there.
     pub(super) fn show_quoted_now(&mut self, cx: &mut Context<Self>) {
+        if self.epub.is_some() {
+            if let Some(asked) = self.quoted.take() {
+                self.show_quoted_epub(&asked.words, cx);
+            }
+            return;
+        }
         let Some(open) = &self.open else { return };
         let Some(asked) = self.quoted.take() else { return };
         let found = quoted_from(&self.marks, &asked.words).map(|m| (m.page as usize, m.start as usize));

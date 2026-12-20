@@ -109,5 +109,5 @@ fn books_dropped_on_the_window_open() {
     h.settle("the book's tab", |cx| ws.read(cx).active_screen().is_some_and(|s| matches!(s, Screen::Reading { .. })));
 
     h.with(&ws, |ws, window, cx| ws.dropped(&[other], window, cx));
-    h.settle("the quiet line", |cx| ws.read(cx).status_left.as_ref() == "Only books (PDF files) can be opened here");
+    h.settle("the quiet line", |cx| ws.read(cx).status_left.as_ref() == "Only books (PDF and EPUB files) can be opened here");
 }

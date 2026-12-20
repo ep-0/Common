@@ -23,7 +23,7 @@ use gpui_kit::{
     ParentElement as _, Role, StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, div,
 };
 
-use super::words::{escaped, quotation};
+use super::words::{escaped, quotation, quotation_cited};
 use super::{
     CONTEXT, CopyWords, FindInBook, FitWidth, LeaveBar, MarkWords, NameTheBook, Problem, QuoteInEssay, ReaderScreen,
     SETTLED, ZoomIn, ZoomOut,
@@ -222,6 +222,12 @@ impl ReaderScreen {
             _subs: vec![look, moved],
         });
         self.underline_marks(cx);
+        // Opened to show where a quotation in the essay was taken from: there, not where one left off.
+        if let Some(asked) = self.quoted.take()
+            && self.show_quoted_epub(&asked.words, cx)
+        {
+            return;
+        }
         let top = self.epub.as_ref().map(|e| e.starts[chapter] as f32 + place.max(0.)).unwrap_or_default();
         let first = self.epub.as_ref().map(|e| e.starts[chapter]).unwrap_or_default();
         let blocks = &view.read(cx).editor.doc.blocks;
@@ -247,6 +253,25 @@ impl ReaderScreen {
     /// The lines of the contents.
     pub fn epub_contents(&self) -> Vec<String> {
         self.epub.as_ref().map(|e| e.book.contents.iter().map(|l| l.name.clone()).collect()).unwrap_or_default()
+    }
+
+    /// Chooses the marked words a quotation in the essay was taken from, and brings them into the window. False when
+    /// no mark of the book has its words.
+    pub(super) fn show_quoted_epub(&mut self, words: &str, cx: &mut Context<Self>) -> bool {
+        let Some(e) = &self.epub else { return false };
+        let Some(mark) = super::back::quoted_from(&self.marks, words) else { return false };
+        if mark.page as usize >= e.starts.len() {
+            return false;
+        }
+        let parts = e.in_paragraphs(mark.page as usize, mark.start as usize..mark.end as usize, cx);
+        let (Some(first), Some(last)) = (parts.first(), parts.last()) else { return false };
+        let (anchor, head) = (Position { block: first.0, offset: first.1.start }, Position { block: last.0, offset: last.1.end });
+        e.view.update(cx, |v, cx| {
+            v.editor.set_selection(Selection { anchor, head });
+            v.shared.borrow_mut().autoscroll = true;
+            cx.notify();
+        });
+        true
     }
 
     /// Shows the part of the book a line of the contents goes to.
@@ -332,19 +357,32 @@ impl ReaderScreen {
         Some(Passage { words, place: place?, parts })
     }
 
-    /// Puts the words in the essay used last, at its caret, and marks them in the book.
+    /// Puts the words in the essay used last, at its caret, and marks them in the book. The footnote cites the book as
+    /// a work, in the citation style chosen, at its chapter or section, as a PDF's quotation does at its page.
     pub(super) fn quote_epub(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (Some(passage), Some(row)) = (self.epub_passage(cx), self.row.clone()) else { return };
         let Some(essay) = last_essay(cx) else { return set_status(window, cx, "Open an essay first") };
-        let text = quotation(&passage.words, &source_of(&row, &passage.place));
-        let title = essay.read(cx).title();
-        essay.update(cx, |e, cx| {
-            e.uncover_text(cx);
-            e.editor.update(cx, |v, cx| v.insert_at_caret(&text, window, cx));
-        });
+        let before = essay.read(cx).editor.read(cx).labels_before_caret();
+        let cited = cb_ui_kit::core(cx).cite_book(row.id, passage.place.clone(), before);
         self.mark_epub(&passage, window, cx);
-        set_status(window, cx, format!("Quoted in {title}"));
         cx.notify();
+        cx.spawn_in(window, async move |_, cx| {
+            let text = match cited.await {
+                Ok(footnote) => quotation_cited(&passage.words, &footnote),
+                // The words go in all the same, with where they are from in plain words.
+                Err(_) => quotation(&passage.words, &source_of(&row, &passage.place)),
+            };
+            cx.update(|window, cx| {
+                let title = essay.read(cx).title();
+                essay.update(cx, |e, cx| {
+                    e.uncover_text(cx);
+                    e.editor.update(cx, |v, cx| v.insert_at_caret(&text, window, cx));
+                });
+                set_status(window, cx, format!("Quoted in {title}"));
+            })
+            .ok();
+        })
+        .detach();
     }
 
     fn mark_selected_epub(&mut self, window: &mut Window, cx: &mut Context<Self>) {

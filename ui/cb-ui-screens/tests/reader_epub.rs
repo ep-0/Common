@@ -93,9 +93,12 @@ fn a_passage_becomes_a_quotation_with_its_chapter() {
     let copied = h.cx.read_from_clipboard().and_then(|c| c.text()).expect("copied");
     assert_eq!(copied, "Behold! human beings");
     h.press("ctrl-enter");
+    // The book is cited as a work, as a PDF is: the footnote's label is its key.
+    let quoted = editor.clone();
+    h.settle("the quotation", |cx| quoted.read(cx).save_markdown().contains("\u{201c}Behold!"));
     let text = h.cx.update(|cx| editor.read(cx).save_markdown());
-    assert!(text.contains("\u{201c}Behold! human beings\u{201d}[^1]"), "{text}");
-    assert!(text.contains("[^1]: Plato, *The Republic*, bk. VII."), "{text}");
+    assert!(text.contains("\u{201c}Behold! human beings\u{201d}[^plato"), "{text}");
+    assert!(text.contains("]: Plato, *The Republic*, bk. VII."), "{text}");
     assert_eq!(marks(&mut h, id, 1), [(1, "Behold! human beings".to_owned(), "bk. VII".to_owned())]);
     let view = h.cx.update(|cx| reader.read(cx).epub_text()).expect("the text");
     assert_eq!(h.cx.update(|cx| view.read(cx).underlined.len()), 1, "the mark has a line under it");
@@ -120,8 +123,10 @@ fn a_part_of_an_older_book_is_cited_with_its_book_and_chapter() {
     let reader = book(&mut h, &shelf("ethics"));
     select(&mut h, &reader, "one swallow does not make a summer");
     h.press("ctrl-enter");
+    let quoted = editor.clone();
+    h.settle("the quotation", |cx| quoted.read(cx).save_markdown().contains("swallow"));
     let text = h.cx.update(|cx| editor.read(cx).save_markdown());
-    assert!(text.contains("[^1]: Aristotle, *Nicomachean Ethics*, bk. I, ch. 2."), "{text}");
+    assert!(text.contains("]: Aristotle, *Nicomachean Ethics*, bk. I, ch. 2."), "{text}");
 }
 
 #[test]
@@ -174,4 +179,24 @@ fn what_is_wrong_with_a_book_is_said_in_its_place() {
     assert!(sees(&mut h, "protected against copying"));
     let broken = book(&mut h, &shelf("broken"));
     assert_eq!(h.cx.update(|cx| broken.read(cx).problem), Some(Problem::Damaged));
+}
+
+#[test]
+fn a_quotation_leads_back_to_its_words_in_the_book() {
+    let mut h = open(Screen::Essay { doc: None });
+    let (essay, editor) = essay_with_text(&mut h);
+    let reader = book(&mut h, &shelf("ethics"));
+    select(&mut h, &reader, "one swallow does not make a summer");
+    h.press("ctrl-enter");
+    let quoted = editor.clone();
+    h.settle("the quotation", |cx| quoted.read(cx).save_markdown().contains("swallow"));
+    let view = h.cx.update(|cx| reader.read(cx).epub_text()).expect("the text");
+    h.with(&view, |v, _, cx| {
+        let first = v.editor.doc.blocks[0].id;
+        v.editor.set_selection(Selection { anchor: Position { block: first, offset: 0 }, head: Position { block: first, offset: 0 } });
+        cx.notify();
+    });
+    h.render();
+    h.with(&essay, |e, window, cx| e.open_cited_book(window, cx));
+    h.settle("the words chosen again", |cx| view.read(cx).editor.selected_text() == "one swallow does not make a summer");
 }

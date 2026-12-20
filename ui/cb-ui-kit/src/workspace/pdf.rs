@@ -24,12 +24,12 @@ impl Workspace {
         let mut others = 0;
         for file in files {
             match Dropped::of(file) {
-                Dropped::Pdf => self.read_pdf(file.clone(), window, cx),
+                Dropped::Book => self.read_pdf(file.clone(), window, cx),
                 Dropped::Other => others += 1,
             }
         }
         if others > 0 {
-            let said = if others == files.len() { "Only books (PDF files) can be opened here" } else { "Only the books were opened" };
+            let said = if others == files.len() { "Only books (PDF and EPUB files) can be opened here" } else { "Only the books were opened" };
             self.set_status(said, cx);
         }
     }
@@ -52,7 +52,8 @@ impl Workspace {
 /// What a dropped file is, told by its ending.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Dropped {
-    Pdf,
+    /// A PDF or an EPUB.
+    Book,
     Other,
 }
 
@@ -60,7 +61,7 @@ impl Dropped {
     pub fn of(file: &std::path::Path) -> Dropped {
         let ending = file.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
         match ending.as_str() {
-            "pdf" => Dropped::Pdf,
+            "pdf" | "epub" => Dropped::Book,
             _ => Dropped::Other,
         }
     }
@@ -73,7 +74,8 @@ mod tests {
     #[test]
     fn a_dropped_file_is_told_by_its_ending() {
         let of = |name: &str| Dropped::of(std::path::Path::new(name));
-        assert_eq!(of("C:\\Books\\Metaphysics.PDF"), Dropped::Pdf);
+        assert_eq!(of("C:\\Books\\Metaphysics.PDF"), Dropped::Book);
+        assert_eq!(of("C:\\Books\\Republic.epub"), Dropped::Book);
         assert_eq!(of("C:\\Books\\notes.txt"), Dropped::Other);
         assert_eq!(of("C:\\Books\\no ending"), Dropped::Other);
     }

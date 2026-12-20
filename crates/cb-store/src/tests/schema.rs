@@ -717,6 +717,8 @@ async fn the_lines_of_paragraphs_go_and_the_remarks_stay() {
             "CREATE TABLE paragraph_lines (doc_id BLOB NOT NULL, hash INTEGER NOT NULL, line TEXT NOT NULL,
              PRIMARY KEY (doc_id, hash)) WITHOUT ROWID;",
         )?;
+        // The tables of the steps after 11 go too: bringing it up makes them again. A later step adds its own here.
+        c.execute_batch("DROP TABLE where_stopped;")?;
         c.pragma_update(None, "user_version", 10)
     })
     .await
