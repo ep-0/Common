@@ -389,6 +389,32 @@ impl ReaderScreen {
         self.underline_marks(cx);
     }
 
+    /// The mark the caret is in, while nothing is selected.
+    fn epub_mark_at_caret(&self, cx: &App) -> Option<BookMarkId> {
+        let e = self.epub.as_ref()?;
+        let v = e.view.read(cx);
+        let caret = v.editor.selection();
+        if !caret.is_collapsed() {
+            return None;
+        }
+        let ix = v.editor.doc.blocks.iter().position(|b| b.id == caret.head.block)?;
+        let chapter = e.chapter_of(ix) as u32;
+        let at = (e.offset_in_chapter(ix, cx) + caret.head.offset) as u32;
+        self.marks.iter().rev().find(|m| m.page == chapter && m.start <= at && at <= m.end).map(|m| m.id)
+    }
+
+    /// Takes away the mark the caret is in.
+    pub fn remove_epub_mark(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(id) = self.epub_mark_at_caret(cx) else { return };
+        let Some(ix) = self.marks.iter().position(|m| m.id == id) else { return };
+        let mark = self.marks.remove(ix);
+        let gone = cb_ui_kit::core(cx).delete_book_mark(mark.id);
+        self.keep(gone, "Couldn't remove the mark", window, cx);
+        self.underline_marks(cx);
+        set_status(window, cx, "Mark removed");
+        cx.notify();
+    }
+
     fn copy_epub(&mut self, cx: &mut Context<Self>) {
         let Some(e) = &self.epub else { return };
         e.view.update(cx, |v, cx| {
@@ -594,6 +620,12 @@ impl ReaderScreen {
                 |this: &mut Self, _, window, cx| this.quote_epub(window, cx),
             ))
         });
+        // The caret was put in a marked passage.
+        let unmark = (!selected && self.epub_mark_at_caret(cx).is_some()).then(|| {
+            Button::new("remove-mark").label("Remove mark").small().ghost().on_click(cx.listener(
+                |this: &mut Self, _, window, cx| this.remove_epub_mark(window, cx),
+            ))
+        });
         let contents = (!e.book.contents.is_empty()).then(|| {
             let top = e.top(cx) as usize;
             let rows: Vec<(u8, String, usize)> =
@@ -623,6 +655,7 @@ impl ReaderScreen {
             },
         );
         bar.children(quote)
+            .children(unmark)
             .children(contents)
             .child(icon("find-in-book", IconName::Search, "Find").on_click(cx.listener(|this, _, window, cx| this.find_epub(window, cx))))
             .child(more)

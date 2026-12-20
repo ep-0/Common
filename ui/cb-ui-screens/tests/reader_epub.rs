@@ -99,6 +99,18 @@ fn a_passage_becomes_a_quotation_with_its_chapter() {
     assert_eq!(marks(&mut h, id, 1), [(1, "Behold! human beings".to_owned(), "bk. VII".to_owned())]);
     let view = h.cx.update(|cx| reader.read(cx).epub_text()).expect("the text");
     assert_eq!(h.cx.update(|cx| view.read(cx).underlined.len()), 1, "the mark has a line under it");
+
+    // The caret put in the marked words offers to take the mark away.
+    h.with(&view, |v, _, cx| {
+        let sel = v.editor.selection();
+        v.editor.set_selection(Selection { anchor: sel.head, head: sel.head });
+        cx.notify();
+    });
+    h.render();
+    assert!(sees(&mut h, "Remove mark"));
+    h.with(&reader, |r, window, cx| r.remove_epub_mark(window, cx));
+    marks(&mut h, id, 0);
+    assert_eq!(h.cx.update(|cx| view.read(cx).underlined.len()), 0);
 }
 
 #[test]
