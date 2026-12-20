@@ -5,10 +5,11 @@
 fn the_words_of_a_drawn_page_are_read() {
     let book = cb_pdf::Book::from_bytes(cb_pdf::made::metaphysics()).expect("it opens");
     // 300 dots to the inch.
-    let drawn = book.draw(0, 300. / 72.);
     let started = std::time::Instant::now();
+    let drawn = book.draw(0, 300. / 72.);
+    let (drawing, started) = (started.elapsed(), std::time::Instant::now());
     let lines = cb_ocr::read(&drawn.bgra, drawn.width, drawn.height).expect("this PC reads English");
-    eprintln!("a page of {} by {} pixels was read in {:?}", drawn.width, drawn.height, started.elapsed());
+    eprintln!("a page of {} by {} pixels was drawn in {drawing:?} and read in {:?}", drawn.width, drawn.height, started.elapsed());
 
     // Most of the first line's words, whatever the capitals and the stop.
     let plain = |w: &str| w.to_lowercase().trim_end_matches('.').to_owned();
@@ -23,6 +24,18 @@ fn the_words_of_a_drawn_page_are_read() {
     let k = 300. / 72.;
     assert!((45. * k..56. * k).contains(&all.x0), "{all:?}");
     assert!((58. * k..68. * k).contains(&all.y0) && (66. * k..76. * k).contains(&all.y1), "{all:?}");
+}
+
+#[cfg(windows)]
+#[test]
+fn a_page_of_the_scanned_book_is_read() {
+    let book = cb_pdf::Book::from_bytes(cb_pdf::made::scanned()).expect("it opens");
+    let started = std::time::Instant::now();
+    let drawn = book.draw(1, 300. / 72.);
+    let lines = cb_ocr::read(&drawn.bgra, drawn.width, drawn.height).expect("this PC reads English");
+    eprintln!("a page of the scanned book was drawn and read in {:?}", started.elapsed());
+    let words: Vec<&str> = lines.iter().flat_map(|l| &l.words).map(|w| w.text.as_str()).collect();
+    assert!(words.iter().any(|w| w.eq_ignore_ascii_case("wisdom")), "{words:?}");
 }
 
 #[test]

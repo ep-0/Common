@@ -50,6 +50,9 @@ pub fn read(bgra: &[u8], width: u32, height: u32) -> Result<Vec<Line>, Unread> {
     if width == 0 || height == 0 || bgra.len() < width as usize * height as usize * 4 {
         return Err(Unread::Failed("the picture is not whole".to_owned()));
     }
+    // One picture at a time, whoever asks: reading takes much of the PC while it lasts.
+    static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one = ONE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     on_windows::read(bgra, width, height)
 }
 

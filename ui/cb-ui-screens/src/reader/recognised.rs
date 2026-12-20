@@ -3,7 +3,7 @@
 //! thread, one page at a time; from then on its words can be selected, quoted, marked and found as on any other page.
 //! What was read is kept: with the book while it is open, and in the cache folder, so that a book opened again is quick.
 
-use std::collections::HashMap;
+use std::collections::HashSet;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
@@ -31,18 +31,26 @@ pub fn keep_read_pages_in(folder: PathBuf) {
 /// The reading of a book's pictures.
 #[derive(Default)]
 pub(super) struct Reading {
-    /// The pages read, or found to need no reading, with their words.
-    read: HashMap<usize, Arc<PageText>>,
+    /// The pages read, or found to need no reading. The book holds the words read.
+    read: HashSet<usize>,
     /// Something is being read, or what was kept is being looked out.
     busy: bool,
-    /// The page being read.
-    now: Option<usize>,
     /// What was kept was looked out.
     looked: bool,
     /// Where this book's pages are kept; None when they can't be.
     kept: Option<PathBuf>,
     /// This PC can't read the words of pictures.
     cannot: bool,
+    /// Some page of the book is only a picture.
+    pictures: bool,
+}
+
+/// What was seen of a page.
+enum Seen {
+    /// Its words, read in its picture.
+    Read(Arc<PageText>),
+    /// It has words of its own.
+    Own,
 }
 
 /// Why the page cannot be read.
@@ -66,7 +74,7 @@ impl ReaderScreen {
     pub(super) fn why_no_words(&self, page: usize) -> &'static str {
         if self.reading.cannot {
             "The words of this book can't be read on this PC."
-        } else if !self.reading.read.contains_key(&page) {
+        } else if !self.reading.read.contains(&page) {
             "The words of this page are being read."
         } else {
             "This page is a picture; its words can't be selected."
@@ -78,11 +86,11 @@ impl ReaderScreen {
         let Some(open) = self.open.as_ref() else { return };
         // Words read a moment ago stay, even when the page's own (empty) text came after them.
         for page in near.clone() {
-            if let (Some(text), Some(read)) = (self.texts.get(&page), self.reading.read.get(&page))
-                && text.chars.is_empty()
-                && !read.chars.is_empty()
+            if self.reading.read.contains(&page)
+                && self.texts.get(&page).is_some_and(|t| t.chars.is_empty())
+                && let Some(read) = open.book.given(page).filter(|t| !t.chars.is_empty())
             {
-                self.texts.insert(page, read.clone());
+                self.texts.insert(page, read);
             }
         }
         if self.reading.busy || self.reading.cannot {
@@ -93,20 +101,31 @@ impl ReaderScreen {
             return self.look_out_kept(book, cx);
         }
         let wanted = |page: &usize| {
-            !self.reading.read.contains_key(page) && self.texts.get(page).is_some_and(|t| t.chars.is_empty())
+            !self.reading.read.contains(page) && self.texts.get(page).is_some_and(|t| t.chars.is_empty())
         };
-        let Some(page) = in_sight.chain(near).find(wanted) else { return };
+        // While words are sought in the book, the rest of its pictures are read too, one after another, so that the words
+        // are found on them.
+        let rest = || {
+            let sought = self.finding.is_some() && self.reading.pictures;
+            sought.then(|| (0..open.sizes.len()).find(|p| !self.reading.read.contains(p) && !self.has_words(*p))).flatten()
+        };
+        let Some(page) = in_sight.chain(near).find(wanted).or_else(rest) else { return };
         let (book, size, kept) = (open.book.clone(), open.sizes[page], self.reading.kept.clone());
-        (self.reading.busy, self.reading.now) = (true, Some(page));
+        self.reading.busy = true;
         let reading = cx.background_executor().spawn(async move { read_page(&book, page, size, kept.as_deref()) });
         cx.spawn_in(window, async move |this, cx| {
             let read = reading.await;
             this.update_in(cx, |this, window, cx| {
-                (this.reading.busy, this.reading.now) = (false, None);
+                this.reading.busy = false;
                 match read {
-                    Ok(text) => {
-                        this.texts.insert(page, text.clone());
-                        this.reading.read.insert(page, text);
+                    Ok(Seen::Read(text)) => {
+                        this.reading.pictures |= !text.chars.is_empty();
+                        this.texts.insert(page, text);
+                        this.reading.read.insert(page);
+                        this.search_page(page, cx);
+                    }
+                    Ok(Seen::Own) => {
+                        this.reading.read.insert(page);
                     }
                     Err(Unread::NoReader) => {
                         this.reading.cannot = true;
@@ -115,7 +134,7 @@ impl ReaderScreen {
                     }
                     // It is not tried again while the book is open.
                     Err(Unread::Other) => {
-                        this.reading.read.insert(page, Arc::default());
+                        this.reading.read.insert(page);
                     }
                 }
                 cx.notify();
@@ -138,9 +157,10 @@ impl ReaderScreen {
             let (kept, pages) = looking.await;
             this.update(cx, |this, cx| {
                 (this.reading.busy, this.reading.looked, this.reading.kept) = (false, true, kept);
+                this.reading.pictures |= !pages.is_empty();
                 for (page, text) in pages {
-                    this.texts.insert(page, text.clone());
-                    this.reading.read.insert(page, text);
+                    this.texts.insert(page, text);
+                    this.reading.read.insert(page);
                 }
                 cx.notify();
             })
@@ -151,7 +171,10 @@ impl ReaderScreen {
 }
 
 /// Reads a page's picture, gives the book its words and keeps them. On a background thread.
-fn read_page(book: &Book, page: usize, (wide, high): (f32, f32), kept: Option<&Path>) -> Result<Arc<PageText>, Unread> {
+fn read_page(book: &Book, page: usize, (wide, high): (f32, f32), kept: Option<&Path>) -> Result<Seen, Unread> {
+    if !book.text(page).chars.is_empty() {
+        return Ok(Seen::Own);
+    }
     let scale = SHARP.min(LONGEST / wide.max(high).max(1.));
     let drawn = book.draw(page, scale);
     let lines = match cb_ocr::read(&drawn.bgra, drawn.width, drawn.height) {
@@ -168,9 +191,9 @@ fn read_page(book: &Book, page: usize, (wide, high): (f32, f32), kept: Option<&P
     if let Some(kept) = kept {
         keep(kept, page, &lines);
     }
-    let text = PageText::of_lines(&lines);
+    let text = Arc::new(PageText::of_lines(&lines));
     book.give_text(page, text.clone());
-    Ok(Arc::new(text))
+    Ok(Seen::Read(text))
 }
 
 /// The folder for a book's pages: named for the file's size and the time it was last changed, so a file that is
@@ -227,9 +250,9 @@ fn kept_pages(folder: &Path, book: &Book) -> Vec<(usize, Arc<PageText>)> {
         let page = path.file_name().and_then(|n| n.to_str()?.strip_suffix(".txt")?.parse::<usize>().ok());
         let Some(page) = page.filter(|p| *p < book.pages()) else { continue };
         let Some(lines) = kept_page(&path) else { continue };
-        let text = PageText::of_lines(&lines);
+        let text = Arc::new(PageText::of_lines(&lines));
         book.give_text(page, text.clone());
-        pages.push((page, Arc::new(text)));
+        pages.push((page, text));
     }
     pages
 }

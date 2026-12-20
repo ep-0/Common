@@ -29,13 +29,12 @@ fn book(h: &mut H, path: PathBuf) -> Entity<ReaderScreen> {
     book
 }
 
-/// Draws until the words of the page are there; how long it took.
-fn words_of(h: &mut H, book: &Entity<ReaderScreen>, page: usize) -> Duration {
-    let started = Instant::now();
+/// Draws until the words of the page are there.
+fn words_of(h: &mut H, book: &Entity<ReaderScreen>, page: usize) {
     for _ in 0..400 {
         h.render();
         if h.cx.update(|cx| book.read(cx).has_words(page)) {
-            return started.elapsed();
+            return;
         }
         h.cx.executor().advance_clock(Duration::from_millis(50));
         std::thread::sleep(Duration::from_millis(10));
@@ -71,9 +70,11 @@ fn the_words_of_a_scanned_page_are_quoted() {
     cb_ui_screens::reader::keep_read_pages_in(kept.clone());
     let mut h = open(Screen::Essay { doc: None });
     let (_, editor) = essay_with_text(&mut h);
-    let reader = book(&mut h, shelf("scanned", cb_pdf::made::scanned()));
-    let took = words_of(&mut h, &reader, 0);
-    eprintln!("the first page's words were there after {took:?}");
+    let path = shelf("scanned", cb_pdf::made::scanned());
+    let started = Instant::now();
+    let reader = book(&mut h, path);
+    words_of(&mut h, &reader, 0);
+    eprintln!("from opening the book to the first page's words: {:?}", started.elapsed());
 
     // "All men by nature", as on a page with words of its own.
     let (from, to) = (at(&mut h, &reader, 0, 0, 0), at(&mut h, &reader, 0, 0, 17));
@@ -98,4 +99,17 @@ fn words_read_in_a_picture_are_found() {
     h.press("ctrl-f");
     common::type_text(&mut h, "indication");
     h.settle("it to be found", |cx| reader.read(cx).found_on(0));
+    // The pages out of sight are read while words are sought, and what is on them is found too.
+    h.press("escape");
+    h.press("ctrl-f");
+    common::type_text(&mut h, " wonder");
+    for _ in 0..400 {
+        h.render();
+        if h.cx.update(|cx| reader.read(cx).found_on(2)) {
+            return;
+        }
+        h.cx.executor().advance_clock(Duration::from_millis(100));
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    panic!("\"wonder\" was not found on the third page");
 }

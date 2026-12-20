@@ -1,6 +1,8 @@
 //! Words a page has from elsewhere: a scanned page has none of its own, and the reader gives it those Windows read in
 //! its picture (cb-ocr). From then on they are the page's text, for selecting and finding as on any other page.
 
+use std::sync::{Arc, PoisonError};
+
 use crate::{Book, CharBox, PageText};
 
 /// A word and where it stands: left, top, right, bottom in points from the top left corner of the page.
@@ -39,15 +41,15 @@ impl PageText {
 
 impl Book {
     /// Gives a page words from elsewhere: they are its text from now on, while the book is open.
-    pub fn give_text(&self, page: usize, text: PageText) {
+    pub fn give_text(&self, page: usize, text: Arc<PageText>) {
         if page < self.pages() {
-            self.inner.given.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(page, text);
+            self.inner.given.lock().unwrap_or_else(PoisonError::into_inner).insert(page, text);
         }
     }
 
     /// The words given to a page, if it was given any.
-    pub(crate) fn given_text(&self, page: usize) -> Option<PageText> {
-        self.inner.given.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(&page).cloned()
+    pub fn given(&self, page: usize) -> Option<Arc<PageText>> {
+        self.inner.given.lock().unwrap_or_else(PoisonError::into_inner).get(&page).cloned()
     }
 }
 
@@ -83,7 +85,7 @@ mod tests {
     fn a_given_page_is_found_and_read() {
         let book = Book::from_bytes(crate::made::pictures()).expect("it opens");
         assert!(book.text(1).text.is_empty());
-        book.give_text(1, PageText::of_lines(&[vec![word("Wonder", 50., 60., 86.)]]));
+        book.give_text(1, Arc::new(PageText::of_lines(&[vec![word("Wonder", 50., 60., 86.)]])));
         assert_eq!(book.text(1).text, "Wonder");
         let mut found = Vec::new();
         crate::find(&book, "wonder", &mut |page, ranges| {

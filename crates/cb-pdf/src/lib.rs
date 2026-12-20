@@ -24,7 +24,7 @@ use hayro::{PixmapSettings, RenderCache, RenderSettings};
 use hayro_interpret::InterpreterSettings;
 use hayro_syntax::{DecryptionError, LoadPdfError, Pdf};
 
-pub use find::find;
+pub use find::{find, find_on};
 pub use given::GivenWord;
 pub use words::{CharBox, PageText};
 
@@ -78,7 +78,7 @@ struct Inner {
     /// Pages that took too long to draw: they are not tried again.
     slow: Mutex<HashSet<usize>>,
     /// Words of pages that have none of their own, given from elsewhere (`given.rs`).
-    given: Mutex<HashMap<usize, PageText>>,
+    given: Mutex<HashMap<usize, Arc<PageText>>>,
 }
 
 /// A page's picture.
@@ -206,8 +206,8 @@ impl Book {
         if page >= self.pages() {
             return PageText::default();
         }
-        if let Some(given) = self.given_text(page) {
-            return given;
+        if let Some(given) = self.given(page) {
+            return (*given).clone();
         }
         let pdf = self.inner.pdf.clone();
         apart(TELLING * 2, move || {
@@ -218,8 +218,8 @@ impl Book {
 
     /// The text alone, kept for the next search.
     fn searched(&self, page: usize) -> Arc<str> {
-        if let Some(given) = self.given_text(page) {
-            return given.text.into();
+        if let Some(given) = self.given(page) {
+            return given.text.as_str().into();
         }
         match self.inner.searched.get(page) {
             Some(kept) => kept.get_or_init(|| self.text(page).text.into()).clone(),
