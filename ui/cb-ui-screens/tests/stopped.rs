@@ -7,7 +7,7 @@ use cb_types::{DocId, SaveReason};
 use cb_ui_kit::Screen;
 use cb_ui_richtext::RichTextView;
 use cb_ui_screens::EssayScreen;
-use common::{H, control_names, futures_block, open, press_named, type_text};
+use common::{H, choose_in_menu, control_names, futures_block, open, press_named, type_text};
 use gpui_kit::Entity;
 
 const TEXT: &str = "# On holes\n\nA hole is where something else is not. So it depends on that thing.\n";
@@ -189,4 +189,59 @@ fn closing_the_window_with_the_box_open_keeps_the_words() {
         futures_block(p);
     }
     kept(&mut h, doc, Some("Next: Parfit"));
+}
+
+/// Emptied of the note it opened with, and the tab closed with the box still open: the note goes, as with Enter.
+#[test]
+fn closing_the_tab_with_the_box_emptied_takes_the_note_away() {
+    let mut h = open(Screen::Book);
+    let (essay, editor, doc) = essay(&mut h);
+    leave(&mut h, NOTE);
+    kept(&mut h, doc, Some(NOTE));
+    h.press("ctrl-alt-l");
+    h.render();
+    h.press("ctrl-a");
+    h.press("backspace");
+    assert!(writing(&mut h, &essay), "the box is still open");
+    drop((essay, editor));
+    close_tab(&mut h);
+    kept(&mut h, doc, None);
+}
+
+/// The same when the window closes.
+#[test]
+fn closing_the_window_with_the_box_emptied_takes_the_note_away() {
+    let mut h = open(Screen::Book);
+    let (essay, _editor, doc) = essay(&mut h);
+    leave(&mut h, NOTE);
+    kept(&mut h, doc, Some(NOTE));
+    h.press("ctrl-alt-l");
+    h.render();
+    h.press("ctrl-a");
+    h.press("backspace");
+    assert!(writing(&mut h, &essay), "the box is still open");
+    let pending = h.cx.update(|cx| cb_ui_screens::save_open_essays(cx));
+    for p in pending {
+        futures_block(p);
+    }
+    kept(&mut h, doc, None);
+}
+
+/// Chosen in the essay's menu with the mouse, the box opens with the keyboard in it and stays open while one types.
+#[test]
+fn the_box_opens_from_the_menu_with_the_keyboard_in_it() {
+    let mut h = open(Screen::Book);
+    let (essay, editor, doc) = essay(&mut h);
+    let before = text_of(&mut h, &editor);
+    choose_in_menu(&mut h, "essay-more", "Leave a note for next time");
+    h.render();
+    h.render();
+    assert!(writing(&mut h, &essay), "the box is open");
+    type_text(&mut h, NOTE);
+    assert!(writing(&mut h, &essay), "and stays open");
+    assert_eq!(text_of(&mut h, &editor), before, "all of it is in the box");
+    h.press("enter");
+    h.render();
+    assert!(!writing(&mut h, &essay));
+    kept(&mut h, doc, Some(NOTE));
 }

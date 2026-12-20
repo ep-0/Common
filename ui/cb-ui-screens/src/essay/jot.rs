@@ -74,6 +74,11 @@ impl Jot {
         (!self.done && !text.is_empty() && text != self.was).then_some(text)
     }
 
+    /// Whether what it was opened with was taken out, and nothing typed instead, and that is not kept yet.
+    pub fn emptied(&self, cx: &App) -> bool {
+        !self.done && !self.was.trim().is_empty() && self.input.read(cx).value().trim().is_empty()
+    }
+
     fn finish(&mut self, keep: bool, by_key: bool, window: &mut Window, cx: &mut Context<Self>) {
         let text = self.input.read(cx).value().trim().to_owned();
         if self.stays {

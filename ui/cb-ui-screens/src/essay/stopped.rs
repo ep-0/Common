@@ -135,12 +135,18 @@ impl EssayScreen {
         cx.notify();
     }
 
-    /// What is typed in the open box, kept as the note: the tab or the window is closing.
+    /// What is typed in the open box, kept as the note: the tab or the window is closing. A box emptied of the note it
+    /// opened with takes the note away, as Enter would.
     pub(crate) fn note_at_the_end(&self, cx: &App) -> Option<cb_api::Pending<()>> {
         let (jot, _) = self.stopped.writing.as_ref()?;
-        let text = jot.read(cx).typed(cx)?;
+        let jot = jot.read(cx);
+        let note = match jot.typed(cx) {
+            Some(text) => Some(text),
+            None if jot.emptied(cx) => None,
+            None => return None,
+        };
         let doc = self.doc.as_ref()?.id;
-        Some(cb_ui_kit::core(cx).set_where_stopped(doc, Some(text)))
+        Some(cb_ui_kit::core(cx).set_where_stopped(doc, note))
     }
 
     /// The note from last time, as one line above the text of a page `width` wide with `around` at its sides.
