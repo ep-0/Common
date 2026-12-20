@@ -185,12 +185,33 @@ From notes to essay:
 A large one, to decide by itself:
 
 36. [x] **Read the book beside the essay** (L; Zotero): a PDF on one side; a marked passage becomes a quotation with its page and
-    footnote. Ctrl+Alt+O or "Open a PDF…"; select words, then Ctrl+Enter quotes them. Not yet: dropping a file on the window,
-    the book in "Add bibliography", scans without their words.
+    footnote. Ctrl+Alt+O or "Open a PDF…"; select words, then Ctrl+Enter quotes them. What was missing then came with 43 and 45.
 
 Looked at and left out: writing forward only, first sentences only, showing only the joining words, a register of one's positions,
 chains of notes, definitions on hover, questions for each kind of argument, original and translation in step, a timetable for
 reading.
+
+## Proposed later on 2026-12-20
+
+Chosen the same day: 37, 38, 41 to 45. Turned down, and not to be proposed again: 39 logic and Greek symbols, 40 honest
+quotations, 46 notes as plain files, 47 Zotero and BibTeX, 48 a book from essays, 49 LaTeX, 50 blind review. Already there, so not
+proposed: typewriter scrolling, citation styles.
+
+37. [x] **Where I stopped** (S): "Leave a note for next time" (Ctrl+Alt+L, or the essay's ⋯ menu) keeps one line with the essay. It
+    stands above the text when the essay is next opened, until one types or closes it. Never asked for on closing; never in the
+    file or an export.
+38. [x] **The same essay on both sides** (M): "Show this essay beside" opens a copy for reading on the other side: it follows the
+    writing, keeps its own place and cannot be typed in. Not brought back after a restart.
+41. [x] **From the quotation back to the book** (S): "Open the book at this page" in the right-click menu of a quotation from a book,
+    or of its footnote: the book opens beside the essay at the quoted words.
+42. [x] **Stephanus and Bekker numbers** (M): a quotation from Plato or Aristotle is cited as *Republic* 514a or *Metaphysics*
+    1028a10–15 when the margin numbers are clear; otherwise by page.
+43. [x] **Scanned books** (M): pages that are only pictures get their words from Windows' own text recognition, on this PC, so they
+    can be selected, found and quoted. What was read is kept for the next opening. Tried on the made test book only so far.
+44. [x] **EPUB beside the essay** (M): "Open a book…" takes .epub too; quoted with the book or chapter ("bk. VII", "bk. I, ch. 2").
+    Not yet: the floating bar under a selection, "Discuss" and "Keep in Common Book" for EPUB words.
+45. [x] **Finish the book reader** (S): PDF and EPUB files dropped on the window open; a quoted book is a work like other sources,
+    cited in the chosen style and listed by "Add bibliography".
 
 ## Later, if people ask
 
