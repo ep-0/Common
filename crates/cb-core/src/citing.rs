@@ -107,31 +107,52 @@ pub(crate) async fn reading(c: &Core, r: Resource, before: &[String]) -> Result<
     Ok(format!("{mark}\n\n{note}"))
 }
 
+/// The key a book was first cited under. A book is known by its address alone, so it keeps this key when it is named
+/// after it was cited, and the bibliography lists it once.
+fn book_cited_key(id: BookId) -> String {
+    format!("cited_book.{id}")
+}
+
 /// The footnote that cites a book read beside the essay, at a place in it. The book is kept as a reading is, under a
 /// key that ends in `_b`, so the bibliography, the citation style and the export treat it as any other work.
 pub(crate) async fn book(c: &Core, id: BookId, place: &str, before: &[String]) -> Result<String, CoreError> {
     let b = c.store.books().one(id).await.ce(FAILED)?;
     let r = b.as_source();
-    let base = cb_text::cite::base_key(r.authors.first().map(String::as_str), None, None, None, &r.title);
-    let mut n = 1;
-    let key = loop {
-        let key = cb_text::cite::book_key(&base, n);
-        match c.store.meta().get(reading_key(&key)).await.ce(FAILED)? {
-            Some(json) if serde_json::from_str::<Resource>(&json).is_ok_and(|kept| kept.title == r.title && kept.url == r.url) => {
-                break key;
-            }
-            Some(_) => n += 1,
-            None => {
-                let json = serde_json::to_string(&r).ce(FAILED)?;
-                c.store.meta().set(reading_key(&key), json).await.ce(FAILED)?;
-                break key;
-            }
+    let key = match c.store.meta().get(book_cited_key(id)).await.ce(FAILED)? {
+        Some(key) => key,
+        None => {
+            let base = cb_text::cite::base_key(r.authors.first().map(String::as_str), None, None, None, &r.title);
+            let mut n = 1;
+            let key = loop {
+                let key = cb_text::cite::book_key(&base, n);
+                match c.store.meta().get(reading_key(&key)).await.ce(FAILED)? {
+                    Some(json) if serde_json::from_str::<Resource>(&json).is_ok_and(|kept| kept.url == r.url) => break key,
+                    Some(_) => n += 1,
+                    None => break key,
+                }
+            };
+            c.store.meta().set(book_cited_key(id), key.clone()).await.ce(FAILED)?;
+            key
         }
     };
+    keep_book(c, &key, &r).await?;
     let mut source = Source::of_reading(&key, &r);
     source.locator = Some(place.trim().to_owned()).filter(|p| !p.is_empty());
     let (mark, note) = footnote(c, &source, before).await;
     Ok(format!("{mark}\n\n{note}"))
+}
+
+/// What a book's key stands for: the book under the name it has now.
+async fn keep_book(c: &Core, key: &str, r: &Resource) -> Result<(), CoreError> {
+    let json = serde_json::to_string(r).ce(FAILED)?;
+    c.store.meta().set(reading_key(key), json).await.ce(FAILED)
+}
+
+/// A book was named: if it was cited, its key stands for it under its new name.
+pub(crate) async fn book_named(c: &Core, id: BookId) -> Result<(), CoreError> {
+    let Some(key) = c.store.meta().get(book_cited_key(id)).await.ce(FAILED)? else { return Ok(()) };
+    let b = c.store.books().one(id).await.ce(FAILED)?;
+    keep_book(c, &key, &b.as_source()).await
 }
 
 /// The book a footnote's key stands for, if it is one.

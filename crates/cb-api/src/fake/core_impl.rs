@@ -855,7 +855,10 @@ impl CoreApi for FakeCore {
     }
 
     fn name_book(&self, id: cb_types::BookId, title: Option<String>, author: Option<String>) -> Pending<()> {
-        self.call(move |st, _| st.books.name(id, title, author))
+        self.call(move |st, _| {
+            st.books.name(id, title, author)?;
+            st.book_named(id)
+        })
     }
 
     fn leave_book(&self, id: cb_types::BookId, page: u32, place: f32, zoom: f32) -> Pending<()> {
