@@ -111,6 +111,8 @@ pub enum Screen {
     Lessons { id: Option<cb_types::CourseId> },
     /// A book, a PDF file, that is read beside an essay.
     Reading { id: cb_types::BookId },
+    /// The same essay again, to be read while it is written on the other side. Nothing can be typed in it.
+    EssayBeside { doc: DocId },
     /// What was deleted and can be brought back.
     Trash,
     /// Overlay: capture a thought.
@@ -128,7 +130,7 @@ impl Screen {
     pub fn default_title(&self) -> SharedString {
         match self {
             Screen::Welcome => "Welcome".into(),
-            Screen::Essay { .. } => "Untitled".into(),
+            Screen::Essay { .. } | Screen::EssayBeside { .. } => "Untitled".into(),
             Screen::Book => "Common Book".into(),
             Screen::History { title, .. } => format!("History: {title}").into(),
             Screen::Dialogue { .. } => "Dialogue".into(),
@@ -143,6 +145,7 @@ impl Screen {
         match self {
             Screen::Welcome => IconName::Feather,
             Screen::Essay { .. } => IconName::FileText,
+            Screen::EssayBeside { .. } => IconName::Glasses,
             Screen::Book => IconName::BookOpen,
             Screen::History { .. } => IconName::Clock,
             Screen::Dialogue { .. } => IconName::MessagesSquare,
@@ -156,7 +159,7 @@ impl Screen {
     fn shows_essay(&self, essay: DocId) -> bool {
         match self {
             Screen::Essay { doc } => *doc == Some(essay),
-            Screen::History { doc, .. } => *doc == essay,
+            Screen::History { doc, .. } | Screen::EssayBeside { doc } => *doc == essay,
             _ => false,
         }
     }
@@ -167,6 +170,7 @@ impl Screen {
             (Screen::History { doc: a, .. }, Screen::History { doc: b, .. }) => a == b,
             (Screen::Lessons { id: a }, Screen::Lessons { id: b }) => a == b,
             (Screen::Reading { id: a }, Screen::Reading { id: b }) => a == b,
+            (Screen::EssayBeside { doc: a }, Screen::EssayBeside { doc: b }) => a == b,
             (a, b) => a.is_singleton() && a == b,
         }
     }

@@ -201,6 +201,11 @@ pub trait CoreApi: Send + Sync + 'static {
     /// Takes it away; `restore_beside` puts it back.
     fn delete_beside(&self, id: cb_types::BesideId) -> Pending<()>;
     fn restore_beside(&self, id: cb_types::BesideId) -> Pending<()>;
+    /// The line the writer left with the essay for the next time it is opened ("Next: answer Lewis's objection"), if
+    /// there is one. It is never in the file and never in what is exported.
+    fn where_stopped(&self, doc: DocId) -> Pending<Option<String>>;
+    /// Leaves this line with the essay in place of any other. An empty one, or `None`, takes it away.
+    fn set_where_stopped(&self, doc: DocId, note: Option<String>) -> Pending<()>;
     /// Which dictionary the editor's Speller loads (`None` = the embedded en_US) and the user dictionary path. The
     /// Speller reads and learns words itself inside cb-spell, on gpui's background executor.
     fn spell_config(&self) -> Pending<SpellConfig>;

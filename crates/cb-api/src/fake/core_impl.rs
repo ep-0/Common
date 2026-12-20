@@ -582,6 +582,14 @@ impl CoreApi for FakeCore {
         })
     }
 
+    fn where_stopped(&self, doc: DocId) -> Pending<Option<String>> {
+        self.call(move |st, _| Ok(st.library.where_stopped(doc)))
+    }
+
+    fn set_where_stopped(&self, doc: DocId, note: Option<String>) -> Pending<()> {
+        self.call(move |st, _| st.library.set_where_stopped(doc, note))
+    }
+
     fn record_insertion(&self, doc: DocId, payload: InsertPayload) -> Pending<()> {
         self.call(move |st, fx| st.record_insertion(doc, &payload, fx))
     }

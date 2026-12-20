@@ -103,6 +103,8 @@ pub(super) struct Library {
     cuttings: Vec<(Cutting, bool)>,
     /// The same for remarks, objections and steps.
     beside: Vec<(Beside, bool)>,
+    /// The line left with an essay for next time.
+    stopped: HashMap<DocId, String>,
 }
 
 /// (doc, from, to, title) for every document a path operation moved: one `DocMoved` each.
@@ -123,6 +125,7 @@ impl Library {
             own_titles: HashMap::new(),
             cuttings: Vec::new(),
             beside: Vec::new(),
+            stopped: HashMap::new(),
         };
         for node in nodes {
             lib.add_script_node(node);
@@ -1013,6 +1016,20 @@ impl Library {
         let found = self.beside.iter_mut().find(|(b, _)| b.id == id).ok_or_else(|| not_found("remark"))?;
         found.1 = deleted;
         Ok(found.0.doc)
+    }
+
+    /// Like the store: nothing for an essay that is not there (any more).
+    pub(super) fn where_stopped(&self, doc: DocId) -> Option<String> {
+        self.stopped.get(&doc).filter(|_| self.docs.contains_key(&doc)).cloned()
+    }
+
+    pub(super) fn set_where_stopped(&mut self, doc: DocId, note: Option<String>) -> Result<(), CoreError> {
+        self.doc_mut(doc)?;
+        match note.map(|n| n.trim().to_owned()).filter(|n| !n.is_empty()) {
+            Some(note) => self.stopped.insert(doc, note),
+            None => self.stopped.remove(&doc),
+        };
+        Ok(())
     }
 
     pub(super) fn mark_cutting(&mut self, id: CuttingId, deleted: bool) -> Result<(), CoreError> {

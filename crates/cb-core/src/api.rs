@@ -1267,6 +1267,14 @@ impl CoreApi for CoreImpl {
         })
     }
 
+    fn where_stopped(&self, doc: DocId) -> Pending<Option<String>> {
+        self.go(move |c| async move { c.store.docs().where_stopped(doc).await.ce("Could not read the note") })
+    }
+
+    fn set_where_stopped(&self, doc: DocId, note: Option<String>) -> Pending<()> {
+        self.go(move |c| async move { c.store.docs().set_where_stopped(doc, note).await.ce("Could not keep the note") })
+    }
+
     fn spell_config(&self) -> Pending<SpellConfig> {
         self.go(|c| async move {
             Ok(SpellConfig {

@@ -52,7 +52,7 @@ pub use welcome::WelcomeScreen;
 
 actions!(
     screens,
-    [SaveEssay, RenameEssay, InsertFromBook, Submit, RenameDialogue, KeepWorkedOut, ExportToWord, ExportToPdf, PrintEssay, ToggleSpelling, GoThroughNew, AddBibliography, PutAside, WriteRemark, WriteObjection, WrittenBefore, GoToChapter]
+    [SaveEssay, RenameEssay, InsertFromBook, Submit, RenameDialogue, KeepWorkedOut, ExportToWord, ExportToPdf, PrintEssay, ToggleSpelling, GoThroughNew, AddBibliography, PutAside, WriteRemark, WriteObjection, WrittenBefore, GoToChapter, LeaveNote, ShowEssayBeside]
 );
 
 /// Writes what the open essays, and the notes that are being changed, have not saved yet. The window closes when these are done.
@@ -110,6 +110,7 @@ pub fn keymap() -> Vec<KeyBinding> {
         KeyBinding::new("ctrl-shift-x", PutAside, Some(essay::CONTEXT)),
         KeyBinding::new("ctrl-alt-m", WriteRemark, Some(essay::CONTEXT)),
         KeyBinding::new("ctrl-alt-w", WrittenBefore, Some(essay::CONTEXT)),
+        KeyBinding::new("ctrl-alt-l", LeaveNote, Some(essay::CONTEXT)),
         KeyBinding::new("ctrl-enter", Submit, Some(capture::CONTEXT)),
         KeyBinding::new("ctrl-enter", Submit, Some(dialogue::CONTEXT)),
         KeyBinding::new("ctrl-enter", Submit, Some(book::FORM)),
@@ -194,6 +195,7 @@ pub fn register(cx: &mut App) {
             let focus = v.read(cx).focus.clone();
             ScreenView { view: v.into(), focus: Some(focus) }
         }
+        Screen::EssayBeside { doc } => essay::second::build(doc, window, cx),
         Screen::Trash => {
             let v = cx.new(|cx| TrashScreen::new(window, cx));
             ScreenView { view: v.into(), focus: None }
