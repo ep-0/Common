@@ -185,6 +185,7 @@ impl EssayScreen {
             ws.open_to_read(screen, window, cx);
             // Both are in sight: the writing goes on here, and the keyboard with it, for nothing can be typed there.
             if ws.beside == Some(essay)
+                && ws.both_in_sight(window)
                 && let Some(ix) = ws.tabs.iter().position(|t| t.id() == essay)
             {
                 ws.activate(ix, window, cx);

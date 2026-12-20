@@ -443,6 +443,11 @@ impl Workspace {
         window - if self.sidebar_shown { 240. } else { 0. } - 8.
     }
 
+    /// Two pages are in sight, side by side: there is one beside the page in use, and room for both.
+    pub fn both_in_sight(&self, window: &Window) -> bool {
+        self.widths(window).is_some()
+    }
+
     /// The widths of the left and the right page, if there are two and room for them.
     pub(super) fn widths(&self, window: &Window) -> Option<(f32, f32)> {
         let both = self.room(window) - GAP;

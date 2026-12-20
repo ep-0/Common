@@ -131,6 +131,8 @@ pub(crate) async fn book(c: &Core, id: BookId, place: &str, before: &[String]) -
                     None => break key,
                 }
             };
+            // What the key stands for first, then that the book has it: a key is never taken without the work it names.
+            keep_book(c, &key, &r).await?;
             c.store.meta().set(book_cited_key(id), key.clone()).await.ce(FAILED)?;
             key
         }
