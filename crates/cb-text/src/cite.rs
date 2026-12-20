@@ -238,6 +238,19 @@ pub fn label_keys(label: &str) -> impl Iterator<Item = &str> {
     base.split('+').filter(|k| k.starts_with(|c: char| c.is_ascii_lowercase()))
 }
 
+/// The key of the `n`th book cited with this base: `aristotle-metaphysics_b`, then `_b2`. Like the keys of readings
+/// (`_r`) they have a `_`, which no key of a note has.
+#[must_use]
+pub fn book_key(base: &str, n: u32) -> String {
+    if n <= 1 { format!("{base}_b") } else { format!("{base}_b{n}") }
+}
+
+/// Whether a key is that of a book read beside the essay.
+#[must_use]
+pub fn is_book_key(key: &str) -> bool {
+    key.rsplit_once("_b").is_some_and(|(base, n)| !base.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -247,6 +260,14 @@ mod tests {
         assert_eq!(keys("seneca-letters-13.2"), "seneca-letters-13");
         assert_eq!(keys("kant-critique+hume-treatise.12"), "kant-critique hume-treatise");
         assert_eq!(keys("12") + &keys("3.4") + &keys("*"), "");
+    }
+
+    #[test]
+    fn the_keys_of_books_are_told_apart() {
+        assert_eq!((super::book_key("plato-republic", 1), super::book_key("plato-republic", 2)), ("plato-republic_b".into(), "plato-republic_b2".into()));
+        assert!(super::is_book_key("plato-republic_b") && super::is_book_key("plato-republic_b12"));
+        assert!(!super::is_book_key("plato-republic_r") && !super::is_book_key("plato-republic") && !super::is_book_key("_b"));
+        assert!(!super::is_book_key("plato-republic_bx"));
     }
 
     use super::*;

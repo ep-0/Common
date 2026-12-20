@@ -140,6 +140,19 @@ impl State {
         format!("{mark}\n\n{note}")
     }
 
+    /// A book read beside the essay, cited at a place in it: kept as a reading is, under a key of its own.
+    pub(super) fn cite_book(&mut self, book: &cb_types::BookFile, place: &str, before: &[String]) -> String {
+        let r = book.as_source();
+        let base = cb_text::cite::base_key(r.authors.first().map(String::as_str), None, None, None, &r.title);
+        let keys = (1..).map(|n: u32| cb_text::cite::book_key(&base, n));
+        let free = |k: &String| self.readings.get(k).is_none_or(|kept| kept.title == r.title && kept.url == r.url);
+        let key = keys.into_iter().find(free).unwrap_or_default();
+        let source = Source { place: Some(place.to_owned()).filter(|p| !p.trim().is_empty()), ..Source::of_reading(&r) };
+        self.readings.insert(key.clone(), r);
+        let (mark, note) = self.footnote(&key, &source, before);
+        format!("{mark}\n\n{note}")
+    }
+
     pub(super) fn bibliography(&mut self, doc: DocId, text: &str) -> Bibliography {
         let labels = cb_text::md::note_labels(text);
         let mut keys: Vec<String> = labels.iter().flat_map(|l| cb_text::cite::label_keys(l)).map(str::to_owned).collect();

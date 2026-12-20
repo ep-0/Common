@@ -870,6 +870,17 @@ impl CoreApi for FakeCore {
         self.call(move |st, _| st.books.delete_mark(id, false))
     }
 
+    fn cite_book(&self, id: cb_types::BookId, place: String, before: Vec<String>) -> Pending<String> {
+        self.call(move |st, _| {
+            let book = st.books.one(id).cloned()?;
+            Ok(st.cite_book(&book, &place, &before))
+        })
+    }
+
+    fn cited_book(&self, key: String) -> Pending<Option<cb_types::BookId>> {
+        self.call(move |st, _| Ok(st.readings.get(&key).and_then(cb_types::book_of)))
+    }
+
     // ---- lessons ----
 
     fn courses(&self) -> Pending<Vec<CourseSummary>> {

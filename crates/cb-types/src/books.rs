@@ -30,6 +30,35 @@ impl BookFile {
         let file = || self.path.file_stem().map(|s| s.to_string_lossy().into_owned());
         self.title.clone().filter(|t| !t.trim().is_empty()).or_else(file).unwrap_or_else(|| "Book".into())
     }
+
+    /// The book as a work that footnotes cite, as a reading is one. Its address is the book itself, so that two files
+    /// with one title stay two works, and a footnote can lead back to the file.
+    #[must_use]
+    pub fn as_source(&self) -> crate::Resource {
+        crate::Resource {
+            id: crate::ResourceId::new(),
+            kind: crate::ResourceKind::Book,
+            title: self.name(),
+            authors: self.author.iter().filter(|a| !a.trim().is_empty()).cloned().collect(),
+            year: None,
+            venue: None,
+            doi: None,
+            url: format!("{BOOK_ADDRESS}{}", self.id),
+            oa_url: None,
+            snippet: None,
+            citations: None,
+            hits: Vec::new(),
+        }
+    }
+}
+
+/// How the address of a book that is cited begins.
+const BOOK_ADDRESS: &str = "common-book:";
+
+/// The book a cited work stands for, when it is one read beside an essay.
+#[must_use]
+pub fn book_of(source: &crate::Resource) -> Option<BookId> {
+    source.url.strip_prefix(BOOK_ADDRESS)?.parse().ok()
 }
 
 /// A passage marked in a book. One that goes on on the next page is marked on both.

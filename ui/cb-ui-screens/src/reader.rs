@@ -2,6 +2,7 @@
 //! a passage becomes a quotation in the essay with its page in a footnote (`words.rs`). The pages are drawn by cb-pdf on
 //! a background thread (`pictures.rs`); the slim bar on top is in `bar.rs`.
 
+pub(crate) mod back;
 mod bar;
 mod pages;
 mod pictures;
@@ -165,6 +166,8 @@ pub struct ReaderScreen {
     finding: Option<Finding>,
     naming: Option<Naming>,
     going: Option<GoTo>,
+    /// A quotation in the essay whose page is to be shown once the pages are there.
+    quoted: Option<back::Quoted>,
     _subs: Vec<Subscription>,
 }
 
@@ -217,6 +220,7 @@ impl ReaderScreen {
             finding: None,
             naming: None,
             going: None,
+            quoted: None,
             _subs: vec![closed],
         }
     }
@@ -263,6 +267,7 @@ impl ReaderScreen {
         }
         self.open = Some(opened);
         self.laid = Laid::default();
+        self.show_quoted_now(cx);
     }
 
     fn show_title(&self, window: &mut Window, cx: &mut Context<Self>) {

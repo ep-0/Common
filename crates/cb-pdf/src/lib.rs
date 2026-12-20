@@ -10,6 +10,7 @@ mod find;
 mod glyphs;
 pub mod made;
 mod reading;
+mod reference;
 mod words;
 
 use std::collections::HashSet;
@@ -24,6 +25,7 @@ use hayro_interpret::InterpreterSettings;
 use hayro_syntax::{DecryptionError, LoadPdfError, Pdf};
 
 pub use find::find;
+pub use reference::joined;
 pub use words::{CharBox, PageText};
 
 /// Larger files are not read: the whole file is held in memory.
@@ -206,6 +208,21 @@ impl Book {
             pdf.pages().get(page).map(|page| reading::read(glyphs::of(page, TELLING))).unwrap_or_default()
         })
         .unwrap_or_default()
+    }
+
+    /// The classical reference that holds this place of a page's text (a byte offset into `self.text(page).text`):
+    /// Stephanus "514a" or Bekker "1028a10". None when the page has no clear system of margin numbers.
+    pub fn reference_at(&self, page: usize, offset: usize) -> Option<String> {
+        reference::at(self, page, offset)
+    }
+
+    /// From one place to another (each a page and a byte offset in its text, the second after the last letter):
+    /// "514a", "514a–b", "514a–515c", "1028a10", "1028a10–15", "1028a10–b3". None if either end has none.
+    pub fn reference_between(&self, from: (usize, usize), to: (usize, usize)) -> Option<String> {
+        // The end of a passage is after its last letter: that letter says where it ends.
+        let to = if to > from { (to.0, to.1.saturating_sub(1)) } else { to };
+        let (from, to) = (self.reference_at(from.0, from.1)?, self.reference_at(to.0, to.1)?);
+        Some(reference::joined(&from, &to))
     }
 
     /// The text alone, kept for the next search.
