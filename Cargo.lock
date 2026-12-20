@@ -1142,6 +1142,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "cb-epub"
+version = "0.1.0"
+dependencies = [
+ "roxmltree",
+ "zip",
+]
+
+[[package]]
 name = "cb-eval"
 version = "0.1.0"
 dependencies = [
@@ -1452,6 +1460,7 @@ name = "cb-ui-screens"
 version = "0.1.0"
 dependencies = [
  "cb-api",
+ "cb-epub",
  "cb-ocr",
  "cb-pdf",
  "cb-richtext",

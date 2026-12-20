@@ -1,14 +1,14 @@
-//! Opening a book, a PDF file, to read it beside an essay.
+//! Opening a book, a PDF or an EPUB file, to read it beside an essay.
 
 use gpui_kit::PathPromptOptions;
 
 use super::*;
 
 impl Workspace {
-    /// Asks for a PDF file and opens it.
+    /// Asks for a book (a PDF or an EPUB file) and opens it.
     pub fn ask_for_pdf(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let options =
-            PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some("Open a PDF".into()) };
+            PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some("Open a book".into()) };
         let chosen = cx.prompt_for_paths(options);
         cx.spawn_in(window, async move |this, cx| {
             let Ok(Ok(Some(files))) = chosen.await else { return };

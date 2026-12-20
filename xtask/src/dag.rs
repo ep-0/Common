@@ -76,6 +76,7 @@ pub const ALLOWED_INTERNAL: &[(&str, &[&str])] = &[
     ("cb-docs", &["cb-types", "cb-text", "cb-settings"]),
     ("cb-spell", &[]),
     ("cb-pdf", &[]),
+    ("cb-epub", &[]),
     // cb-pdf only for its tests: a drawn page to read.
     ("cb-ocr", &["cb-pdf"]),
     ("cb-api", &["cb-types", "cb-text"]),
@@ -141,6 +142,7 @@ pub const UI_ALLOWED_INTERNAL: &[&str] = &[
     "cb-text",
     "cb-spell",
     "cb-pdf",
+    "cb-epub",
     "cb-ocr",
     "cb-ui-kit",
     "cb-richtext",

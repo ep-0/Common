@@ -1,0 +1,15 @@
+[package]
+name = "cb-epub"
+description = "Reading EPUB books: title, author, the chapters in order with their text, and the contents"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+# The book is a zip file of XHTML pages. Both are pure Rust and were in the tree already.
+zip = { workspace = true }
+roxmltree = { workspace = true }

@@ -285,7 +285,8 @@ fn open_too(name: &str, window: &mut Window, cx: &mut App) {
     });
 }
 
-/// A PDF file: the one CB_PDF names. CB_SCREEN=reading shows it alone, CB_BAR=long CB_OPEN=reading beside an essay.
+/// A PDF or EPUB file: the one CB_PDF names (CB_PDF=epub: a small EPUB made for the trial). CB_SCREEN=reading shows it
+/// alone, CB_BAR=long CB_OPEN=reading beside an essay.
 fn a_book(core: &std::sync::Arc<dyn cb_api::CoreApi>) -> Screen {
     // Without one, a small book made for the trial.
     let path = std::env::var("CB_PDF").unwrap_or_else(|_| {
@@ -293,6 +294,14 @@ fn a_book(core: &std::sync::Arc<dyn cb_api::CoreApi>) -> Screen {
         std::fs::write(&made, cb_pdf::made::metaphysics()).expect("the trial book");
         made.to_string_lossy().into_owned()
     });
+    let path = match path.as_str() {
+        "epub" => {
+            let made = std::env::temp_dir().join("Common trial Republic.epub");
+            std::fs::write(&made, cb_epub::made::republic()).expect("the trial book");
+            made.to_string_lossy().into_owned()
+        }
+        _ => path,
+    };
     Screen::Reading { id: block_on(core.open_book(path.into())).expect("a book").id }
 }
 

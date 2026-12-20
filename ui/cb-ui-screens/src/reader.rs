@@ -4,6 +4,7 @@
 
 pub(crate) mod back;
 mod bar;
+mod epub;
 mod pages;
 mod pictures;
 mod recognised;
@@ -91,6 +92,8 @@ pub enum Problem {
     Gone,
     Locked,
     Damaged,
+    /// An EPUB whose words are locked against copying (DRM).
+    Protected,
 }
 
 impl Problem {
@@ -99,6 +102,7 @@ impl Problem {
             Problem::Gone => "The file is not where it was.",
             Problem::Locked => "This file asks for a password, so it can't be read here.",
             Problem::Damaged => "This file can't be read. It may be damaged.",
+            Problem::Protected => "This book is protected against copying, so it can't be read here.",
         }
     }
 }
@@ -173,6 +177,8 @@ pub struct ReaderScreen {
     going: Option<GoTo>,
     /// A quotation in the essay whose page is to be shown once the pages are there.
     quoted: Option<back::Quoted>,
+    /// The book is an EPUB: its text, not pages (`epub.rs`).
+    epub: Option<epub::Epub>,
     _subs: Vec<Subscription>,
 }
 
@@ -227,6 +233,7 @@ impl ReaderScreen {
             naming: None,
             going: None,
             quoted: None,
+            epub: None,
             _subs: vec![closed],
         }
     }
@@ -247,6 +254,9 @@ impl ReaderScreen {
 
     fn read(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(path) = self.row.as_ref().map(|r| r.path.clone()) else { return };
+        if epub::is_epub(&path) {
+            return self.read_epub(path, window, cx);
+        }
         self.problem = None;
         let reading = cx.background_executor().spawn(async move { read_file(&path) });
         cx.spawn_in(window, async move |this, cx| {
@@ -412,6 +422,9 @@ impl ReaderScreen {
 
     /// Keeps where one is in the book, if that changed.
     fn leave(&self, cx: &App) -> Option<cb_api::Pending<()>> {
+        if self.epub.is_some() {
+            return self.leave_epub(cx);
+        }
         let (page, place, zoom) = self.left_at();
         let changed = self.is_open() && (page, place, zoom) != self.stored;
         changed.then(|| cb_ui_kit::core(cx).leave_book(self.id, page, place, zoom))
@@ -529,6 +542,9 @@ impl ReaderScreen {
 
 impl Render for ReaderScreen {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.epub.is_some() || self.row.as_ref().is_some_and(|r| epub::is_epub(&r.path)) {
+            return self.render_epub(window, cx);
+        }
         let width = page_width(cx.entity_id(), window, cx);
         let body = match self.problem {
             Some(problem) => self.render_problem(problem, cx),
@@ -562,5 +578,6 @@ impl Render for ReaderScreen {
             .children(self.render_finding(cx))
             .children(self.render_naming(cx))
             .child(body)
+            .into_any_element()
     }
 }
