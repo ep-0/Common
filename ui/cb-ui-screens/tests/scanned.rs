@@ -84,7 +84,7 @@ fn the_words_of_a_scanned_page_are_quoted() {
     let quoted = editor.clone();
     h.settle("the quotation", |cx| quoted.read(cx).save_markdown().to_lowercase().contains("men by nature"));
     let text = h.cx.update(|cx| editor.read(cx).save_markdown()).to_lowercase();
-    assert!(text.contains("]: aristotle, *metaphysics*, p. 214."), "{text}");
+    assert!(text.contains("]: aristotle, *metaphysics*, 214."), "{text}");
 
     // What was read is kept for the next time the book is opened.
     let pages: Vec<_> = std::fs::read_dir(&kept).expect("kept").flatten().flat_map(|d| std::fs::read_dir(d.path())).flatten().flatten().collect();

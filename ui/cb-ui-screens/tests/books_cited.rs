@@ -54,7 +54,7 @@ fn a_quoted_book_is_cited_as_a_work() {
     let reader = book(&mut h, &path);
     let text = quote(&mut h, &path, &reader, 0, "All men by nature", &editor);
     assert!(text.contains("\u{201c}All men by nature\u{201d}[^aristotle-metaphysics_b]"), "{text}");
-    assert!(text.contains("[^aristotle-metaphysics_b]: Aristotle, *Metaphysics*, p. 214."), "{text}");
+    assert!(text.contains("[^aristotle-metaphysics_b]: Aristotle, *Metaphysics*, 214."), "{text}");
 
     // It is a work like any other: the bibliography lists it.
     let doc = h.cx.update(|cx| essay.read(cx).doc.as_ref().map(|d| d.id)).expect("the essay has its file");
@@ -91,7 +91,7 @@ fn margin_numbers_are_the_place_in_the_footnote() {
     let path = shelf("republic.pdf", cb_pdf::made::republic());
     let reader = book(&mut h, &path);
     let text = quote(&mut h, &path, &reader, 0, "den, which has a mouth open", &editor);
-    assert!(text.contains("[^plato-republic_b]: Plato, *Republic*, 514"), "{text}");
+    assert!(text.contains("[^plato-republic_b]: Plato, *Republic* 514a."), "{text}");
     assert!(!text.contains("p. 1"), "{text}");
 }
 

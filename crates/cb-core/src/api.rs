@@ -1494,7 +1494,10 @@ impl CoreApi for CoreImpl {
     }
 
     fn name_book(&self, id: cb_types::BookId, title: Option<String>, author: Option<String>) -> Pending<()> {
-        self.go(move |c| async move { c.store.books().name(id, title, author).await.ce("Could not keep the title") })
+        self.go(move |c| async move {
+            c.store.books().name(id, title, author).await.ce("Could not keep the title")?;
+            crate::citing::book_named(&c, id).await
+        })
     }
 
     fn leave_book(&self, id: cb_types::BookId, page: u32, place: f32, zoom: f32) -> Pending<()> {
