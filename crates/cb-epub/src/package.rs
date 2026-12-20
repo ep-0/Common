@@ -1,13 +1,13 @@
 //! What the book says about itself: where the package is (`META-INF/container.xml`), and in the package the title, the
 //! authors, the files of the chapters in their order, and where the contents are.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{Read, Seek};
 
 use roxmltree::Node;
 
 use crate::text::{self, words_of};
-use crate::{Book, Chapter, Entry, EpubError, Parts, damaged};
+use crate::{Book, Chapter, Entry, EpubError, MOST_CHAPTERS, Parts, damaged};
 
 const DC: &str = "http://purl.org/dc/elements/1.1/";
 const OPF: &str = "http://www.idpf.org/2007/opf";
@@ -24,12 +24,14 @@ struct Item {
 pub(crate) fn read<R: Read + Seek>(parts: &mut Parts<R>) -> Result<Book, EpubError> {
     let container = parts.text("META-INF/container.xml")?.ok_or_else(|| damaged("there is no META-INF/container.xml"))?;
     let package_path = {
+        let container = text::readable(&container);
         let doc = crate::xml(&container).map_err(|e| damaged(format!("container.xml: {e}")))?;
         let rootfile = doc.descendants().find(|n| n.is_element() && n.tag_name().name() == "rootfile");
         rootfile.and_then(|n| n.attribute("full-path")).map(str::to_owned).ok_or_else(|| damaged("no package is named"))?
     };
     let locked = locked_files(parts)?;
     let package = parts.text(&package_path)?.ok_or_else(|| damaged(format!("there is no {package_path}")))?;
+    let package = text::readable(&package);
     let doc = crate::xml(&package).map_err(|e| damaged(format!("{package_path}: {e}")))?;
     let base = folder_of(&package_path);
 
@@ -71,8 +73,13 @@ pub(crate) fn read<R: Read + Seek>(parts: &mut Parts<R>) -> Result<Book, EpubErr
     }
 
     let mut chapters = Vec::new();
+    // A file is read once, however often the spine names it, as a hostile book could name one a million times.
+    let mut seen = HashSet::new();
     for item in order {
-        if !is_page(item) {
+        if chapters.len() == MOST_CHAPTERS {
+            break;
+        }
+        if !is_page(item) || !seen.insert(item.path.to_lowercase()) {
             continue;
         }
         if locked.contains(&item.path) {
@@ -103,19 +110,24 @@ pub(crate) fn read<R: Read + Seek>(parts: &mut Parts<R>) -> Result<Book, EpubErr
         lines = parts.text(&ncx.path)?.map(|t| from_ncx(&t, &folder_of(&ncx.path))).unwrap_or_default();
     }
     let contents = placed(lines, &chapters);
-    for (ix, chapter) in chapters.iter_mut().enumerate() {
-        let named = contents.iter().find(|e| e.chapter == ix).map(|e| e.name.clone());
+    // The first line of the contents that goes to each chapter, found in one pass.
+    let mut named: Vec<Option<&str>> = vec![None; chapters.len()];
+    for e in &contents {
+        named[e.chapter].get_or_insert(e.name.as_str());
+    }
+    for (chapter, named) in chapters.iter_mut().zip(named) {
         let heading = || chapter.blocks.iter().find(|b| matches!(b.kind, crate::Kind::Heading(_))).map(crate::Block::text);
-        chapter.name = named.or_else(heading);
+        chapter.name = named.map(str::to_owned).or_else(heading);
     }
     Ok(Book { title, author, chapters, contents })
 }
 
 /// Files whose words are locked (DRM), as `META-INF/encryption.xml` names them.
-fn locked_files<R: Read + Seek>(parts: &mut Parts<R>) -> Result<Vec<String>, EpubError> {
-    let Some(text) = parts.text("META-INF/encryption.xml")? else { return Ok(Vec::new()) };
-    let Ok(doc) = crate::xml(&text) else { return Ok(Vec::new()) };
-    let mut locked = Vec::new();
+fn locked_files<R: Read + Seek>(parts: &mut Parts<R>) -> Result<HashSet<String>, EpubError> {
+    let Some(text) = parts.text("META-INF/encryption.xml")? else { return Ok(HashSet::new()) };
+    let text = text::readable(&text);
+    let Ok(doc) = crate::xml(&text) else { return Ok(HashSet::new()) };
+    let mut locked = HashSet::new();
     for data in doc.descendants().filter(|n| is(n, "EncryptedData")) {
         let how = data.descendants().find(|n| is(n, "EncryptionMethod")).and_then(|n| n.attribute("Algorithm"));
         if how.is_some_and(|h| FONT_LOCKS.contains(&h)) {
@@ -191,14 +203,23 @@ fn line(depth: usize, name: String, folder: &str, href: &str) -> Option<Line> {
 
 /// The contents of an EPUB 3 book: the list in its `<nav epub:type="toc">`.
 fn from_nav(xhtml: &str, folder: &str) -> Vec<Line> {
-    let xhtml = text::with_numbered_letters(xhtml);
+    let xhtml = text::readable(xhtml);
     let Ok(doc) = crate::xml(&xhtml) else { return Vec::new() };
     let navs: Vec<Node<'_, '_>> = doc.descendants().filter(|n| is(n, "nav")).collect();
     let toc = navs.iter().find(|n| n.attribute((OPS, "type")).is_some_and(|t| t.split_whitespace().any(|t| t == "toc")));
     let Some(toc) = toc.or(navs.first()) else { return Vec::new() };
     let mut lines = Vec::new();
-    for li in toc.descendants().filter(|n| is(n, "li")) {
-        let depth = li.ancestors().take_while(|a| a != toc).filter(|a| is(a, "ol") || is(a, "ul")).count().saturating_sub(1);
+    // How many lists each element is in, found from the outside in: counting the lists around every line instead
+    // would grow as the square of how deep a hostile book nests them.
+    let mut lists: HashMap<u32, usize> = HashMap::new();
+    for n in toc.descendants().skip(1).filter(Node::is_element) {
+        let outer = n.parent().and_then(|p| lists.get(&p.id().get()).copied()).unwrap_or(0);
+        let within = outer + usize::from(is(&n, "ol") || is(&n, "ul"));
+        lists.insert(n.id().get(), within);
+        if !is(&n, "li") {
+            continue;
+        }
+        let (li, depth) = (n, within.saturating_sub(1));
         let Some(link) = li.children().find(|n| is(n, "a") || is(n, "span")) else { continue };
         let Some(href) = link.attribute("href") else { continue };
         lines.extend(line(depth, words_of(link), folder, href));
@@ -208,11 +229,19 @@ fn from_nav(xhtml: &str, folder: &str) -> Vec<Line> {
 
 /// The contents of an older book: the points of the `navMap` in `toc.ncx`.
 fn from_ncx(xml: &str, folder: &str) -> Vec<Line> {
-    let xml = text::with_numbered_letters(xml);
+    let xml = text::readable(xml);
     let Ok(doc) = crate::xml(&xml) else { return Vec::new() };
     let mut lines = Vec::new();
-    for point in doc.descendants().filter(|n| is(n, "navPoint")) {
-        let depth = point.ancestors().skip(1).filter(|a| is(a, "navPoint")).count();
+    // How many points each element is in, found from the outside in, as for `nav.xhtml`.
+    let mut points: HashMap<u32, usize> = HashMap::new();
+    for n in doc.descendants().filter(Node::is_element) {
+        let outer = n.parent().and_then(|p| points.get(&p.id().get()).copied()).unwrap_or(0);
+        let within = outer + usize::from(is(&n, "navPoint"));
+        points.insert(n.id().get(), within);
+        if !is(&n, "navPoint") {
+            continue;
+        }
+        let (point, depth) = (n, outer);
         let label = point.children().find(|n| is(n, "navLabel")).map(words_of).unwrap_or_default();
         let Some(src) = point.children().find(|n| is(n, "content")).and_then(|n| n.attribute("src")) else { continue };
         lines.extend(line(depth, label, folder, src));
@@ -222,10 +251,15 @@ fn from_ncx(xml: &str, folder: &str) -> Vec<Line> {
 
 /// The lines of the contents that go to a chapter, with the block they go to.
 fn placed(lines: Vec<Line>, chapters: &[Chapter]) -> Vec<Entry> {
+    // The chapters by their files, found once rather than for every line.
+    let mut files: HashMap<String, usize> = HashMap::new();
+    for (ix, c) in chapters.iter().enumerate() {
+        files.entry(c.path.to_ascii_lowercase()).or_insert(ix);
+    }
     let mut entries: Vec<Entry> = lines
         .into_iter()
         .filter_map(|(depth, name, path, fragment)| {
-            let chapter = chapters.iter().position(|c| c.path == path || c.path.eq_ignore_ascii_case(&path))?;
+            let chapter = *files.get(&path.to_ascii_lowercase())?;
             let block = fragment.and_then(|f| chapters[chapter].anchors.get(&f).copied()).unwrap_or(0);
             let block = block.min(chapters[chapter].blocks.len().saturating_sub(1));
             Some(Entry { depth, name, chapter, block })
