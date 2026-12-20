@@ -38,6 +38,9 @@ pub(super) struct Finding {
     nothing: bool,
     /// The whole book was searched.
     over: bool,
+    /// Pages whose words were read in their pictures while the book was being searched: the search may have passed
+    /// them already, so they are searched once it is over.
+    later: Vec<usize>,
     search: Option<Search>,
     _sub: Subscription,
 }
@@ -87,7 +90,8 @@ impl ReaderScreen {
                 InputEvent::PressEnter { shift, .. } => this.next_found(!*shift, cx),
                 _ => {}
             });
-            self.finding = Some(Finding { input, hits: Vec::new(), at: None, nothing: false, over: false, search: None, _sub: sub });
+            self.finding =
+                Some(Finding { input, hits: Vec::new(), at: None, nothing: false, over: false, later: Vec::new(), search: None, _sub: sub });
         }
         if let Some(f) = &self.finding {
             let input = f.input.clone();
@@ -100,6 +104,8 @@ impl ReaderScreen {
         let Some(f) = &mut self.finding else { return };
         let words = f.input.read(cx).value().trim().to_string();
         (f.hits, f.at, f.nothing, f.over, f.search) = (Vec::new(), None, false, false, None);
+        // What was read before this search began is searched by it.
+        f.later.clear();
         cx.notify();
         let Some(book) = self.open.as_ref().map(|o| o.book.clone()).filter(|_| !words.is_empty()) else { return };
         let stop = Arc::new(AtomicBool::new(false));
@@ -144,6 +150,7 @@ impl ReaderScreen {
         f.hits.extend(hits);
         f.over |= over;
         f.nothing = over && f.hits.is_empty();
+        let later = if over { std::mem::take(&mut f.later) } else { Vec::new() };
         if f.at.is_none() {
             let next = f.hits.iter().position(|(page, _)| *page >= here);
             if let Some(ix) = next.or((over && !f.hits.is_empty()).then_some(0)) {
@@ -151,12 +158,19 @@ impl ReaderScreen {
                 self.show_found(cx);
             }
         }
+        for page in later {
+            self.search_page(page, cx);
+        }
         cx.notify();
     }
 
-    /// A page's words came after the whole book was searched (they were read in its picture): what is on it is found too.
+    /// A page's words came (they were read in its picture): what is on it is found too. While the book is still being
+    /// searched, once that is over.
     pub(super) fn search_page(&mut self, page: usize, cx: &mut Context<Self>) {
         let Some(book) = self.open.as_ref().map(|o| o.book.clone()) else { return };
+        if let Some(f) = self.finding.as_mut().filter(|f| !f.over && f.search.is_some() && !f.later.contains(&page)) {
+            return f.later.push(page);
+        }
         let Some(f) = self.finding.as_mut().filter(|f| f.over && !f.hits.iter().any(|(p, _)| *p == page)) else { return };
         let found = cb_pdf::find_on(&book, f.input.read(cx).value().trim(), page);
         if found.is_empty() {

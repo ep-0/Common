@@ -2,11 +2,14 @@
 //! (cb-ocr). A page near sight that has no text is drawn again, large enough to be read well, and read on a background
 //! thread, one page at a time; from then on its words can be selected, quoted, marked and found as on any other page.
 //! What was read is kept: with the book while it is open, and in the cache folder, so that a book opened again is quick.
+//! What was kept is read back a page at a time, as the pages come near sight.
 
 use std::collections::HashSet;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, OnceLock};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Once, OnceLock};
+use std::time::{Duration, SystemTime};
 
 use cb_pdf::{Book, GivenWord, PageText};
 use gpui_kit::{Context, Window};
@@ -18,6 +21,12 @@ use crate::set_status;
 const SHARP: f32 = 300. / 72.;
 /// No side of the picture is longer than this, in pixels: the reader takes no more.
 const LONGEST: f32 = 8000.;
+
+/// The folder of a book not opened for this long is taken away, and so are all but this many of the newest.
+const UNUSED: Duration = Duration::from_secs(90 * 24 * 60 * 60);
+const FOLDERS: usize = 200;
+/// How much of the beginning and of the end of a file tells it from another of the same size and time.
+const ENDS: u64 = 64 << 10;
 
 /// Where what was read is kept between one opening of a book and the next.
 static KEPT_IN: OnceLock<PathBuf> = OnceLock::new();
@@ -97,8 +106,7 @@ impl ReaderScreen {
             return;
         }
         if !self.reading.looked {
-            let book = open.book.clone();
-            return self.look_out_kept(book, cx);
+            return self.look_out_kept(cx);
         }
         let wanted = |page: &usize| {
             !self.reading.read.contains(page) && self.texts.get(page).is_some_and(|t| t.chars.is_empty())
@@ -144,24 +152,32 @@ impl ReaderScreen {
         .detach();
     }
 
-    /// Gives the book what was read in its pictures before, the first time.
-    fn look_out_kept(&mut self, book: Book, cx: &mut Context<Self>) {
+    /// Looks out where what was read in the book's pictures before is kept, the first time. The pages are read from
+    /// there one by one as they are wanted (`read_page`).
+    fn look_out_kept(&mut self, cx: &mut Context<Self>) {
         let Some(path) = self.row.as_ref().map(|r| r.path.clone()) else { return };
         self.reading.busy = true;
         let looking = cx.background_executor().spawn(async move {
-            let kept = KEPT_IN.get().and_then(|folder| folder_of(folder, &path));
-            let pages = kept.as_deref().map(|kept| kept_pages(kept, &book)).unwrap_or_default();
-            (kept, pages)
+            let folder = KEPT_IN.get()?;
+            prune_once(folder);
+            let kept = folder_of(folder, &path)?;
+            // It is used now: it is not taken away for a while.
+            if kept.is_dir() {
+                let _ = std::fs::write(kept.join("used"), "");
+            }
+            // A page with words was kept: some page of the book is a picture. (A blank page is kept as "words" alone.)
+            let words = |f: std::fs::DirEntry| {
+                f.path().extension().is_some_and(|e| e == "txt") && f.metadata().is_ok_and(|m| m.len() > "words\n".len() as u64)
+            };
+            let any = std::fs::read_dir(&kept).is_ok_and(|mut files| files.any(|f| f.is_ok_and(words)));
+            Some((kept, any))
         });
         cx.spawn(async move |this, cx| {
-            let (kept, pages) = looking.await;
+            let looked = looking.await;
             this.update(cx, |this, cx| {
-                (this.reading.busy, this.reading.looked, this.reading.kept) = (false, true, kept);
-                this.reading.pictures |= !pages.is_empty();
-                for (page, text) in pages {
-                    this.texts.insert(page, text);
-                    this.reading.read.insert(page);
-                }
+                (this.reading.busy, this.reading.looked) = (false, true);
+                this.reading.pictures |= looked.as_ref().is_some_and(|(_, any)| *any);
+                this.reading.kept = looked.map(|(kept, _)| kept);
                 cx.notify();
             })
             .ok();
@@ -170,13 +186,20 @@ impl ReaderScreen {
     }
 }
 
-/// Reads a page's picture, gives the book its words and keeps them. On a background thread.
+/// Reads a page's picture, gives the book its words and keeps them; or what was kept of it before. On a background
+/// thread.
 fn read_page(book: &Book, page: usize, (wide, high): (f32, f32), kept: Option<&Path>) -> Result<Seen, Unread> {
-    if !book.text(page).chars.is_empty() {
+    if let Some(lines) = kept.and_then(|kept| kept_page(&kept.join(format!("{page}.txt")))) {
+        let text = Arc::new(PageText::of_lines(&lines));
+        book.give_text(page, text.clone());
+        return Ok(Seen::Read(text));
+    }
+    if !book.text_shared(page).chars.is_empty() {
         return Ok(Seen::Own);
     }
     let scale = SHARP.min(LONGEST / wide.max(high).max(1.));
-    let drawn = book.draw(page, scale);
+    // A page that could not be drawn is not read: in a blank picture nothing would be found, and kept as its words.
+    let Some(drawn) = book.draw_to_read(page, scale) else { return Err(Unread::Other) };
     let lines = match cb_ocr::read(&drawn.bgra, drawn.width, drawn.height) {
         Ok(lines) => lines,
         Err(cb_ocr::Unread::NoReader) => return Err(Unread::NoReader),
@@ -196,12 +219,69 @@ fn read_page(book: &Book, page: usize, (wide, high): (f32, f32), kept: Option<&P
     Ok(Seen::Read(text))
 }
 
-/// The folder for a book's pages: named for the file's size and the time it was last changed, so a file that is
-/// changed is read again.
+/// The folder for a book's pages: named for the file's size, the time it was last changed, and a hash of where it is
+/// and of its first and last bytes, so a file that is changed is read again and two files are never taken for one.
 fn folder_of(folder: &Path, book: &Path) -> Option<PathBuf> {
     let about = std::fs::metadata(book).ok()?;
     let changed = about.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_nanos();
-    Some(folder.join(format!("{}-{changed}", about.len())))
+    let place = book.to_string_lossy().to_lowercase();
+    let ends = ends_of(book, about.len())?;
+    let hash = hash(&[place.as_bytes(), &ends]);
+    Some(folder.join(format!("{}-{changed}-{hash:016x}", about.len())))
+}
+
+/// The first and the last bytes of a file.
+fn ends_of(book: &Path, len: u64) -> Option<Vec<u8>> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut file = std::fs::File::open(book).ok()?;
+    let mut bytes = Vec::new();
+    file.by_ref().take(ENDS).read_to_end(&mut bytes).ok()?;
+    if len > ENDS {
+        file.seek(SeekFrom::Start(len.saturating_sub(ENDS).max(ENDS))).ok()?;
+        file.take(ENDS).read_to_end(&mut bytes).ok()?;
+    }
+    Some(bytes)
+}
+
+/// FNV-1a: a hash that stays the same from one version of the app to the next, as the name of a folder must.
+fn hash(parts: &[&[u8]]) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for part in parts {
+        for b in part.iter().chain(&[0xff]) {
+            h = (h ^ u64::from(*b)).wrapping_mul(0x0100_0000_01b3);
+        }
+    }
+    h
+}
+
+/// Takes away the folders of books not opened for a long while, and all but the newest when there are many: once
+/// each time the app runs.
+fn prune_once(folder: &Path) {
+    static PRUNED: Once = Once::new();
+    PRUNED.call_once(|| prune(folder, SystemTime::now()));
+}
+
+fn prune(folder: &Path, now: SystemTime) {
+    let Ok(entries) = std::fs::read_dir(folder) else { return };
+    // Only folders named as `folder_of` names them.
+    let ours = |name: &str| name.contains('-') && name.chars().all(|c| c.is_ascii_hexdigit() || c == '-');
+    let mut books: Vec<(SystemTime, PathBuf)> = entries
+        .flatten()
+        .filter(|e| e.file_name().to_str().is_some_and(ours) && e.path().is_dir())
+        .map(|e| (last_used(&e.path()), e.path()))
+        .collect();
+    books.sort_by(|a, b| b.0.cmp(&a.0));
+    for (newer, (used, path)) in books.iter().enumerate() {
+        if newer >= FOLDERS || now.duration_since(*used).is_ok_and(|unused| unused > UNUSED) {
+            let _ = std::fs::remove_dir_all(path);
+        }
+    }
+}
+
+/// When a book's folder was last used: when the book was opened, else when a page was kept.
+fn last_used(book: &Path) -> SystemTime {
+    let when = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
+    when(&book.join("used")).or_else(|| when(book)).unwrap_or(SystemTime::UNIX_EPOCH)
 }
 
 /// Writes a page's words: a line for each word (left, top, right, bottom, the word, between tabs), an empty line
@@ -214,7 +294,10 @@ fn keep(folder: &Path, page: usize, lines: &[Vec<GivenWord>]) {
         }
         out.push('\n');
     }
-    let (part, whole) = (folder.join(format!("{page}.part")), folder.join(format!("{page}.txt")));
+    // A name of its own: two tabs on one book may be writing the same page.
+    static WRITTEN: AtomicU64 = AtomicU64::new(0);
+    let part = folder.join(format!("{page}.{}-{}.part", std::process::id(), WRITTEN.fetch_add(1, Ordering::Relaxed)));
+    let whole = folder.join(format!("{page}.txt"));
     let written = std::fs::create_dir_all(folder).and_then(|()| std::fs::write(&part, out)).and_then(|()| std::fs::rename(&part, &whole));
     if written.is_err() {
         let _ = std::fs::remove_file(&part);
@@ -241,22 +324,6 @@ fn kept_page(file: &Path) -> Option<Vec<Vec<GivenWord>>> {
     Some(lines)
 }
 
-/// Every page of the book that was read before, given to the book.
-fn kept_pages(folder: &Path, book: &Book) -> Vec<(usize, Arc<PageText>)> {
-    let Ok(files) = std::fs::read_dir(folder) else { return Vec::new() };
-    let mut pages = Vec::new();
-    for file in files.flatten() {
-        let path = file.path();
-        let page = path.file_name().and_then(|n| n.to_str()?.strip_suffix(".txt")?.parse::<usize>().ok());
-        let Some(page) = page.filter(|p| *p < book.pages()) else { continue };
-        let Some(lines) = kept_page(&path) else { continue };
-        let text = Arc::new(PageText::of_lines(&lines));
-        book.give_text(page, text.clone());
-        pages.push((page, text));
-    }
-    pages
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -273,6 +340,74 @@ mod tests {
         assert_eq!(kept_page(&folder.join("2.txt")), Some(lines));
         assert_eq!(kept_page(&folder.join("0.txt")), Some(Vec::new()));
         assert!(!folder.join("2.part").exists());
+        let parts = std::fs::read_dir(&folder).expect("the folder").flatten();
+        assert!(parts.filter(|f| f.path().extension().is_some_and(|e| e == "part")).count() == 0);
         let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[test]
+    fn a_page_that_cannot_be_drawn_is_neither_read_nor_kept() {
+        let folder = std::env::temp_dir().join(format!("cb-read-undrawn-{}", std::process::id()));
+        let book = Book::from_bytes(cb_pdf::made::pictures()).expect("it opens");
+        // A page that is not there cannot be drawn, as one that breaks the drawing or takes too long.
+        let read = read_page(&book, 7, (420., 595.), Some(&folder));
+        assert!(matches!(read, Err(Unread::Other)));
+        assert!(!folder.join("7.txt").exists());
+        assert!(book.draw_to_read(7, 1.).is_none());
+        assert!(book.draw_to_read(0, 1.).is_some_and(|d| (d.width, d.height) == (420, 595)));
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[test]
+    fn a_page_kept_before_is_read_back_when_it_is_wanted() {
+        let folder = std::env::temp_dir().join(format!("cb-read-again-{}", std::process::id()));
+        keep(&folder, 1, &[vec![("Wonder".to_owned(), [50., 62., 86., 70.])]]);
+        let book = Book::from_bytes(cb_pdf::made::pictures()).expect("it opens");
+        assert!(book.given(1).is_none(), "nothing is read before it is wanted");
+        let read = read_page(&book, 1, (420., 595.), Some(&folder));
+        assert!(matches!(read, Ok(Seen::Read(text)) if text.text == "Wonder"));
+        assert_eq!(book.text(1).text, "Wonder");
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[test]
+    fn two_books_of_one_size_and_time_are_kept_apart() {
+        let dir = std::env::temp_dir().join(format!("cb-read-two-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("a folder");
+        let (one, two) = (dir.join("one.pdf"), dir.join("two.pdf"));
+        std::fs::write(&one, b"%PDF one book").expect("written");
+        std::fs::write(&two, b"%PDF two book").expect("written");
+        let at = SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+        for file in [&one, &two] {
+            std::fs::File::options().write(true).open(file).and_then(|f| f.set_modified(at)).expect("the time");
+        }
+        let kept = Path::new("kept");
+        assert_ne!(folder_of(kept, &one), folder_of(kept, &two));
+        assert_eq!(folder_of(kept, &one), folder_of(kept, &one));
+        // The same bytes in another place are another book too.
+        std::fs::copy(&one, dir.join("three.pdf")).expect("copied");
+        let three = dir.join("three.pdf");
+        std::fs::File::options().write(true).open(&three).and_then(|f| f.set_modified(at)).expect("the time");
+        assert_ne!(folder_of(kept, &one), folder_of(kept, &three));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn folders_of_books_not_opened_for_long_are_taken_away() {
+        let root = std::env::temp_dir().join(format!("cb-read-prune-{}", std::process::id()));
+        let now = SystemTime::now();
+        let made = |name: &str, ago: u64| {
+            let book = root.join(name);
+            std::fs::create_dir_all(&book).expect("a folder");
+            std::fs::write(book.join("used"), "").expect("written");
+            let at = now - Duration::from_secs(ago * 24 * 60 * 60);
+            std::fs::File::options().write(true).open(book.join("used")).and_then(|f| f.set_modified(at)).expect("the time");
+            book
+        };
+        let (old, new, other) = (made("12-34-ab", 120), made("12-35-cd", 3), made("notes", 400));
+        prune(&root, now);
+        assert!(!old.exists() && new.exists(), "only the old one goes");
+        assert!(other.exists(), "what is not a book's folder stays");
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

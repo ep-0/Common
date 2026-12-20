@@ -5,6 +5,11 @@
 //! Elsewhere than on Windows nothing is found. The reading is done on a thread of its own, made ready there for
 //! Windows' components, and the caller waits for it: call it from a background thread, never the window's.
 
+/// How long a picture may take to be read. After it the picture counts as not read, and the next one may be: were
+/// Windows ever to hang over one, reading would otherwise stop for good.
+#[cfg(windows)]
+const LONGEST: std::time::Duration = std::time::Duration::from_secs(60);
+
 /// A word and where it stands: pixels from the top left corner of the picture.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Word {
@@ -110,7 +115,18 @@ mod on_windows {
             BitmapAlphaMode::Premultiplied,
         )
         .map_err(failed)?;
-        let result = engine.RecognizeAsync(&bitmap).map_err(failed)?.join().map_err(failed)?;
+        let reading = engine.RecognizeAsync(&bitmap).map_err(failed)?;
+        let (done, waiting) = std::sync::mpsc::channel();
+        reading
+            .when(move |_| {
+                let _ = done.send(());
+            })
+            .map_err(failed)?;
+        if waiting.recv_timeout(super::LONGEST).is_err() {
+            let _ = reading.Cancel();
+            return Err(Unread::Failed("it took too long".to_owned()));
+        }
+        let result = reading.GetResults().map_err(failed)?;
         let mut lines = Vec::new();
         for line in result.Lines().map_err(failed)? {
             let mut words = Vec::new();

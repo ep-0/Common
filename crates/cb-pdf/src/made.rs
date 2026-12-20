@@ -121,6 +121,13 @@ pub fn bekker() -> Vec<u8> {
     write_as(&pages, "", "", "<< /Title (Metaphysics) /Author (Aristotle) >>")
 }
 
+/// A book of pages with numbers in the margin: for each page its lines, and the line each number stands at and what it
+/// says; `x` is where the numbers begin, from the left edge.
+pub fn margined(pages: &[(&[&str], &[(usize, &str)])], x: f32) -> Vec<u8> {
+    let pages: Vec<String> = pages.iter().map(|(lines, margin)| beside(lines, margin, x)).collect();
+    write_as(&pages, "", "", "<< /Title (Republic) /Author (Plato) >>")
+}
+
 /// The same book, but it needs a password.
 pub fn locked() -> Vec<u8> {
     // The empty password does not give these keys, so the file cannot be opened without the right one.
