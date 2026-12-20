@@ -607,6 +607,22 @@ fn segmented_layout_matches_whole_line_layout() {
 }
 
 #[test]
+fn a_screen_reader_is_given_the_whole_text_as_it_changes() {
+    let mut t = T::open("One paragraph.\n\nAnother one.\n");
+    VisualTestContext::from_window(t.win.into(), &t.cx).simulate_accessibility_activation();
+    let tree = |t: &mut T| {
+        t.frame();
+        t.cx.update_window(t.win.into(), |_, window, _| window.debug_a11y_tree_json()).unwrap().expect("a tree")
+    };
+    assert!(tree(&mut t).contains("One paragraph.\\nAnother one."));
+    // Made once while the text stays the same, and again once it changed.
+    assert!(tree(&mut t).contains("One paragraph.\\nAnother one."));
+    t.set_caret(0, 0);
+    t.input("Yes. ");
+    assert!(tree(&mut t).contains("Yes. One paragraph.\\nAnother one."));
+}
+
+#[test]
 fn a_text_that_can_only_be_read_stays_as_it_is() {
     let mut t = T::open(SAMPLE);
     let before = t.with(|v| {

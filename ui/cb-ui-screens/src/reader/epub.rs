@@ -3,12 +3,14 @@
 //! footnote ("Plato, *The Republic*, bk. VII."). The text is a read-only RichTextView; marks in the book have a quiet
 //! line under them. Where one is in the book is kept as the chapter and how many paragraphs into it.
 
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
 use cb_epub::{EpubError, Kind};
-use cb_richtext::{Position, Selection};
+use cb_richtext::{BlockId, Position, Selection};
 use cb_types::{BookFile, BookMark, BookMarkId, Timestamp};
 use cb_ui_kit::shell;
 use cb_ui_kit::theme::{c, colors, px};
@@ -31,6 +33,13 @@ use super::{
 use crate::essay::last_essay;
 use crate::{page_width, set_status};
 
+/// How long Find waits after a key before it looks through the book.
+const TYPED: Duration = Duration::from_millis(150);
+/// The most places Find shows: a word on every page of a long book is not gone through one by one.
+const MOST_FOUND: usize = 5_000;
+/// How far from where it was kept a mark's words are looked for first, in bytes of the chapter's text.
+const NEAR: usize = 4_000;
+
 /// Whether the file is an EPUB, by its name.
 pub(crate) fn is_epub(path: &Path) -> bool {
     path.extension().is_some_and(|e| e.eq_ignore_ascii_case("epub"))
@@ -42,6 +51,14 @@ pub(super) struct Epub {
     pub(super) view: Entity<RichTextView>,
     /// The first paragraph of each chapter in the text.
     starts: Vec<usize>,
+    /// Where each paragraph is in the text, by its id.
+    index: HashMap<BlockId, usize>,
+    /// The words for finding: every paragraph's text with small letters, one after another with a line break between.
+    folded: Arc<str>,
+    /// Where each paragraph begins in `folded`; less where its chapter begins, that is where it begins in the chapter.
+    begins: Arc<[usize]>,
+    /// Marks whose words are no longer where they were kept, nor anywhere in their chapter: nothing is underlined for them.
+    astray: HashSet<BookMarkId>,
     finding: Option<Finding>,
     /// What was kept of the place: the chapter, and how many paragraphs into it.
     stored: (u32, f32),
@@ -51,8 +68,11 @@ pub(super) struct Epub {
 
 struct Finding {
     input: Entity<InputState>,
-    hits: Vec<(cb_richtext::BlockId, Range<usize>)>,
+    hits: Vec<(BlockId, Range<usize>)>,
     at: Option<usize>,
+    /// The words the hits are for. While the box holds others, the book is still being looked through.
+    sought: String,
+    looking: Option<Task<()>>,
     _sub: Subscription,
 }
 
@@ -65,35 +85,170 @@ struct Passage {
     parts: Vec<(usize, Range<usize>)>,
 }
 
-/// The book as Markdown, and how many paragraphs each chapter has in it.
+/// The book as Markdown, and where the text of each chapter begins in it.
 fn written(book: &cb_epub::Book) -> (String, Vec<usize>) {
     let mut all = String::new();
-    let mut counts = Vec::with_capacity(book.chapters.len());
+    let mut begins = Vec::with_capacity(book.chapters.len());
     for chapter in &book.chapters {
-        let lines: Vec<String> = chapter.blocks.iter().map(line).collect();
-        let text = lines.join("\n\n");
-        // As many as the text has once it is read, whatever Markdown makes of a line.
-        counts.push(cb_richtext::Editor::from_markdown(&text).doc.blocks.len());
         if !all.is_empty() {
             all.push_str("\n\n");
         }
-        all.push_str(&text);
+        begins.push(all.len());
+        for (ix, block) in chapter.blocks.iter().enumerate() {
+            if ix > 0 {
+                all.push_str("\n\n");
+            }
+            all.push_str(&line(block));
+        }
     }
-    (all, counts)
+    (all, begins)
+}
+
+/// The book made ready away from the window: its text read once, and what is needed to find one's way in it.
+struct Prepared {
+    book: cb_epub::Book,
+    editor: cb_richtext::Editor,
+    starts: Vec<usize>,
+    index: HashMap<BlockId, usize>,
+    folded: Arc<str>,
+    begins: Arc<[usize]>,
+}
+
+/// Reads the book's text, once, with all that is worked out from it. This is slow for a long book, so it is done in
+/// the background, and the window gets it finished.
+fn prepare(book: cb_epub::Book) -> Prepared {
+    let (markdown, chapters) = written(&book);
+    let editor = cb_richtext::Editor::from_markdown(&markdown);
+    drop(markdown);
+    let blocks = &editor.doc.blocks;
+    // A chapter has as many paragraphs as the text has once it is read, whatever Markdown makes of a line: each
+    // paragraph is in the chapter its Markdown begins in.
+    let mut starts = Vec::with_capacity(chapters.len());
+    let (mut ix, mut at) = (0, 0);
+    for begin in chapters {
+        while let Some(b) = blocks.get(ix) {
+            at = b.src.as_ref().map_or(at, |s| s.range.start);
+            if at >= begin {
+                break;
+            }
+            ix += 1;
+        }
+        starts.push(ix);
+    }
+    let index = blocks.iter().enumerate().map(|(ix, b)| (b.id, ix)).collect();
+    let mut folded = String::with_capacity(blocks.iter().map(|b| b.inline.len() + 1).sum());
+    let mut begins = Vec::with_capacity(blocks.len());
+    for b in blocks {
+        if !begins.is_empty() {
+            folded.push('\n');
+        }
+        begins.push(folded.len());
+        fold_into(&b.inline.text, &mut folded);
+    }
+    Prepared { book, editor, starts, index, folded: folded.into(), begins: begins.into() }
+}
+
+/// Puts the words in with small letters, wherever a small letter is as long as its capital: so every place in what
+/// comes out is the same place in the words.
+fn fold_into(words: &str, into: &mut String) {
+    for ch in words.chars() {
+        if ch.is_ascii() {
+            into.push(ch.to_ascii_lowercase());
+            continue;
+        }
+        let mut small = ch.to_lowercase();
+        match (small.next(), small.next()) {
+            (Some(s), None) if s.len_utf8() == ch.len_utf8() => into.push(s),
+            _ => into.push(ch),
+        }
+    }
+}
+
+/// Where the words are in the book (at most `MOST_FOUND` places), as paragraphs and bytes in them, and which of them is
+/// the first from a paragraph on. Capitals do not count.
+fn find_in(folded: &str, begins: &[usize], wanted: &str, from: usize) -> (Vec<(usize, Range<usize>)>, Option<usize>) {
+    let mut sought = String::with_capacity(wanted.len());
+    fold_into(wanted, &mut sought);
+    let (mut hits, mut here) = (Vec::new(), None);
+    if sought.is_empty() {
+        return (hits, here);
+    }
+    for (at, _) in folded.match_indices(sought.as_str()) {
+        let ix = begins.partition_point(|b| *b <= at).saturating_sub(1);
+        // Words that would run on into the next paragraph are not there.
+        if begins.get(ix + 1).is_some_and(|next| at + sought.len() >= *next) {
+            continue;
+        }
+        if here.is_none() && ix >= from {
+            here = Some(hits.len());
+        }
+        let start = at - begins[ix];
+        hits.push((ix, start..start + sought.len()));
+        if hits.len() == MOST_FOUND {
+            break;
+        }
+    }
+    (hits, here)
+}
+
+/// Where a mark's words are in its chapter's text now: where they were kept, else the nearest place within a few pages
+/// of it, else the nearest anywhere in the chapter.
+fn found_again(text: &str, words: &str, at: usize) -> Option<usize> {
+    if text.get(at..at + words.len()) == Some(words) {
+        return Some(at);
+    }
+    let (mut lo, mut hi) = (at.saturating_sub(NEAR).min(text.len()), (at + words.len() + NEAR).min(text.len()));
+    while !text.is_char_boundary(lo) {
+        lo -= 1;
+    }
+    while !text.is_char_boundary(hi) {
+        hi += 1;
+    }
+    let nearest = |within: &str, from: usize| within.match_indices(words).map(|(i, _)| i + from).min_by_key(|i| i.abs_diff(at));
+    nearest(&text[lo..hi], lo).or_else(|| nearest(text, 0))
+}
+
+/// A character CommonMark counts as punctuation where a run of italics begins or ends.
+fn is_mark(ch: char) -> bool {
+    !ch.is_alphanumeric() && !ch.is_whitespace()
 }
 
 /// A heading, a paragraph or a paragraph of a quotation, as a line of Markdown.
 fn line(block: &cb_epub::Block) -> String {
-    let mut text = String::new();
+    // Italics side by side are one run: "*a**b*" would not read as italics.
+    let mut spans: Vec<(String, bool)> = Vec::new();
     for span in &block.spans {
-        let words = escaped(&span.text);
-        if !span.italic || words.trim().is_empty() {
-            text.push_str(&words);
+        match spans.last_mut() {
+            Some((text, italic)) if *italic == span.italic => text.push_str(&span.text),
+            _ => spans.push((span.text.clone(), span.italic)),
+        }
+    }
+    let mut text = String::new();
+    for (ix, (words, italic)) in spans.iter().enumerate() {
+        if !*italic || words.trim().is_empty() {
+            text.push_str(&escaped(words));
             continue;
         }
         let core = words.trim();
-        let (before, after) = (&words[..words.len() - words.trim_start().len()], &words[words.trim_end().len()..]);
-        text.push_str(&format!("{before}*{core}*{after}"));
+        let (lead, trail) = (&words[..words.len() - words.trim_start().len()], &words[words.trim_end().len()..]);
+        let before = lead.chars().last().or_else(|| ix.checked_sub(1).and_then(|i| spans[i].0.chars().last()));
+        let after = trail.chars().next().or_else(|| spans.get(ix + 1).and_then(|s| s.0.chars().next()));
+        // Italics that begin or end with a mark (".", "'") right beside a letter would not open or close: "*word.*s"
+        // stays as it is typed. Those marks are left upright, outside the run.
+        let (mut upright_before, mut core) = ("", core);
+        if before.is_some_and(char::is_alphanumeric) {
+            (upright_before, core) = core.split_at(core.len() - core.trim_start_matches(is_mark).len());
+        }
+        let mut upright_after = "";
+        if after.is_some_and(char::is_alphanumeric) {
+            (core, upright_after) = core.split_at(core.trim_end_matches(is_mark).len());
+        }
+        if core.is_empty() {
+            text.push_str(&escaped(words));
+            continue;
+        }
+        let [lead, upright_before, core, upright_after, trail] = [lead, upright_before, core, upright_after, trail].map(escaped);
+        text.push_str(&format!("{lead}{upright_before}*{core}*{upright_after}{trail}"));
     }
     match block.kind {
         // No heading of the first level: a text that begins with one would take it for its title.
@@ -140,33 +295,54 @@ impl Epub {
     }
 
     /// Where a paragraph's words begin in the text of its chapter.
-    fn offset_in_chapter(&self, ix: usize, cx: &App) -> usize {
-        let blocks = &self.view.read(cx).editor.doc.blocks;
+    fn offset_in_chapter(&self, ix: usize) -> usize {
         let from = self.starts[self.chapter_of(ix)];
-        blocks[from..ix].iter().map(|b| b.inline.len() + 1).sum()
+        let at = |ix: usize| self.begins.get(ix).copied().unwrap_or_default();
+        at(ix).saturating_sub(at(from))
+    }
+
+    /// The paragraphs of a chapter, as a range of the text's.
+    fn paragraphs_of(&self, chapter: usize) -> Range<usize> {
+        let all = self.begins.len();
+        let from = self.starts.get(chapter).copied().unwrap_or(all).min(all);
+        from..self.starts.get(chapter + 1).copied().unwrap_or(all).clamp(from, all)
     }
 
     /// The paragraphs a stretch of a chapter's text is in, with what of each.
-    fn in_paragraphs(&self, chapter: usize, range: Range<usize>, cx: &App) -> Vec<(cb_richtext::BlockId, Range<usize>)> {
+    fn in_paragraphs(&self, chapter: usize, range: Range<usize>, cx: &App) -> Vec<(BlockId, Range<usize>)> {
         let blocks = &self.view.read(cx).editor.doc.blocks;
-        let (from, to) = (self.starts[chapter], self.starts.get(chapter + 1).copied().unwrap_or(blocks.len()));
-        let mut at = 0;
+        let paragraphs = self.paragraphs_of(chapter);
+        let (from, to) = (paragraphs.start, paragraphs.end.min(blocks.len()));
+        let base = self.begins.get(from).copied().unwrap_or_default();
+        // The last paragraph that begins before the stretch does, and on from there.
+        let first = from + self.begins[from..to.max(from)].partition_point(|b| b - base <= range.start);
         let mut out = Vec::new();
-        for b in &blocks[from.min(blocks.len())..to.min(blocks.len())] {
+        for ix in first.saturating_sub(1).max(from)..to {
+            let (at, b) = (self.begins[ix] - base, &blocks[ix]);
+            if at >= range.end {
+                break;
+            }
             let (start, end) = (range.start.max(at), range.end.min(at + b.inline.len()));
             if start < end {
                 out.push((b.id, start - at..end - at));
             }
-            at += b.inline.len() + 1;
         }
         out
+    }
+
+    /// A chapter's text, its paragraphs one after another with a line break between: what the places of marks count in.
+    fn chapter_text(&self, chapter: usize, cx: &App) -> String {
+        let blocks = &self.view.read(cx).editor.doc.blocks;
+        let paragraphs = self.paragraphs_of(chapter);
+        let texts: Vec<&str> = blocks[paragraphs.start.min(blocks.len())..paragraphs.end.min(blocks.len())].iter().map(|b| b.text()).collect();
+        texts.join("\n")
     }
 }
 
 impl ReaderScreen {
     pub(super) fn read_epub(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         self.problem = None;
-        let reading = cx.background_executor().spawn(async move { cb_epub::open(&path) });
+        let reading = cx.background_executor().spawn(async move { cb_epub::open(&path).map(prepare) });
         cx.spawn_in(window, async move |this, cx| {
             let read = reading.await;
             this.update_in(cx, |this, window, cx| {
@@ -183,20 +359,22 @@ impl ReaderScreen {
         .detach();
     }
 
-    fn epub_opened(&mut self, book: cb_epub::Book, window: &mut Window, cx: &mut Context<Self>) {
+    fn epub_opened(&mut self, ready: Prepared, window: &mut Window, cx: &mut Context<Self>) {
+        let Prepared { book, editor, starts, index, folded, begins } = ready;
         let unnamed = self.row.as_ref().is_some_and(|r| r.title.is_none() && r.author.is_none());
         if unnamed && (book.title.is_some() || book.author.is_some()) {
             self.name(book.title.clone(), book.author.clone(), window, cx);
         }
-        let (markdown, counts) = written(&book);
         let prose = cb_ui_kit::families(cx).prose;
         let view = cx.new(|cx| {
-            let mut v = RichTextView::new(&markdown, window, cx);
+            let mut v = RichTextView::with_editor(editor, window, cx);
             v.use_studio_style(prose);
             v.read_only = true;
             v.name = "Text of the book".into();
             let (quote, mark): (Box<dyn gpui_kit::Action>, Box<dyn gpui_kit::Action>) = (Box::new(QuoteInEssay), Box::new(MarkWords));
             v.selection_commands = vec![("Quote in essay".into(), quote), ("Mark".into(), mark)];
+            // They act on the book, not on its text, so they are offered though the text can only be read.
+            v.reading_commands = true;
             v
         });
         let look = crate::essay_look::follow(&view, cx);
@@ -204,23 +382,22 @@ impl ReaderScreen {
             this.epub_moved(cx);
             cx.notify();
         });
-        let mut starts = Vec::with_capacity(counts.len());
-        let mut at = 0;
-        for count in counts {
-            starts.push(at);
-            at += count;
-        }
         let (chapter, place) = self.row.as_ref().map(|r| (r.page, r.place)).unwrap_or_default();
         let chapter = (chapter as usize).min(starts.len().saturating_sub(1));
         self.epub = Some(Epub {
             book: Arc::new(book),
             view: view.clone(),
             starts,
+            index,
+            folded,
+            begins,
+            astray: HashSet::new(),
             finding: None,
             stored: (chapter as u32, place),
             leaving: None,
             _subs: vec![look, moved],
         });
+        self.place_marks(cx);
         self.underline_marks(cx);
         // Opened to show where a quotation in the essay was taken from: there, not where one left off.
         if let Some(asked) = self.quoted.take()
@@ -230,8 +407,9 @@ impl ReaderScreen {
         }
         let top = self.epub.as_ref().map(|e| e.starts[chapter] as f32 + place.max(0.)).unwrap_or_default();
         let first = self.epub.as_ref().map(|e| e.starts[chapter]).unwrap_or_default();
-        let blocks = &view.read(cx).editor.doc.blocks;
-        let caret: usize = blocks[..first.min(blocks.len())].iter().map(|b| b.inline.len() + 1).sum();
+        // Where the chapter's first paragraph begins in the whole text, as its paragraphs one after another with one
+        // byte between.
+        let caret = self.epub.as_ref().and_then(|e| e.begins.get(first).copied()).unwrap_or_default();
         view.update(cx, |v, cx| v.go_to_place(caret, top, window, cx));
     }
 
@@ -260,7 +438,7 @@ impl ReaderScreen {
     pub(super) fn show_quoted_epub(&mut self, words: &str, cx: &mut Context<Self>) -> bool {
         let Some(e) = &self.epub else { return false };
         let Some(mark) = super::back::quoted_from(&self.marks, words) else { return false };
-        if mark.page as usize >= e.starts.len() {
+        if mark.page as usize >= e.starts.len() || e.astray.contains(&mark.id) {
             return false;
         }
         let parts = e.in_paragraphs(mark.page as usize, mark.start as usize..mark.end as usize, cx);
@@ -313,13 +491,39 @@ impl ReaderScreen {
         }));
     }
 
+    /// A mark is kept as a place in the text of its chapter. If the book was replaced, or its words are read a little
+    /// differently now, that place may no longer hold the mark's words: they are looked for near it, then in the
+    /// whole chapter, and the mark is put where they are. A mark whose words are nowhere in its chapter is kept, but
+    /// nothing is underlined for it: other words would be.
+    fn place_marks(&mut self, cx: &mut Context<Self>) {
+        let Some(e) = &mut self.epub else { return };
+        let mut texts: HashMap<usize, String> = HashMap::new();
+        for m in &mut self.marks {
+            let chapter = m.page as usize;
+            // Marks of the time before their words were kept cannot be checked.
+            if chapter >= e.starts.len() || m.words.is_empty() {
+                continue;
+            }
+            let text = texts.entry(chapter).or_insert_with(|| e.chapter_text(chapter, cx));
+            if text.get(m.start as usize..m.end as usize) == Some(m.words.as_str()) {
+                continue;
+            }
+            match found_again(text, &m.words, m.start as usize) {
+                Some(at) => (m.start, m.end) = (at as u32, (at + m.words.len()) as u32),
+                None => {
+                    e.astray.insert(m.id);
+                }
+            }
+        }
+    }
+
     /// The marks of the book have a quiet line under them.
     fn underline_marks(&mut self, cx: &mut Context<Self>) {
         let Some(e) = &self.epub else { return };
         let lines: Vec<_> = self
             .marks
             .iter()
-            .filter(|m| (m.page as usize) < e.starts.len())
+            .filter(|m| (m.page as usize) < e.starts.len() && !e.astray.contains(&m.id))
             .flat_map(|m| e.in_paragraphs(m.page as usize, m.start as usize..m.end as usize, cx))
             .collect();
         e.view.update(cx, |v, cx| {
@@ -336,17 +540,16 @@ impl ReaderScreen {
             return None;
         }
         let words = v.editor.selected_plain().trim().to_owned();
-        let blocks = &v.editor.doc.blocks;
         let mut parts: Vec<(usize, Range<usize>)> = Vec::new();
         let mut place = None;
         for (id, range) in v.editor.selected_ranges() {
-            let Some(ix) = blocks.iter().position(|b| b.id == id) else { continue };
+            let Some(&ix) = e.index.get(&id) else { continue };
             if range.is_empty() {
                 continue;
             }
             let chapter = e.chapter_of(ix);
             place.get_or_insert_with(|| e.book.place_name(chapter, ix - e.starts[chapter]));
-            let base = e.offset_in_chapter(ix, cx);
+            let base = e.offset_in_chapter(ix);
             let range = base + range.start..base + range.end;
             match parts.last_mut() {
                 Some((c, r)) if *c == chapter => r.end = range.end,
@@ -381,17 +584,15 @@ impl ReaderScreen {
         let mut new = Vec::new();
         for (chapter, range) in &passage.parts {
             let (on, start, end) = (*chapter as u32, range.start as u32, range.end as u32);
-            if self.marks.iter().any(|m| m.page == on && m.start <= start && end <= m.end) {
+            if self.marks.iter().any(|m| m.page == on && m.start <= start && end <= m.end && !e.astray.contains(&m.id)) {
                 continue;
             }
             let blocks = &e.view.read(cx).editor.doc.blocks;
-            let words: Vec<String> = e
-                .in_paragraphs(*chapter, range.clone(), cx)
-                .into_iter()
-                .filter_map(|(id, r)| blocks.iter().find(|b| b.id == id).map(|b| b.inline.text[r].to_owned()))
-                .collect();
-            let first = e.in_paragraphs(*chapter, range.clone(), cx).first().map(|(id, _)| *id);
-            let ix = first.and_then(|id| blocks.iter().position(|b| b.id == id)).unwrap_or(e.starts[*chapter]);
+            let within = e.in_paragraphs(*chapter, range.clone(), cx);
+            let words: Vec<&str> =
+                within.iter().filter_map(|(id, r)| e.index.get(id).map(|&ix| &blocks[ix].inline.text[r.clone()])).collect();
+            let first = within.first().and_then(|(id, _)| e.index.get(id).copied());
+            let ix = first.unwrap_or(e.starts[*chapter]).max(e.starts[*chapter]);
             new.push(BookMark {
                 id: BookMarkId::new(),
                 book: self.id,
@@ -419,10 +620,11 @@ impl ReaderScreen {
         if !caret.is_collapsed() {
             return None;
         }
-        let ix = v.editor.doc.blocks.iter().position(|b| b.id == caret.head.block)?;
+        let ix = *e.index.get(&caret.head.block)?;
         let chapter = e.chapter_of(ix) as u32;
-        let at = (e.offset_in_chapter(ix, cx) + caret.head.offset) as u32;
-        self.marks.iter().rev().find(|m| m.page == chapter && m.start <= at && at <= m.end).map(|m| m.id)
+        let at = (e.offset_in_chapter(ix) + caret.head.offset) as u32;
+        let here = |m: &&BookMark| m.page == chapter && m.start <= at && at <= m.end && !e.astray.contains(&m.id);
+        self.marks.iter().rev().find(here).map(|m| m.id)
     }
 
     /// Takes away the mark the caret is in.
@@ -454,7 +656,7 @@ impl ReaderScreen {
                 InputEvent::PressEnter { shift, .. } => this.next_found_epub(!*shift, cx),
                 _ => {}
             });
-            e.finding = Some(Finding { input, hits: Vec::new(), at: None, _sub: sub });
+            e.finding = Some(Finding { input, hits: Vec::new(), at: None, sought: String::new(), looking: None, _sub: sub });
         }
         if let Some(f) = &e.finding {
             let input = f.input.clone();
@@ -463,29 +665,44 @@ impl ReaderScreen {
         cx.notify();
     }
 
-    /// Looks for the words in the whole book. Capitals do not count.
+    /// Looks for the words in the whole book, once one stops typing a moment, away from the window. Capitals do not
+    /// count.
     fn search_epub(&mut self, cx: &mut Context<Self>) {
         let Some(e) = &mut self.epub else { return };
+        // The first one from the top of the window on is shown.
         let top = e.top(cx) as usize;
         let Some(f) = &mut e.finding else { return };
-        let wanted = f.input.read(cx).value().trim().to_lowercase();
-        let blocks = &e.view.read(cx).editor.doc.blocks;
-        let mut hits = Vec::new();
-        // The first one from the top of the window on.
-        let mut here = None;
-        if !wanted.is_empty() {
-            for (ix, b) in blocks.iter().enumerate() {
-                let lower = b.inline.text.to_lowercase();
-                // Where making it small changes its length, only the same capitals are found.
-                let text = if lower.len() == b.inline.text.len() { lower.as_str() } else { b.inline.text.as_str() };
-                if ix >= top && here.is_none() && text.contains(wanted.as_str()) {
-                    here = Some(hits.len());
-                }
-                hits.extend(text.match_indices(wanted.as_str()).map(|(at, w)| (b.id, at..at + w.len())));
-            }
+        let wanted = f.input.read(cx).value().trim().to_owned();
+        // What was being looked for before is not wanted any more.
+        f.looking = None;
+        if wanted.is_empty() {
+            return self.found_epub(wanted, Vec::new(), None, cx);
         }
+        let (folded, begins) = (e.folded.clone(), e.begins.clone());
+        f.looking = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(TYPED).await;
+            let sought = wanted.clone();
+            let found = cx.background_executor().spawn(async move { find_in(&folded, &begins, &sought, top) });
+            let (hits, here) = found.await;
+            this.update(cx, |this, cx| this.found_epub(wanted, hits, here, cx)).ok();
+        }));
+        cx.notify();
+    }
+
+    /// The words were looked for: what was found is lit, and the first from where one is is chosen.
+    fn found_epub(&mut self, wanted: String, found: Vec<(usize, Range<usize>)>, here: Option<usize>, cx: &mut Context<Self>) {
+        let Some(e) = &mut self.epub else { return };
+        let Some(f) = &mut e.finding else { return };
+        // Other words were typed meanwhile: these are not for them.
+        if f.input.read(cx).value().trim() != wanted {
+            return;
+        }
+        let blocks = &e.view.read(cx).editor.doc.blocks;
+        let hits: Vec<_> = found.into_iter().filter_map(|(ix, r)| blocks.get(ix).map(|b| (b.id, r))).collect();
         f.at = here.or((!hits.is_empty()).then_some(0));
         f.hits = hits.clone();
+        f.sought = wanted;
+        f.looking = None;
         e.view.update(cx, |v, cx| {
             v.highlights = hits;
             cx.notify();
@@ -642,6 +859,11 @@ impl ReaderScreen {
                 |this: &mut Self, _, window, cx| this.quote_epub(window, cx),
             ))
         });
+        let mark = selected.then(|| {
+            Button::new("mark-words").label("Mark").small().ghost().on_click(cx.listener(
+                |this: &mut Self, _, window, cx| this.mark_selected_epub(window, cx),
+            ))
+        });
         // The caret was put in a marked passage.
         let unmark = (!selected && self.epub_mark_at_caret(cx).is_some()).then(|| {
             Button::new("remove-mark").label("Remove mark").small().ghost().on_click(cx.listener(
@@ -677,6 +899,7 @@ impl ReaderScreen {
             },
         );
         bar.children(quote)
+            .children(mark)
             .children(unmark)
             .children(contents)
             .child(icon("find-in-book", IconName::Search, "Find").on_click(cx.listener(|this, _, window, cx| this.find_epub(window, cx))))
@@ -686,8 +909,8 @@ impl ReaderScreen {
     fn render_epub_finding(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let f = self.epub.as_ref()?.finding.as_ref()?;
         let button = |id: &'static str, glyph: IconName, name: &'static str| shell::icon_button(id, glyph, 26., colors::TEXT_NAV, name);
-        let typed = !f.input.read(cx).value().trim().is_empty();
-        let nothing = (typed && f.hits.is_empty())
+        let typed = f.input.read(cx).value().trim().to_owned();
+        let nothing = (!typed.is_empty() && f.sought == typed && f.hits.is_empty())
             .then(|| div().id("nothing-found").role(Role::Status).aria_label("Nothing found").child(shell::muted("Nothing found.")));
         let line = div()
             .flex_none()
@@ -730,9 +953,88 @@ mod tests {
     #[test]
     fn the_paragraphs_of_each_chapter_are_counted() {
         let book = cb_epub::from_bytes(&cb_epub::made::republic()).expect("the made book");
-        let (markdown, counts) = written(&book);
-        let all = cb_richtext::Editor::from_markdown(&markdown).doc.blocks.len();
-        assert_eq!(counts.iter().sum::<usize>(), all);
-        assert_eq!(counts, book.chapters.iter().map(|c| c.blocks.len()).collect::<Vec<_>>());
+        let sizes: Vec<usize> = book.chapters.iter().map(|c| c.blocks.len()).collect();
+        let ready = prepare(book);
+        let mut at = 0;
+        let starts: Vec<usize> = sizes
+            .iter()
+            .map(|n| {
+                at += n;
+                at - n
+            })
+            .collect();
+        assert_eq!(ready.starts, starts);
+        assert_eq!((ready.editor.doc.blocks.len(), ready.begins.len(), ready.index.len()), (at, at, at));
+        let texts: Vec<&str> = ready.editor.doc.blocks.iter().map(|b| b.text()).collect();
+        assert_eq!(ready.folded.len(), texts.join("\n").len(), "small letters take the same room");
+    }
+
+    fn span(text: &str, italic: bool) -> cb_epub::Span {
+        cb_epub::Span { text: text.to_owned(), italic }
+    }
+
+    /// The paragraph a line of Markdown is read as, and whether these bytes of it are in italics.
+    fn read(spans: Vec<cb_epub::Span>, italic: Range<usize>) -> (String, bool) {
+        let markdown = line(&cb_epub::Block { kind: Kind::Paragraph, spans });
+        let editor = cb_richtext::Editor::from_markdown(&markdown);
+        let inline = &editor.doc.blocks[0].inline;
+        (inline.text.clone(), inline.all_have(italic, cb_richtext::Marks::ITALIC))
+    }
+
+    #[test]
+    fn italics_end_where_they_end_though_a_mark_and_a_letter_follow() {
+        assert_eq!(read(vec![span("the ", false), span("word.", true), span("s rest", false)], 4..8), ("the word.s rest".into(), true));
+        assert_eq!(read(vec![span("a", false), span("'tis", true), span(" so", false)], 2..5), ("a'tis so".into(), true));
+        assert_eq!(read(vec![span("in ", false), span("Phaedo,", true), span(" he", false)], 3..10), ("in Phaedo, he".into(), true));
+        assert_eq!(read(vec![span("x ", false), span("one", true), span("two", true)], 2..8), ("x onetwo".into(), true));
+        assert_eq!(read(vec![span("(", false), span("[sic]", true), span(")", false)], 1..6), ("([sic])".into(), true));
+    }
+
+    fn folded(texts: &[&str]) -> (String, Vec<usize>) {
+        let (mut all, mut begins) = (String::new(), Vec::new());
+        for text in texts {
+            if !begins.is_empty() {
+                all.push('\n');
+            }
+            begins.push(all.len());
+            fold_into(text, &mut all);
+        }
+        (all, begins)
+    }
+
+    #[test]
+    fn words_are_found_without_capitals_at_their_own_places() {
+        let texts = ["Stra\u{df}e and \u{130}stanbul SOUL", "the Soul is", "so", "ul"];
+        let (all, begins) = folded(&texts);
+        assert_eq!(all.len(), texts.join("\n").len());
+        let (hits, here) = find_in(&all, &begins, "soul", 1);
+        assert_eq!(hits.len(), 2, "{hits:?}");
+        assert!(hits.iter().all(|(ix, r)| texts[*ix][r.clone()].eq_ignore_ascii_case("soul")));
+        assert_eq!(here, Some(1));
+        let (hits, _) = find_in(&all, &begins, "\u{130}STANBUL", 0);
+        assert_eq!(hits.iter().map(|(ix, r)| &texts[*ix][r.clone()]).collect::<Vec<_>>(), ["\u{130}stanbul"]);
+        let (hits, _) = find_in(&all, &begins, "STRASSE", 0);
+        assert!(hits.is_empty());
+        let (hits, _) = find_in(&all, &begins, "stra\u{df}e", 0);
+        assert_eq!(hits, [(0, 0..7)]);
+    }
+
+    #[test]
+    fn finding_stops_at_so_many_places() {
+        let many = "a ".repeat(MOST_FOUND + 100);
+        let (all, begins) = folded(&[&many]);
+        assert_eq!(find_in(&all, &begins, "A", 0).0.len(), MOST_FOUND);
+    }
+
+    #[test]
+    fn a_mark_is_found_again_near_where_it_was() {
+        let text = format!("The den at first. {} the den is here. {} The den", "x".repeat(5000), "y".repeat(5000));
+        assert_eq!(found_again(&text, "The den", 0), Some(0));
+        let second = text.find("the den").unwrap();
+        assert_eq!(found_again(&text, "the den", second + 40), Some(second));
+        let last = text.rfind("The den").unwrap();
+        assert_eq!(found_again(&text, "The den", last - 30), Some(last));
+        assert_eq!(found_again(&text, "The den", second - 100), Some(0), "nothing near: the nearest in the chapter");
+        assert_eq!(found_again(&text, "Thrasymachus", 10), None);
     }
 }
