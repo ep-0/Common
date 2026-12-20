@@ -19,8 +19,8 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::{
-    AnyElement, App, AppContext as _, Context, Div, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
-    Role, StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, div,
+    AnyElement, App, AppContext as _, Context, Div, Entity, InteractiveElement as _, IntoElement, KeyDownEvent,
+    ParentElement as _, Role, StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, div,
 };
 
 use super::words::{escaped, quotation};
@@ -503,6 +503,21 @@ impl ReaderScreen {
         });
     }
 
+    /// The keys that scroll, while the page itself has the keyboard rather than the text.
+    fn epub_key(&mut self, e: &KeyDownEvent, cx: &mut Context<Self>) {
+        let Some(book) = &self.epub else { return };
+        let by = match e.keystroke.key.as_str() {
+            _ if e.keystroke.modifiers.modified() => return,
+            "down" => 48.,
+            "up" => -48.,
+            "pagedown" | "space" => 480.,
+            "pageup" => -480.,
+            _ => return,
+        };
+        book.view.update(cx, |v, cx| v.scroll_by(px(by), cx));
+        cx.stop_propagation();
+    }
+
     pub(super) fn render_epub(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let width = page_width(cx.entity_id(), window, cx);
         let body = match (self.problem, &self.epub) {
@@ -528,6 +543,12 @@ impl ReaderScreen {
             .flex_col()
             .key_context(CONTEXT)
             .track_focus(&self.focus)
+            .on_key_down(cx.listener(|this, e: &KeyDownEvent, window, cx| {
+                // What is typed in a text box stays there.
+                if this.focus.is_focused(window) {
+                    this.epub_key(e, cx);
+                }
+            }))
             // Ctrl+F in the text finds in the whole book, not only in what the text box holds.
             .capture_action(cx.listener(|this, _: &cb_ui_richtext::Find, window, cx| {
                 this.find_epub(window, cx);
