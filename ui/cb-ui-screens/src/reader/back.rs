@@ -1,5 +1,7 @@
 //! From a quotation in the essay back to its page: the book opens there, with the passage it was taken from in sight.
 
+use std::cmp::Reverse;
+
 use cb_types::BookMark;
 use gpui_kit::Context;
 
@@ -18,7 +20,11 @@ fn bare(text: &str) -> String {
     text.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect()
 }
 
-/// The mark the words were quoted from: the first whose words are in the quotation, or whose opening is.
+/// The fewest letters of a mark that is found inside a longer quotation: a word or two is in many quotations.
+const LEAST: usize = 12;
+
+/// The mark the words were quoted from: the one whose words are the quotation's; else the longest whose words are in
+/// the quotation, or whose opening is. The first in the book when two are as good.
 pub(super) fn quoted_from<'a>(marks: &'a [BookMark], words: &str) -> Option<&'a BookMark> {
     let words = bare(words);
     if words.is_empty() {
@@ -27,8 +33,11 @@ pub(super) fn quoted_from<'a>(marks: &'a [BookMark], words: &str) -> Option<&'a 
     let opening = |m: &BookMark| bare(&m.words).chars().take(40).collect::<String>();
     let mut marks: Vec<&BookMark> = marks.iter().collect();
     marks.sort_by_key(|m| (m.page, m.start));
-    let whole = marks.iter().find(|m| !bare(&m.words).is_empty() && words.contains(&bare(&m.words)));
-    whole.or_else(|| marks.iter().find(|m| opening(m).len() >= 12 && words.contains(&opening(m)))).copied()
+    let exact = marks.iter().find(|m| bare(&m.words) == words);
+    let inside = |b: String| (b.len() >= LEAST && words.contains(&b)).then_some(b.len());
+    let whole = || marks.iter().filter_map(|m| Some((m, inside(bare(&m.words))?))).min_by_key(|(_, n)| Reverse(*n));
+    let begun = || marks.iter().filter_map(|m| Some((m, inside(opening(m))?))).min_by_key(|(_, n)| Reverse(*n));
+    exact.or_else(|| whole().or_else(begun).map(|(m, _)| m)).copied()
 }
 
 /// The page a footnote names, from its last part: "Aristotle, *Metaphysics*, p. 214." gives "214".
@@ -63,16 +72,37 @@ impl ReaderScreen {
         let page = page.min(open.sizes.len().saturating_sub(1));
         // The line of the words a little under the top of the window, or the top of the page.
         let height = open.sizes.get(page).map_or(1., |s| s.1.max(1.));
-        let top = match start {
-            usize::MAX => 0.,
-            start => {
-                let text = self.text_of(page);
-                let y = text.chars.iter().find(|c| c.at >= start).map_or(0., |c| c.y0);
-                ((y - 0.08 * height) / height).clamp(0., 1.)
-            }
+        let book = open.book.clone();
+        let top = move |text: &cb_pdf::PageText| {
+            let y = text.chars.iter().find(|c| c.at >= start).map_or(0., |c| c.y0);
+            ((y - 0.08 * height) / height).clamp(0., 1.)
         };
-        self.wanted = Some((page, top));
+        if start == usize::MAX {
+            self.wanted = Some((page, 0.));
+            return cx.notify();
+        }
+        if let Some(text) = self.texts.get(&page) {
+            self.wanted = Some((page, top(text)));
+            return cx.notify();
+        }
+        // The page's text may take a while to be read: the page is shown at once, and its line once the text is there.
+        self.wanted = Some((page, 0.));
         cx.notify();
+        let reading = cx.background_executor().spawn(async move { book.text_shared(page) });
+        cx.spawn(async move |this, cx| {
+            let text = reading.await;
+            this.update(cx, |this, cx| {
+                // Unless one has gone elsewhere meanwhile.
+                let still = this.wanted.map_or(this.place().0 == page, |(p, gone)| (p, gone) == (page, 0.));
+                this.texts.entry(page).or_insert_with(|| text.clone());
+                if still {
+                    this.wanted = Some((page, top(&text)));
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
     }
 }
 
@@ -101,6 +131,18 @@ mod tests {
         let long = "> Wisdom is knowledge about certain principles and causes.";
         assert_eq!(quoted_from(&marks, long).map(|m| m.page), Some(1));
         assert!(quoted_from(&marks, "Something else entirely").is_none());
+    }
+
+    #[test]
+    fn the_mark_that_is_the_quotation_wins_over_a_word_marked_earlier() {
+        let whole = "the good of man is an activity of the soul in accordance with virtue";
+        let marks = [mark(0, "virtue"), mark(1, "activity of the soul"), mark(3, whole)];
+        assert_eq!(quoted_from(&marks, &format!("\u{201c}{whole}\u{201d}")).map(|m| m.page), Some(3));
+        assert_eq!(quoted_from(&marks, "virtue").map(|m| m.page), Some(0));
+        // Inside a longer quotation, the longest mark in it; a single word is not enough.
+        let longer = format!("{whole}, and if there are more than one virtue, in accordance with the best");
+        assert_eq!(quoted_from(&marks, &longer).map(|m| m.page), Some(3));
+        assert_eq!(quoted_from(&marks, "Courage is a virtue of the soul").map(|m| m.page), None);
     }
 
     #[test]

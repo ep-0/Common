@@ -452,7 +452,7 @@ impl ReaderScreen {
         if let Some(text) = self.texts.get(&page) {
             return text.clone();
         }
-        let text = Arc::new(self.open.as_ref().map(|o| o.book.text(page)).unwrap_or_default());
+        let text = self.open.as_ref().map(|o| o.book.text_shared(page)).unwrap_or_default();
         self.texts.insert(page, text.clone());
         text
     }
@@ -471,7 +471,7 @@ impl ReaderScreen {
         self.reading_texts = true;
         let book = open.book.clone();
         let read = cx.background_executor().spawn(async move {
-            missing.into_iter().map(|page| (page, Arc::new(book.text(page)))).collect::<Vec<_>>()
+            missing.into_iter().map(|page| (page, book.text_shared(page))).collect::<Vec<_>>()
         });
         cx.spawn(async move |this, cx| {
             let read = read.await;

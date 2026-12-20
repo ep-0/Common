@@ -23,7 +23,7 @@ use gpui_kit::{
     ParentElement as _, Role, StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, div,
 };
 
-use super::words::{escaped, quotation, quotation_cited};
+use super::words::{escaped, insert_cited, quotation};
 use super::{
     CONTEXT, CopyWords, FindInBook, FitWidth, LeaveBar, MarkWords, NameTheBook, Problem, QuoteInEssay, ReaderScreen,
     SETTLED, ZoomIn, ZoomOut,
@@ -362,27 +362,11 @@ impl ReaderScreen {
     pub(super) fn quote_epub(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (Some(passage), Some(row)) = (self.epub_passage(cx), self.row.clone()) else { return };
         let Some(essay) = last_essay(cx) else { return set_status(window, cx, "Open an essay first") };
-        let before = essay.read(cx).editor.read(cx).labels_before_caret();
-        let cited = cb_ui_kit::core(cx).cite_book(row.id, passage.place.clone(), before);
         self.mark_epub(&passage, window, cx);
         cx.notify();
-        cx.spawn_in(window, async move |_, cx| {
-            let text = match cited.await {
-                Ok(footnote) => quotation_cited(&passage.words, &footnote),
-                // The words go in all the same, with where they are from in plain words.
-                Err(_) => quotation(&passage.words, &source_of(&row, &passage.place)),
-            };
-            cx.update(|window, cx| {
-                let title = essay.read(cx).title();
-                essay.update(cx, |e, cx| {
-                    e.uncover_text(cx);
-                    e.editor.update(cx, |v, cx| v.insert_at_caret(&text, window, cx));
-                });
-                set_status(window, cx, format!("Quoted in {title}"));
-            })
-            .ok();
-        })
-        .detach();
+        // The words go in all the same if it can't be cited, with where they are from in plain words.
+        let plain = quotation(&passage.words, &source_of(&row, &passage.place));
+        cx.spawn_in(window, async move |_, cx| insert_cited(essay, row.id, passage.place, passage.words, plain, cx).await).detach();
     }
 
     fn mark_selected_epub(&mut self, window: &mut Window, cx: &mut Context<Self>) {

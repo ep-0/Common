@@ -4,25 +4,27 @@
 use std::ops::Range;
 
 use cb_types::{
-    BookFile, BookMark, BookMarkId, Capture, EntryId, EntryKind, EntryOrigin, NoteSource, Provenance, Seed, Timestamp,
+    BookFile, BookId, BookMark, BookMarkId, Capture, EntryId, EntryKind, EntryOrigin, NoteSource, Provenance, Seed, Timestamp,
 };
 use cb_ui_kit::shell;
 use cb_ui_kit::theme::{c, colors, px};
 use gpui_kit::component::Sizable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::{
-    AnyElement, ClipboardItem, Context, InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent,
+    AnyElement, App, AsyncWindowContext, ClipboardItem, Context, Entity, InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent,
     MouseUpEvent, ParentElement as _, Pixels, Point, Role, StatefulInteractiveElement as _, Styled as _, Window, div,
 };
 
 use super::{ReaderScreen, Spot};
-use crate::essay::{last_essay, start_and_open};
+use crate::essay::{EssayScreen, last_essay, start_and_open};
 use crate::set_status;
 
 /// A quotation with fewer words goes into the sentence, a longer one gets a paragraph of its own.
 const SHORT: usize = 40;
 /// About how wide the bar under the words is.
 const BAR: f32 = 330.;
+/// How many times a footnote is asked for, when what stands before the caret changes while it is being written.
+const ASKED: usize = 4;
 
 /// Words of the book, and where they are.
 pub(super) struct Passage {
@@ -96,6 +98,45 @@ pub(crate) fn quotation(words: &str, source: &str) -> String {
 
 /// The words as a quotation with the footnote that cites their work: its mark, an empty line, and the note, as the
 /// core gives it (`cite_book`).
+/// Puts a quotation in the essay at its caret, its footnote citing the book at this place. The footnote is told from
+/// what was cited before the caret (a work cited before is cited shorter), so it is asked for with what stands before
+/// the caret when the words go in: the writer may type, or move the caret, while it is being written. When that changed
+/// meanwhile, it is asked for again. `plain` is the quotation with its source in plain words, for when it can't be cited.
+pub(super) async fn insert_cited(
+    essay: Entity<EssayScreen>,
+    book: BookId,
+    place: String,
+    words: String,
+    plain: String,
+    cx: &mut AsyncWindowContext,
+) {
+    let Ok(core) = cx.update(|_, cx| cb_ui_kit::core(cx)) else { return };
+    let labels = |cx: &App| essay.read(cx).editor.read(cx).labels_before_caret();
+    for asked in 1..=ASKED {
+        let Ok(before) = cx.update(|_, cx| labels(cx)) else { return };
+        let cited = core.cite_book(book, place.clone(), before.clone()).await;
+        let put = cx.update(|window, cx| {
+            if labels(cx) != before && asked < ASKED {
+                return false;
+            }
+            let text = match &cited {
+                Ok(footnote) => quotation_cited(&words, footnote),
+                Err(_) => plain.clone(),
+            };
+            let title = essay.read(cx).title();
+            essay.update(cx, |e, cx| {
+                e.uncover_text(cx);
+                e.editor.update(cx, |v, cx| v.insert_at_caret(&text, window, cx));
+            });
+            set_status(window, cx, format!("Quoted in {title}"));
+            true
+        });
+        if !matches!(put, Ok(false)) {
+            return;
+        }
+    }
+}
+
 pub(crate) fn quotation_cited(words: &str, footnote: &str) -> String {
     let words = words.trim();
     let short = words.split_whitespace().count() < SHORT && !words.contains('\n');
@@ -238,37 +279,22 @@ impl ReaderScreen {
     pub fn quote_in_essay(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (Some(passage), Some(row)) = (self.passage(), self.row.clone()) else { return };
         let Some(essay) = last_essay(cx) else { return set_status(window, cx, "Open an essay first") };
-        let before = essay.read(cx).editor.read(cx).labels_before_caret();
         let (book, ends) = (self.open.as_ref().map(|o| o.book.clone()), passage.ends());
         // The margins of earlier pages may be read for it, so not on this thread.
         let reference = cx.background_executor().spawn(async move {
             let (from, to) = ends?;
             book?.reference_between(from, to)
         });
-        let core = cb_ui_kit::core(cx);
         self.mark(&passage, window, cx);
         self.selected = None;
         cx.notify();
         cx.spawn_in(window, async move |_, cx| {
             let reference = reference.await;
             let place = place_of(reference.as_deref(), &passage.from, &passage.to);
-            let text = match core.cite_book(row.id, place, before).await {
-                Ok(footnote) => quotation_cited(&passage.words, &footnote),
-                // The words go in all the same, with where they are from in plain words.
-                Err(_) => {
-                    let source = reference.map_or_else(|| source_of(&row, &passage.from, &passage.to), |r| source_at(&row, &r));
-                    quotation(&passage.words, &source)
-                }
-            };
-            cx.update(|window, cx| {
-                let title = essay.read(cx).title();
-                essay.update(cx, |e, cx| {
-                    e.uncover_text(cx);
-                    e.editor.update(cx, |v, cx| v.insert_at_caret(&text, window, cx));
-                });
-                set_status(window, cx, format!("Quoted in {title}"));
-            })
-            .ok();
+            // The words go in all the same if it can't be cited, with where they are from in plain words.
+            let source = reference.map_or_else(|| source_of(&row, &passage.from, &passage.to), |r| source_at(&row, &r));
+            let plain = quotation(&passage.words, &source);
+            insert_cited(essay, row.id, place, passage.words, plain, cx).await;
         })
         .detach();
     }

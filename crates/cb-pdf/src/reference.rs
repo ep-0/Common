@@ -177,6 +177,9 @@ impl Margin {
             (_, Some(said)) if said.iter().any(|s| matches!(s, Said::Part { part: Some(_), .. })) => (System::Stephanus, said),
             _ => return None,
         };
+        if system == System::Stephanus && !Self::one_page(&said) {
+            return None;
+        }
         // A number of the margin stands beside the first line of text whose middle is not much above its own.
         let line_at = |row: &Row| body.partition_point(|b| b.middle() < row.middle() - 0.5 * size);
         let said = beside.into_iter().zip(said).map(|(row, said)| (line_at(&row), row, said));
@@ -190,6 +193,22 @@ impl Margin {
         let lines = said.iter().filter(|s| matches!(s, Said::Line(_))).count();
         let columns = said.iter().any(|s| matches!(s, Said::Column { .. }));
         lines >= 2 || (lines == 1 && columns)
+    }
+
+    /// Stephanus's numbers on one page of a book name one of his pages, or one and the next. Beside the letters of the
+    /// parts, a bare number that is a multiple of five is the line of a Greek text, not a page: such a margin is not
+    /// read, as the numbers could be either.
+    fn one_page(said: &[Said]) -> bool {
+        let pages: Vec<u32> = said.iter().filter_map(|s| if let Said::Part { page, .. } = s { *page } else { None }).collect();
+        let lines = said.iter().any(|s| matches!(s, Said::Part { page: Some(n), part: None } if n % 5 == 0 && *n <= 45));
+        let (most, least) = (pages.iter().max(), pages.iter().min());
+        !lines && most.zip(least).is_none_or(|(most, least)| most - least <= 1)
+    }
+
+    /// Whether the page's Stephanus numbers go on from the page the pages before it ended at: the same one, or the next.
+    fn goes_on_from(&self, carried: Known) -> bool {
+        let far = |s: &Said| matches!(s, Said::Part { page: Some(p), .. } if carried.page.is_some_and(|c| p.abs_diff(c) > 1));
+        self.system != System::Stephanus || !self.said.iter().any(|(_, _, said)| far(said))
     }
 
     /// Whether the numbers follow each other down the page, as they do in an edition.
@@ -283,8 +302,14 @@ impl Margin {
                 now.line = None;
             }
             System::Bekker => {
-                if now.line.is_some() {
-                    now.line = now.line.map(|l| l + (at - counted) as u32);
+                if let Some(line) = now.line {
+                    // Counted on from the number above, but never to the number printed further down: where the lines
+                    // of the text are not those of the edition, the count would run past it.
+                    let next = match below.clone().next() {
+                        Some((_, Said::Line(n))) => n,
+                        _ => u32::MAX,
+                    };
+                    now.line = Some(line + (at - counted) as u32).filter(|l| *l < next);
                 } else {
                     // Counted back from the first line number further down, in the same column.
                     now.line = match below.clone().next() {
@@ -324,15 +349,15 @@ impl Margin {
 
 /// The reference at a place of a page of the book: what the pages before it said carries over.
 pub(crate) fn at(book: &Book, page: usize, offset: usize) -> Option<String> {
-    let margin = Margin::of(&book.text(page))?;
+    let margin = Margin::of(&book.text_shared(page))?;
     let mut carried = Known::default();
     for before in page.saturating_sub(BACK)..page {
-        carried = match Margin::of(&book.text(before)) {
-            Some(m) if m.system == margin.system => m.end(carried),
+        carried = match Margin::of(&book.text_shared(before)) {
+            Some(m) if m.system == margin.system && m.goes_on_from(carried) => m.end(carried),
             _ => Known::default(),
         };
     }
-    margin.reference(offset, carried)
+    margin.goes_on_from(carried).then(|| margin.reference(offset, carried))?
 }
 
 /// Two references as one span, with what they share said once: "514a–b", "514a–515c", "1028a10–15", "1028a10–b3".
@@ -448,6 +473,49 @@ mod tests {
         assert_eq!(book.reference_between((0, from.0), (0, to.1)).as_deref(), Some("1028a10\u{2013}15"));
         let (from, to) = (place(&book, 0, "may be said"), place(&book, 1, "others some other"));
         assert_eq!(book.reference_between((0, from.0), (1, to.1)).as_deref(), Some("1028a11\u{2013}b4"));
+    }
+
+    /// Lines of a made page, long enough to give the edges of its column of text.
+    fn long_lines(page: usize) -> Vec<String> {
+        (0..16).map(|i| format!("page {page} line {i:02} of the made book, long enough")).collect()
+    }
+
+    /// A book of made pages with these numbers in the margin, left of the text (Stephanus) or right of it (Bekker).
+    fn margined(margins: &[&[(usize, &str)]], left: bool) -> Book {
+        let lines: Vec<Vec<String>> = (0..margins.len()).map(long_lines).collect();
+        let pages: Vec<(Vec<&str>, &[(usize, &str)])> =
+            lines.iter().zip(margins).map(|(l, m)| (l.iter().map(String::as_str).collect(), *m)).collect();
+        let pages: Vec<(&[&str], &[(usize, &str)])> = pages.iter().map(|(l, m)| (l.as_slice(), *m)).collect();
+        Book::from_bytes(made::margined(&pages, if left { 14.0 } else { 362.0 })).expect("it opens")
+    }
+
+    #[test]
+    fn line_numbers_of_a_greek_text_are_not_stephanus_pages() {
+        // A short page with the Greek text's line numbers and a part's letter.
+        let book = margined(&[&[(0, "5"), (5, "10"), (10, "e")]], true);
+        assert_eq!(at(&book, 0, "page 0 line 12"), None);
+        assert_eq!(at(&book, 0, "page 0 line 06"), None);
+        // Pages far apart on one page are not Stephanus's either.
+        let book = margined(&[&[(0, "514"), (4, "b"), (8, "520")]], true);
+        assert_eq!(at(&book, 0, "page 0 line 05"), None);
+        // Nor a page far from the one the page before ended at; the next page is fine.
+        let book = margined(&[&[(0, "514"), (8, "c")], &[(3, "702"), (9, "b")], &[(3, "e")]], true);
+        assert_eq!(at(&book, 0, "page 0 line 09").as_deref(), Some("514c"));
+        assert_eq!(at(&book, 1, "page 1 line 10"), None);
+        let book = margined(&[&[(0, "514"), (8, "c")], &[(3, "515"), (9, "b")]], true);
+        assert_eq!(at(&book, 1, "page 1 line 10").as_deref(), Some("515b"));
+        assert_eq!(at(&book, 1, "page 1 line 01").as_deref(), Some("514c"));
+    }
+
+    #[test]
+    fn bekker_lines_are_not_counted_past_the_next_number() {
+        // "10" and "15" stand eight lines apart: the text's lines are not the edition's.
+        let book = margined(&[&[(0, "1028a"), (2, "10"), (10, "15")]], false);
+        assert_eq!(at(&book, 0, "page 0 line 03").as_deref(), Some("1028a11"));
+        assert_eq!(at(&book, 0, "page 0 line 06").as_deref(), Some("1028a14"));
+        assert_eq!(at(&book, 0, "page 0 line 08"), None);
+        assert_eq!(at(&book, 0, "page 0 line 10").as_deref(), Some("1028a15"));
+        assert_eq!(at(&book, 0, "page 0 line 11").as_deref(), Some("1028a16"));
     }
 
     #[test]

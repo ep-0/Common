@@ -173,8 +173,36 @@ impl Book {
         if page >= self.pages() || slow().contains(&page) {
             return white(width, height);
         }
+        match self.render(page, width, height) {
+            Some(Some(bgra)) => Drawn { width, height, bgra },
+            failed => {
+                if failed.is_none() {
+                    slow().insert(page);
+                }
+                white(width, height)
+            }
+        }
+    }
+
+    /// The page drawn on white for its words to be read in it (as `draw`); None when it could not be drawn, so that
+    /// nothing is read in a blank picture. A page that takes too long here is not counted slow, and is still drawn to
+    /// be seen: a picture this large may take longer than one on the screen.
+    pub fn draw_to_read(&self, page: usize, scale: f32) -> Option<Drawn> {
+        let (wide, high) = self.size(page);
+        let (width, height) = pixels(wide, high, scale);
+        let slow = self.inner.slow.lock().unwrap_or_else(PoisonError::into_inner).contains(&page);
+        if page >= self.pages() || slow {
+            return None;
+        }
+        let bgra = self.render(page, width, height)??;
+        Some(Drawn { width, height, bgra })
+    }
+
+    /// Draws a page this many pixels across and down, apart: None when it panicked or took too long, Some(None) when
+    /// it is not there or came out another size.
+    fn render(&self, page: usize, width: u32, height: u32) -> Option<Option<Vec<u8>>> {
         let pdf = self.inner.pdf.clone();
-        let bgra = apart(DRAWING, move || {
+        apart(DRAWING, move || {
             let page = pdf.pages().get(page)?;
             let (wide, high) = page.render_dimensions();
             // The renderer cuts the pixels off to whole ones; the hundredth keeps it from losing one to rounding.
@@ -191,16 +219,7 @@ impl Book {
                 bytes.chunks_exact_mut(4).for_each(|p| p.swap(0, 2));
                 bytes
             })
-        });
-        match bgra {
-            Some(Some(bgra)) => Drawn { width, height, bgra },
-            failed => {
-                if failed.is_none() {
-                    slow().insert(page);
-                }
-                white(width, height)
-            }
-        }
+        })
     }
 
     /// Its text in reading order. Empty for a scanned page without text, unless it was given words.
@@ -216,6 +235,11 @@ impl Book {
             pdf.pages().get(page).map(|page| reading::read(glyphs::of(page, TELLING))).unwrap_or_default()
         })
         .unwrap_or_default()
+    }
+
+    /// The same, shared: words given to a page are not copied.
+    pub fn text_shared(&self, page: usize) -> Arc<PageText> {
+        self.given(page).unwrap_or_else(|| Arc::new(self.text(page)))
     }
 
     /// The classical reference that holds this place of a page's text (a byte offset into `self.text(page).text`):
