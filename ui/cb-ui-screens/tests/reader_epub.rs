@@ -10,14 +10,16 @@ use cb_types::{BookId, TabState};
 use cb_ui_kit::Screen;
 use cb_ui_screens::ReaderScreen;
 use cb_ui_screens::reader::Problem;
-use common::{H, control_names, essay_with_text, futures_block, open, open_on, type_text};
+use common::{H, control_names, essay_with_text, futures_block, open, open_on, press_named, type_text};
 use gpui_kit::Entity;
 
-/// A file of a made book: "republic", "ethics", "locked", or "broken".
+/// A file of a made book: "republic", "ethics", "locked", or "broken". Each is a file of its own: the tests run side
+/// by side, and one would read a file while another writes it.
 fn shelf(name: &str) -> String {
+    static MADE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let dir = std::env::temp_dir().join(format!("cb-reader-epub-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("a folder");
-    let path = dir.join(format!("{name}.epub"));
+    let path = dir.join(format!("{name}-{}.epub", MADE.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
     let bytes = match name {
         "ethics" => cb_epub::made::ethics(),
         "locked" => cb_epub::made::locked(),
@@ -169,6 +171,73 @@ fn it_opens_at_the_chapter_where_it_was_left() {
     h.settle("the text", |cx| reader.read(cx).epub_is_open());
     h.render();
     assert_eq!(h.cx.update(|cx| reader.read(cx).epub_chapter(cx)), Some(1));
+}
+
+/// The words lit by Find, as they are in the text.
+fn lit(h: &mut H, reader: &Entity<ReaderScreen>) -> Vec<String> {
+    let view = h.cx.update(|cx| reader.read(cx).epub_text()).expect("the text");
+    h.cx.update(|cx| {
+        let v = view.read(cx);
+        v.highlights.iter().map(|(id, r)| v.editor.doc.block(*id).expect("a paragraph").inline.text[r.clone()].to_owned()).collect()
+    })
+}
+
+#[test]
+fn finding_waits_for_the_typing_and_keeps_to_the_last_words() {
+    let mut h = open(Screen::Book);
+    let reader = book(&mut h, &shelf("republic"));
+    h.press("ctrl-f");
+    type_text(&mut h, "zzz");
+    assert!(!sees(&mut h, "Nothing found"), "not before the book was looked through");
+    for _ in 0..5 {
+        h.cx.executor().advance_clock(std::time::Duration::from_millis(100));
+        h.cx.run_until_parked();
+    }
+    assert!(sees(&mut h, "Nothing found"));
+    // Typed on before the first words were looked for: only the last are found.
+    h.press("ctrl-a");
+    type_text(&mut h, "den");
+    h.press("ctrl-a");
+    type_text(&mut h, "PRISONERS");
+    let watched = reader.clone();
+    h.settle("the prisoners found", |cx| {
+        let v = watched.read(cx).epub_text().expect("the text");
+        !v.read(cx).highlights.is_empty()
+    });
+    let found = lit(&mut h, &reader);
+    assert!(!found.is_empty() && found.iter().all(|w| w.eq_ignore_ascii_case("prisoners")), "{found:?}");
+    assert!(!sees(&mut h, "Nothing found"));
+}
+
+#[test]
+fn words_are_marked_from_the_bar_and_found_again_when_the_book_changed() {
+    let mut h = open(Screen::Book);
+    let path = shelf("republic");
+    let reader = book(&mut h, &path);
+    let id = h.cx.update(|cx| reader.read(cx).id);
+    select(&mut h, &reader, "Behold! human beings");
+    assert!(sees(&mut h, "Mark"), "the bar offers it while words are selected");
+    press_named(&mut h, "Mark");
+    assert_eq!(marks(&mut h, id, 1), [(1, "Behold! human beings".to_owned(), "bk. VII".to_owned())]);
+
+    // As if the book had been replaced: the words are no longer at the place kept, and one mark's words are gone.
+    let kept = futures_block(h.core.book_marks(id)).remove(0);
+    futures_block(h.core.delete_book_mark(kept.id));
+    let moved = cb_types::BookMark { id: cb_types::BookMarkId::new(), start: kept.start + 7, end: kept.end + 7, ..kept.clone() };
+    let lost = cb_types::BookMark { id: cb_types::BookMarkId::new(), words: "Words that are not in the book".into(), ..kept.clone() };
+    futures_block(h.core.keep_book_mark(moved));
+    futures_block(h.core.keep_book_mark(lost));
+
+    let mut h = open_on(h.core.clone(), Some(Screen::Book));
+    let reader = book(&mut h, &path);
+    assert_eq!(h.cx.update(|cx| reader.read(cx).id), id, "the same book");
+    assert_eq!(h.cx.update(|cx| reader.read(cx).marks.len()), 2, "the lost mark is kept");
+    let view = h.cx.update(|cx| reader.read(cx).epub_text()).expect("the text");
+    let underlined: Vec<String> = h.cx.update(|cx| {
+        let v = view.read(cx);
+        v.underlined.iter().map(|(id, r)| v.editor.doc.block(*id).expect("a paragraph").inline.text[r.clone()].to_owned()).collect()
+    });
+    assert_eq!(underlined, ["Behold! human beings"], "the moved mark is under its words, the lost one under none");
 }
 
 #[test]

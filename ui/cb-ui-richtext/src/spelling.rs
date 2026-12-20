@@ -321,7 +321,7 @@ impl RichTextView {
             .menu_with_enable("Cut", Box::new(CutSelection), selected && !v.locked())
             .menu_with_enable("Copy", Box::new(CopySelection), selected)
             .menu_with_enable("Paste", Box::new(PasteClipboard), !v.locked());
-        if selected && !v.locked() && !v.selection_commands.is_empty() {
+        if selected && (!v.locked() || v.reading_commands) && !v.selection_commands.is_empty() {
             menu = menu.separator();
             for (label, action) in &v.selection_commands {
                 menu = menu.menu(label.clone(), action.boxed_clone());
