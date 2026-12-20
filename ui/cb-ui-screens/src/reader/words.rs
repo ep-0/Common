@@ -45,7 +45,7 @@ fn pages(from: &str, to: &str) -> String {
 }
 
 /// Plain words in Markdown: nothing in them makes them bold, a link or a heading.
-fn escaped(words: &str) -> String {
+pub(super) fn escaped(words: &str) -> String {
     let mut out = String::with_capacity(words.len() + 8);
     for ch in words.chars() {
         if matches!(ch, '\\' | '`' | '*' | '_' | '[' | ']' | '<' | '>' | '|' | '~' | '$') {
@@ -70,7 +70,7 @@ fn guarded(line: &str) -> String {
 }
 
 /// The words as a quotation with a footnote that says where they are from.
-fn quotation(words: &str, source: &str) -> String {
+pub(super) fn quotation(words: &str, source: &str) -> String {
     let words = words.trim();
     let short = words.split_whitespace().count() < SHORT && !words.contains('\n');
     let quoted = if short {

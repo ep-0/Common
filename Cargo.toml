@@ -27,6 +27,7 @@ cb-enrich = { path = "crates/cb-enrich" }
 cb-dialogue = { path = "crates/cb-dialogue" }
 cb-docs = { path = "crates/cb-docs" }
 cb-pdf = { path = "crates/cb-pdf" }
+cb-epub = { path = "crates/cb-epub" }
 cb-spell = { path = "crates/cb-spell" }
 cb-api = { path = "crates/cb-api" }
 cb-core = { path = "crates/cb-core" }
@@ -87,6 +88,9 @@ flate2 = "1.1.11"
 hayro = "0.10"
 hayro-interpret = "0.10"
 hayro-syntax = "0.10"
+# Reading EPUBs (cb-epub): the zip file and the XHTML in it. Both were in the tree already, at these versions.
+zip = { version = "=8.6.0", default-features = false, features = ["deflate"] }
+roxmltree = "=0.21.3"
 docx-rs = { version = "0.4.22", default-features = false }
 directories = "6.0"
 process-wrap = { version = "11.1", default-features = false, features = ["std", "creation-flags", "job-object", "kill-on-drop"] }

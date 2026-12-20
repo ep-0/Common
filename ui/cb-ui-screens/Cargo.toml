@@ -16,6 +16,7 @@ fake = ["cb-api/fake"]
 [dependencies]
 cb-api = { workspace = true }
 cb-pdf = { workspace = true }
+cb-epub = { workspace = true }
 cb-text = { workspace = true }
 cb-types = { workspace = true }
 cb-richtext = { workspace = true }
