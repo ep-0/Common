@@ -227,6 +227,28 @@ impl RichTextView {
         cx.notify();
     }
 
+    /// Shows `doc` in place of the text, for a view that only shows what is written elsewhere and has no history of its
+    /// own. The numbers of notes and premises are counted again, what is found is looked for again, and the view stays
+    /// about where it was: if the paragraph at its top is gone, the one that is now in its place is at the top.
+    pub fn show_document(&mut self, doc: cb_richtext::Document, cx: &mut Context<Self>) {
+        let top = self.shared.borrow().scroll.map(|s| (s.block, self.editor.doc.blocks.iter().position(|b| b.id == s.block)));
+        self.editor.doc = doc;
+        {
+            let mut sh = self.shared.borrow_mut();
+            sh.numbers.forget();
+            let blocks = &self.editor.doc.blocks;
+            if let (Some(scroll), Some((block, Some(ix)))) = (&mut sh.scroll, top)
+                && !blocks.iter().any(|b| b.id == block)
+                && let Some(now) = blocks.get(ix.min(blocks.len().saturating_sub(1)))
+            {
+                scroll.block = now.id;
+                scroll.offset = scroll.offset.min(gpui_kit::px(0.));
+            }
+        }
+        self.refresh_find(cx);
+        cx.notify();
+    }
+
     /// Takes the selection out of the text, as one undo step.
     pub fn delete_selection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.commit_composition();

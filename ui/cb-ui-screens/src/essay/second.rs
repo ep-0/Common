@@ -100,14 +100,14 @@ impl SecondView {
     }
 
     /// Shows what the essay's own page has now. The paragraphs keep what they are known by, so this view stays where it
-    /// was scrolled to.
+    /// was scrolled to; its footnotes and premises are numbered again.
     fn copy(real: &Entity<RichTextView>, shown: &Entity<RichTextView>, cx: &mut App) {
         let (doc, zoom) = {
             let r = real.read(cx);
             (r.editor.doc.clone(), r.zoom())
         };
         shown.update(cx, |v, cx| {
-            v.editor.doc = doc;
+            v.show_document(doc, cx);
             let sel = v.editor.selection();
             let live = |p: Position| v.editor.doc.block(p.block).is_some();
             if live(sel.anchor) && live(sel.head) {
@@ -180,6 +180,16 @@ impl EssayScreen {
         let me = cx.entity().downgrade();
         cx.set_global(Lent(me));
         let screen = cb_ui_kit::Screen::EssayBeside { doc };
-        with_workspace(window, cx, move |ws, window, cx| ws.open_to_read(screen, window, cx));
+        let (essay, text) = (cx.entity_id(), self.editor.read(cx).focus_handle(cx));
+        with_workspace(window, cx, move |ws, window, cx| {
+            ws.open_to_read(screen, window, cx);
+            // Both are in sight: the writing goes on here, and the keyboard with it, for nothing can be typed there.
+            if ws.beside == Some(essay)
+                && let Some(ix) = ws.tabs.iter().position(|t| t.id() == essay)
+            {
+                ws.activate(ix, window, cx);
+                window.focus(&text, cx);
+            }
+        });
     }
 }
