@@ -34,14 +34,34 @@ pub(super) struct Passage {
     parts: Vec<(usize, Range<usize>)>,
 }
 
+impl Passage {
+    /// Where its words begin and end: the page, and the place in the page's text.
+    fn ends(&self) -> Option<((usize, usize), (usize, usize))> {
+        let (first, last) = (self.parts.first()?, self.parts.last()?);
+        Some(((first.0, first.1.start), (last.0, last.1.end)))
+    }
+}
+
 /// "Aristotle, *Metaphysics*, p. 214."
-fn source_of(book: &BookFile, from: &str, to: &str) -> String {
+pub(crate) fn source_of(book: &BookFile, from: &str, to: &str) -> String {
+    source_at(book, &pages(from, to))
+}
+
+/// "Plato, *Republic* 514a." or "Aristotle, *Metaphysics*, p. 214.": the place is a reference or the pages.
+pub(crate) fn source_at(book: &BookFile, place: &str) -> String {
     let author = book.author.as_deref().map(|a| format!("{}, ", escaped(a))).unwrap_or_default();
-    format!("{author}*{}*, {}.", escaped(&book.name()), pages(from, to))
+    let between = if place.starts_with("p") { ", " } else { " " };
+    format!("{author}*{}*{between}{}.", escaped(&book.name()), escaped(place))
 }
 
 fn pages(from: &str, to: &str) -> String {
     if from == to { format!("p. {from}") } else { format!("pp. {from}\u{2013}{to}") }
+}
+
+/// Where the words are, as a footnote says it: the classical reference when the book has one ("514a\u{2013}b"),
+/// else the pages as printed.
+fn place_of(reference: Option<&str>, from: &str, to: &str) -> String {
+    reference.map_or_else(|| pages(from, to), str::to_owned)
 }
 
 /// Plain words in Markdown: nothing in them makes them bold, a link or a heading.
@@ -69,8 +89,14 @@ fn guarded(line: &str) -> String {
     }
 }
 
-/// The words as a quotation with a footnote that says where they are from.
-fn quotation(words: &str, source: &str) -> String {
+/// The words as a quotation with a plain footnote that says where they are from.
+pub(crate) fn quotation(words: &str, source: &str) -> String {
+    quotation_cited(words, &format!("[^1]\n\n[^1]: {source}"))
+}
+
+/// The words as a quotation with the footnote that cites their work: its mark, an empty line, and the note, as the
+/// core gives it (`cite_book`).
+pub(crate) fn quotation_cited(words: &str, footnote: &str) -> String {
     let words = words.trim();
     let short = words.split_whitespace().count() < SHORT && !words.contains('\n');
     let quoted = if short {
@@ -78,7 +104,7 @@ fn quotation(words: &str, source: &str) -> String {
     } else {
         words.lines().map(|l| format!("> {}", guarded(l)).trim_end().to_owned()).collect::<Vec<_>>().join("\n")
     };
-    format!("{quoted}[^1]\n\n[^1]: {source}")
+    format!("{quoted}{footnote}")
 }
 
 impl ReaderScreen {
@@ -207,20 +233,44 @@ impl ReaderScreen {
         self.texts.get(&page).map(|t| t.quote(range).trim().to_owned()).unwrap_or_default()
     }
 
-    /// Puts the words in the essay used last, at its caret, and marks them in the book.
+    /// Puts the words in the essay used last, at its caret, and marks them in the book. The footnote cites the book as
+    /// a work, in the citation style chosen, at its classical reference if it has one, else at the page.
     pub fn quote_in_essay(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let (Some(passage), Some(row)) = (self.passage(), self.row.as_ref()) else { return };
+        let (Some(passage), Some(row)) = (self.passage(), self.row.clone()) else { return };
         let Some(essay) = last_essay(cx) else { return set_status(window, cx, "Open an essay first") };
-        let text = quotation(&passage.words, &source_of(row, &passage.from, &passage.to));
-        let title = essay.read(cx).title();
-        essay.update(cx, |e, cx| {
-            e.uncover_text(cx);
-            e.editor.update(cx, |v, cx| v.insert_at_caret(&text, window, cx));
+        let before = essay.read(cx).editor.read(cx).labels_before_caret();
+        let (book, ends) = (self.open.as_ref().map(|o| o.book.clone()), passage.ends());
+        // The margins of earlier pages may be read for it, so not on this thread.
+        let reference = cx.background_executor().spawn(async move {
+            let (from, to) = ends?;
+            book?.reference_between(from, to)
         });
+        let core = cb_ui_kit::core(cx);
         self.mark(&passage, window, cx);
         self.selected = None;
-        set_status(window, cx, format!("Quoted in {title}"));
         cx.notify();
+        cx.spawn_in(window, async move |_, cx| {
+            let reference = reference.await;
+            let place = place_of(reference.as_deref(), &passage.from, &passage.to);
+            let text = match core.cite_book(row.id, place, before).await {
+                Ok(footnote) => quotation_cited(&passage.words, &footnote),
+                // The words go in all the same, with where they are from in plain words.
+                Err(_) => {
+                    let source = reference.map_or_else(|| source_of(&row, &passage.from, &passage.to), |r| source_at(&row, &r));
+                    quotation(&passage.words, &source)
+                }
+            };
+            cx.update(|window, cx| {
+                let title = essay.read(cx).title();
+                essay.update(cx, |e, cx| {
+                    e.uncover_text(cx);
+                    e.editor.update(cx, |v, cx| v.insert_at_caret(&text, window, cx));
+                });
+                set_status(window, cx, format!("Quoted in {title}"));
+            })
+            .ok();
+        })
+        .detach();
     }
 
     pub fn mark_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -413,5 +463,26 @@ mod tests {
         assert_eq!(source_of(&book, "214", "215"), "Aristotle, *Metaphysics*, pp. 214–215.");
         (book.title, book.author) = (None, None);
         assert_eq!(source_of(&book, "xii", "xii"), "*scan\\_12*, p. xii.");
+        (book.title, book.author) = (Some("Republic".into()), Some("Plato".into()));
+        assert_eq!(source_at(&book, "514a\u{2013}b"), "Plato, *Republic* 514a\u{2013}b.");
+        assert_eq!(place_of(Some("1028a10\u{2013}15"), "3", "3"), "1028a10\u{2013}15");
+        assert_eq!(place_of(None, "214", "215"), "pp. 214\u{2013}215");
+    }
+
+    #[test]
+    fn a_book_cited_as_a_work_gives_its_footnote() {
+        let text = quotation_cited("All men by nature", "[^aristotle-metaphysics_b]\n\n[^aristotle-metaphysics_b]: Aristotle, *Metaphysics*, 214.");
+        assert_eq!(text, "“All men by nature”[^aristotle-metaphysics_b]\n\n[^aristotle-metaphysics_b]: Aristotle, *Metaphysics*, 214.");
+    }
+
+    #[test]
+    fn the_margin_numbers_of_a_book_give_the_place() {
+        let book = cb_pdf::Book::from_bytes(cb_pdf::made::republic()).expect("it opens");
+        let text = book.text(0).text;
+        let at = text.find("den").expect("words of the first page");
+        let place = place_of(book.reference_at(0, at).as_deref(), "1", "1");
+        assert!(place.starts_with("514"), "{place}");
+        let plain = cb_pdf::Book::from_bytes(cb_pdf::made::metaphysics()).expect("it opens");
+        assert_eq!(place_of(plain.reference_between((0, 0), (0, 10)).as_deref(), "214", "214"), "p. 214");
     }
 }

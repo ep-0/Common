@@ -51,6 +51,7 @@ mod saving;
 pub mod second;
 mod stands;
 pub mod stopped;
+mod to_book;
 mod written;
 
 pub(crate) use asking::bar as asking_for;
@@ -83,6 +84,7 @@ pub(crate) fn palette_commands() -> Vec<PageCommand> {
         spelling("Turn off spell check", |s, cx| essay(s, cx) && spelling::is_on(cx)),
         spelling("Turn on spell check", |s, cx| essay(s, cx) && !spelling::is_on(cx)),
         command("Add bibliography", Rc::new(AddBibliography)),
+        command("Open the quoted book at its page", Rc::new(cb_ui_richtext::OpenCitedBook)),
         command("Export to Word", Rc::new(ExportToWord)),
         command("Export to PDF", Rc::new(ExportToPdf)),
         command("Print", Rc::new(PrintEssay)),
@@ -1372,6 +1374,7 @@ impl Render for EssayScreen {
             .on_action(cx.listener(|s, _: &WriteObjection, window, cx| s.write_objection(window, cx)))
             .on_action(cx.listener(|s, _: &WrittenBefore, window, cx| s.written_before(window, cx)))
             .on_action(cx.listener(|s, _: &AddBibliography, window, cx| s.add_bibliography(window, cx)))
+            .on_action(cx.listener(|s, _: &cb_ui_richtext::OpenCitedBook, window, cx| s.open_cited_book(window, cx)))
             .on_action(cx.listener(|s, _: &ExportToWord, window, cx| s.export_to_word(window, cx)))
             .on_action(cx.listener(|s, _: &ExportToPdf, window, cx| s.export_to_pdf(window, cx)))
             .on_action(cx.listener(|s, _: &PrintEssay, window, cx| s.print(window, cx)))

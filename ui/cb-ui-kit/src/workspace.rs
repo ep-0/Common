@@ -1356,6 +1356,7 @@ impl Render for Workspace {
             .on_action(page(cx, |ws, _: &NewEssay, window, cx| ws.open(Screen::Essay { doc: None }, window, cx)))
             .on_action(page(cx, |ws, _: &OpenBook, window, cx| ws.open(Screen::Book, window, cx)))
             .on_action(page(cx, |ws, _: &OpenPdf, window, cx| ws.ask_for_pdf(window, cx)))
+            .on_drop(cx.listener(|ws, files: &gpui_kit::ExternalPaths, window, cx| ws.dropped(files.paths(), window, cx)))
             .on_action(page(cx, |ws, _: &OpenDialogues, window, cx| ws.go_dialogues(window, cx)))
             .on_action(page(cx, |ws, _: &OpenSettings, window, cx| ws.open(Screen::Settings, window, cx)))
             .on_action(page(cx, |ws, _: &OpenWelcome, window, cx| ws.open(Screen::Welcome, window, cx)))

@@ -95,9 +95,11 @@ fn a_passage_becomes_a_quotation_with_its_page() {
     drag(&mut h, from, to);
     assert!(sees(&mut h, "Discuss"), "the bar stands under the words");
     h.press("ctrl-enter");
+    let quoted = editor.clone();
+    h.settle("the quotation", |cx| quoted.read(cx).save_markdown().contains("“All men"));
     let text = h.cx.update(|cx| editor.read(cx).save_markdown());
-    assert!(text.contains("“All men by nature”[^1]"), "{text}");
-    assert!(text.contains("[^1]: Aristotle, *Metaphysics*, p. 214."), "{text}");
+    assert!(text.contains("“All men by nature”[^aristotle-metaphysics_b]"), "{text}");
+    assert!(text.contains("[^aristotle-metaphysics_b]: Aristotle, *Metaphysics*, p. 214."), "{text}");
     let id = h.cx.update(|cx| reader.read(cx).id);
     assert_eq!(marks(&mut h, id, 1), ["All men by nature"]);
     assert!(sees(&mut h, "Marked: All men by nature"));

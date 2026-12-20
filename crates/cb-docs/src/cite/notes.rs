@@ -340,15 +340,27 @@ impl Line {
     }
 }
 
+/// A classical reference, as Stephanus's and Bekker's numbers are ("514a", "1028a10\u{2013}15"): it follows the title
+/// without a comma.
+fn classical(locator: Option<&str>) -> bool {
+    let given = locator.unwrap_or_default().trim();
+    let digits = given.bytes().take_while(u8::is_ascii_digit).count();
+    let rest = &given[digits..];
+    digits > 0
+        && rest.starts_with(['a', 'b', 'c', 'd', 'e'])
+        && rest.chars().all(|c| c.is_ascii_digit() || matches!(c, 'a'..='e' | '\u{2013}' | '-'))
+}
+
 fn chicago_note(s: &Source, short: bool) -> Rich {
     let item = &s.work;
     let names = names(item);
     let mut line = Line::default();
     let place = place(s.locator.as_deref(), ("", ""));
+    let classical = classical(s.locator.as_deref()) && venue(item).is_none();
     if short {
         line.text("", &in_text_names(&names, Rendered::Chicago));
         line.title(item, brief(item));
-        line.add(", ", &place.unwrap_or_default());
+        line.add(if classical { " " } else { ", " }, &place.unwrap_or_default());
         return line.end();
     }
     line.text("", &in_full(&names));
@@ -358,7 +370,11 @@ fn chicago_note(s: &Source, short: bool) -> Rich {
     if let Some(y) = &year {
         line.text(" ", &format!("({y})"));
     }
-    let after = if year.is_some() && venue(item).is_some() { ": " } else { ", " };
+    let after = match () {
+        _ if year.is_some() && venue(item).is_some() => ": ",
+        _ if classical && year.is_none() => " ",
+        _ => ", ",
+    };
     line.add(after, &place.unwrap_or_default());
     if let Some(url) = link(item) {
         line.link(&url);
@@ -490,6 +506,16 @@ mod tests {
             ..BibItem::default()
         };
         Source { work, locator: Some("115-27".into()) }
+    }
+
+    #[test]
+    fn classical_numbers_follow_the_title() {
+        let plato = BibItem { authors: vec!["Plato".into()], title: "Republic".into(), ..BibItem::default() };
+        let at = |place: &str| Source { work: plato.clone(), locator: Some(place.into()) };
+        assert_eq!(note(&at("514a\u{2013}b"), CiteStyle::Chicago, false), "Plato, *Republic* 514a\u{2013}b.");
+        assert_eq!(note(&at("1028a10"), CiteStyle::Chicago, true), "Plato, *Republic* 1028a10.");
+        assert_eq!(note(&at("p. 214"), CiteStyle::Chicago, false), "Plato, *Republic*, 214.");
+        assert_eq!(note(&at("Letter 13"), CiteStyle::Chicago, false), "Plato, *Republic*, Letter 13.");
     }
 
     #[test]

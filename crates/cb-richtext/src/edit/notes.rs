@@ -72,6 +72,26 @@ impl Editor {
         }
     }
 
+    /// The footnote the caret is on, for a quotation and its note: the note the caret is in the text of, or else a mark
+    /// in the caret's paragraph (the first that ends at or after the caret, else the last). Its label, the text of the
+    /// paragraph that has its mark, and the text of the note.
+    pub fn note_near_caret(&self) -> Option<(String, String, String)> {
+        let here = &self.doc.blocks[self.ix(self.sel.head.block)];
+        let label = match here.note_label() {
+            Some(label) => label.to_owned(),
+            None => {
+                let marks: Vec<_> = here.inline.spans().filter_map(|(r, s)| Some((r, mark_label(s.atom.as_deref()?)?))).collect();
+                let at = self.sel.head.offset;
+                let (_, label) = marks.iter().find(|(r, _)| r.end >= at).or(marks.last())?;
+                (*label).to_owned()
+            }
+        };
+        let has_mark = |b: &&crate::Block| b.inline.spans().any(|(_, s)| s.atom.as_deref().and_then(mark_label) == Some(label.as_str()));
+        let quoted = self.doc.blocks.iter().find(has_mark).map(|b| b.inline.text.to_string()).unwrap_or_default();
+        let note = self.doc.blocks.iter().find(|b| b.note_label() == Some(label.as_str()));
+        Some((label.clone(), quoted, note.map(|b| b.inline.text.to_string()).unwrap_or_default()))
+    }
+
     /// The labels of the footnotes before `at`, in the order of the text.
     pub fn labels_before(&self, at: Position) -> Vec<String> {
         let at = self.resolve(at);

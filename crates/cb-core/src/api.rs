@@ -1517,6 +1517,14 @@ impl CoreApi for CoreImpl {
         self.go(move |c| async move { c.store.books().delete_mark(id, false).await.ce("Could not bring it back") })
     }
 
+    fn cite_book(&self, id: cb_types::BookId, place: String, before: Vec<String>) -> Pending<String> {
+        self.go(move |c| async move { crate::citing::book(&c, id, &place, &before).await })
+    }
+
+    fn cited_book(&self, key: String) -> Pending<Option<cb_types::BookId>> {
+        self.go(move |c| async move { crate::citing::cited_book(&c, &key).await })
+    }
+
     // ---- lessons ----
 
     fn courses(&self) -> Pending<Vec<CourseSummary>> {

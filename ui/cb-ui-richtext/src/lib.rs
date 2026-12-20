@@ -48,7 +48,7 @@ actions!(
         CopySelection, CutSelection, PasteClipboard, PastePlainText, PasteAsMarkdown, ToggleQuote, EditLink,
         ToggleChecked, Find, FindNext, FindPrevious, Replace, ReplaceAll, CloseBar, MoveDocStart, MoveDocEnd,
         InsertFootnote, TogglePremise, MarkGap, NextGap, FollowWord, FollowedNext, FollowedBefore, OpenFollowed,
-        BackFromFollowed
+        BackFromFollowed, OpenCitedBook
     ]
 );
 

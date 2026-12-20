@@ -290,6 +290,11 @@ pub trait CoreApi: Send + Sync + 'static {
     /// Takes it away; `restore_book_mark` puts it back.
     fn delete_book_mark(&self, id: cb_types::BookMarkId) -> Pending<()>;
     fn restore_book_mark(&self, id: cb_types::BookMarkId) -> Pending<()>;
+    /// The footnote that cites the book at `place` ("p. 214", or a reference such as "514a"), in Markdown: the mark,
+    /// an empty line, the note. The book becomes a work like a reading, so the bibliography lists it.
+    fn cite_book(&self, id: cb_types::BookId, place: String, before: Vec<String>) -> Pending<String>;
+    /// The book a footnote's key stands for, if it is one.
+    fn cited_book(&self, key: String) -> Pending<Option<cb_types::BookId>>;
 
     // ---- lessons: a book read chapter by chapter ----
 
