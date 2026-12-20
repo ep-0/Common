@@ -267,6 +267,8 @@ struct P<'s> {
     pending_start: Option<usize>,
     raw_skip: Option<(u32, usize)>,
     next_cid: u32,
+    /// Paragraphs that are written as premises are premises.
+    premises: bool,
 }
 
 /// Inline HTML tags that map to marks. Everything else is an atom.
@@ -314,6 +316,10 @@ fn extend_lines(src: &str, start: usize, end: usize) -> Range<usize> {
 
 /// Pandoc citation group content (`@key`, `-@key`, `see @a, p. 3; @b`).
 fn is_citation(inner: &str) -> bool {
+    if inner.starts_with('?') {
+        // A gap, whatever is noted in it.
+        return false;
+    }
     let b = inner.as_bytes();
     b.iter().enumerate().any(|(k, &c)| {
         c == b'@'
@@ -325,6 +331,25 @@ fn is_citation(inner: &str) -> bool {
 /// Turns `[..@key..]` spans of plain, verbatim source text into citation atoms, so the writer
 /// never escapes their brackets and the caret treats them as one object.
 fn recognize_citations(inline: &Inline, chunks: &[(usize, usize, bool, Range<usize>)]) -> Option<Inline> {
+    to_atoms(inline, find_citations(inline, chunks))
+}
+
+/// References to premises (`(@label)`), from `from` on, are atoms too.
+fn find_references(inline: &Inline, chunks: &[(usize, usize, bool, Range<usize>)], from: usize) -> Vec<Range<usize>> {
+    let written = crate::premises::written_in(&inline.text).into_iter();
+    written.filter(|r| r.start >= from && is_plain_source(inline, chunks, r)).collect()
+}
+
+/// `r` is written in the source as it reads, outside code and links.
+fn is_plain_source(inline: &Inline, chunks: &[(usize, usize, bool, Range<usize>)], r: &Range<usize>) -> bool {
+    covered_verbatim(r.clone(), chunks)
+        && inline
+            .spans()
+            .filter(|(s, _)| s.start < r.end && s.end > r.start)
+            .all(|(_, s)| s.link.is_none() && s.atom.is_none() && !s.marks.contains(Marks::CODE))
+}
+
+fn find_citations(inline: &Inline, chunks: &[(usize, usize, bool, Range<usize>)]) -> Vec<Range<usize>> {
     let t = &inline.text;
     let mut found: Vec<Range<usize>> = Vec::new();
     let mut i = 0;
@@ -337,18 +362,19 @@ fn recognize_citations(inline: &Inline, chunks: &[(usize, usize, bool, Range<usi
             continue;
         }
         let b = a + 1 + close + 1; // one past ']'
-        let ok = is_citation(&t[a + 1..b - 1])
-            && covered_verbatim(a..b, chunks)
-            && inline.spans().filter(|(r, _)| r.start < b && r.end > a).all(|(_, s)| {
-                s.link.is_none() && s.atom.is_none() && !s.marks.contains(Marks::CODE)
-            });
-        if ok {
+        if is_citation(&t[a + 1..b - 1]) && is_plain_source(inline, chunks, &(a..b)) {
             found.push(a..b);
             i = b;
         } else {
             i = a + 1;
         }
     }
+    found
+}
+
+/// `found` (in order, apart from each other) as atoms.
+fn to_atoms(inline: &Inline, found: Vec<Range<usize>>) -> Option<Inline> {
+    let t = &inline.text;
     if found.is_empty() {
         return None;
     }
@@ -406,6 +432,10 @@ pub fn citations_to_atoms(inl: &Inline) -> Inline {
 /// Citation (`[@key]`) and footnote reference (`[^1]`) atoms: bracketed text whose atom-ness
 /// depends on context (a footnote definition elsewhere), never on how it is written.
 fn is_citation_atom(raw: &str) -> bool {
+    if crate::premises::reference_label(raw).is_some() {
+        // Plain text again once its premise is gone, unless the label is the app's own.
+        return true;
+    }
     raw.len() >= 2
         && raw.starts_with('[')
         && raw.ends_with(']')
@@ -433,7 +463,7 @@ pub fn flat(inl: &Inline) -> Inline {
 
 impl<'s> P<'s> {
     fn new(src: &'s str) -> Self {
-        P { src, frames: Vec::new(), leaves: Vec::new(), cur: None, pending_start: None, raw_skip: None, next_cid: 1 }
+        P { src, frames: Vec::new(), leaves: Vec::new(), cur: None, pending_start: None, raw_skip: None, next_cid: 1, premises: false }
     }
 
     fn cid(&mut self) -> ContainerId {
@@ -539,8 +569,21 @@ impl<'s> P<'s> {
                         }
                     }
                 }
-            } else if let Some(cited) = recognize_citations(&l.inline, &l.chunks) {
-                l.inline = cited;
+            } else {
+                let premise = self.premise(&l, &kind);
+                let from = premise.as_ref().map_or(0, |p| p.len() + "(@)".len());
+                let mut found = find_citations(&l.inline, &l.chunks);
+                let refs = find_references(&l.inline, &l.chunks, from);
+                found.extend(refs.into_iter().filter(|r| !found.iter().any(|c| r.start < c.end && c.start < r.end)).collect::<Vec<_>>());
+                found.sort_by_key(|r| r.start);
+                if let Some(cited) = to_atoms(&l.inline, found) {
+                    l.inline = cited;
+                }
+                if let Some(label) = premise {
+                    let space = l.inline.text[from..].starts_with(' ');
+                    l.inline = l.inline.slice(from + usize::from(space)..l.inline.len());
+                    kind = BlockKind::Premise(label.as_str().into());
+                }
             }
             if matches!(kind, BlockKind::Heading(_)) && l.inline.text.contains('\n') {
                 // A hard break in a setext heading: headings are one line in the model (I4).
@@ -556,6 +599,19 @@ impl<'s> P<'s> {
                 prefix_len: l.prefix_len,
             });
         }
+    }
+
+    /// The label of a paragraph that is written as a premise.
+    fn premise(&self, l: &OpenLeaf, kind: &BlockKind) -> Option<String> {
+        if !self.premises || *kind != BlockKind::Paragraph || l.heading.is_some() || !l.path.is_empty() {
+            return None;
+        }
+        let label = crate::premises::opening(&l.inline.text)?;
+        let whole = 0..label.len() + "(@)".len();
+        let at = l.chunks.first().map(|(.., r)| r.start)?;
+        let escaped = self.src[..at].ends_with('\\');
+        let plain = l.inline.spans().take_while(|(r, _)| r.start < whole.end).all(|(_, s)| s.marks == Marks::NONE);
+        (!escaped && plain && is_plain_source(&l.inline, &l.chunks, &whole)).then(|| label.to_owned())
     }
 
     fn close_leaf_if_implicit(&mut self) {
@@ -963,7 +1019,8 @@ pub fn parse(src: &str) -> Document {
 pub fn parse_with(src: &str, map: Option<HeadingMap>) -> Document {
     let (text, eol, bom) = prepare(src);
     let text: &str = &text;
-    let (leaves, next_cid) = P::new(text).run(Parser::new_ext(text, options()).into_offset_iter());
+    let (mut leaves, next_cid) = P { premises: true, ..P::new(text) }.run(Parser::new_ext(text, options()).into_offset_iter());
+    only_references(&mut leaves);
     let mut all = leaves_with_gaps(text, leaves);
     // Tightness by the CommonMark rule, from blank lines between the leaves that matter (pulldown
     // only reveals looseness through paragraph tags, so a list of headings or quotes would
@@ -1042,6 +1099,29 @@ pub fn parse_with(src: &str, map: Option<HeadingMap>) -> Document {
         })
         .collect();
     Document::from_parts(blocks, Arc::from(text), next_id, next_rev, next_cid, map, eol, bom)
+}
+
+/// What only looks like a reference is text: there is no premise with its label, and the app did not make it.
+fn only_references(leaves: &mut [Leaf]) {
+    use crate::premises::{is_own, reference_label};
+    let premise = |l: &Leaf| if let BlockKind::Premise(label) = &l.kind { Some(label.clone()) } else { None };
+    let labels: HashSet<Arc<str>> = leaves.iter().filter_map(premise).collect();
+    let is_text = |s: &Style| {
+        s.atom.as_deref().and_then(reference_label).is_some_and(|l| !labels.contains(l) && !is_own(l))
+    };
+    for l in leaves {
+        if !l.inline.spans().any(|(_, s)| is_text(s)) {
+            continue;
+        }
+        let mut out = Inline::default();
+        for (r, s) in l.inline.spans() {
+            match &s.atom {
+                Some(raw) if is_text(s) => out.push(raw, Style { atom: None, ..s.clone() }),
+                _ => out.push(&l.inline.text[r], s.clone()),
+            }
+        }
+        l.inline = out;
+    }
 }
 
 /// A fragment for inserts and Paste Markdown: blocks with fragment-local container ids (the
@@ -1386,6 +1466,14 @@ impl Writer<'_> {
                     out.push_str(&md);
                 }
             }
+            BlockKind::Premise(label) => {
+                let md = inline_markdown(&b.inline, "", &defs);
+                out.push_str(&crate::premises::reference(label));
+                if !md.is_empty() {
+                    out.push(' ');
+                    out.push_str(&md);
+                }
+            }
             BlockKind::Raw => {
                 for (n, line) in b.inline.text.split('\n').enumerate() {
                     if n > 0 {
@@ -1444,7 +1532,11 @@ impl Writer<'_> {
                 }
             }
             BlockKind::Paragraph => {
-                let md = inline_markdown(&b.inline, &cont, &defs);
+                let mut md = inline_markdown(&b.inline, &cont, &defs);
+                if b.path.is_empty() && crate::premises::first_label(&md).is_some() {
+                    // It begins with a reference and is no premise itself.
+                    md.insert(0, '\\');
+                }
                 let task = match b.path.last() {
                     Some(Container::Item(it)) if it.first && k < b.path.len() => it.checked,
                     _ => None,
@@ -1744,6 +1836,9 @@ fn write_inline(inl: &Inline, mode: Mode, esc: Esc) -> String {
         if let Some(raw) = &style.atom {
             if raw.starts_with('[') {
                 escape_bang_before_bracket(&mut out);
+            } else if raw.starts_with('(') && out.ends_with(']') {
+                // `[@key](@label)` would be a link.
+                out.push('\\');
             }
             out.push_str(raw);
             after_bracket = raw.ends_with(']').then_some(line_start);

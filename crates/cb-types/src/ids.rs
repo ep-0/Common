@@ -86,6 +86,12 @@ id!(
     QuestionId,
     /// A passage put aside with an essay.
     CuttingId,
+    /// A remark, an objection or a step of the argument beside an essay.
+    BesideId,
+    /// A PDF file that is read beside an essay.
+    BookId,
+    /// A passage marked in such a book.
+    BookMarkId,
 );
 
 #[cfg(test)]

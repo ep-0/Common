@@ -260,3 +260,29 @@ fn what_is_put_aside_stays_with_its_essay() {
     assert_eq!(aside(), [second.id, first.id]);
     app.stop();
 }
+
+#[test]
+fn what_stands_beside_an_essay_stays_with_it() {
+    use cb_types::{Beside, BesideKind, Quoted, Standing};
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let app = app(tmp.path());
+    let (doc, path) = app.essay("On attention", "Attention is a kind of waiting.\n");
+    let about = Quoted { words: "a kind of waiting".into(), at: 13 };
+    let remark = Beside::new(doc, BesideKind::Remark, "Weil says this.".into(), Some(about.clone()), 0);
+    let mut objection = Beside::new(doc, BesideKind::Objection, "One can wait without attention.".into(), None, 1);
+    for it in [&objection, &remark] {
+        block_on(app.api.keep_beside(it.clone())).expect("kept");
+    }
+    let beside = || block_on(app.api.beside(doc)).expect("listed");
+    assert_eq!(beside(), [remark.clone(), objection.clone()], "in their order");
+    (objection.standing, objection.answer, objection.follows) = (Standing::Answered, Some(about), true);
+    block_on(app.api.keep_beside(objection.clone())).expect("changed");
+    block_on(app.api.delete_beside(remark.id)).expect("deleted");
+    assert_eq!(beside(), [objection.clone()]);
+    block_on(app.api.restore_beside(remark.id)).expect("undone");
+    let renamed = block_on(app.api.rename_path(path, "On waiting".into())).expect("renamed");
+    let trashed = block_on(app.api.trash_path(renamed)).expect("trashed");
+    block_on(app.api.move_path(trashed, app.library.clone())).expect("back");
+    assert_eq!(beside(), [remark, objection]);
+    app.stop();
+}

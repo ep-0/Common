@@ -23,6 +23,8 @@ actions!(studio, [ShowOnRight, ShowOnLeft, OtherSide, OnePage]);
 pub(super) const GAP: f32 = 8.;
 /// Neither page gets narrower than this.
 const LEAST: f32 = 360.;
+/// A book comes beside an essay by itself when there is this much for each.
+const WIDE_ENOUGH: f32 = 520.;
 /// How far an arrow key moves the divider.
 const STEP: f32 = 24.;
 /// What stays free of tabs to drag the window by.
@@ -309,6 +311,18 @@ impl Workspace {
             Some(ix) if Some(ix) == self.active || self.tabs[ix].right == right => self.activate(ix, window, cx),
             Some(ix) => self.show_on_side(self.tabs[ix].id(), right, window, cx),
             None => self.open_on(screen, right, window, cx),
+        }
+    }
+
+    /// Opens a book: on the other side of the essay in use if the window has room for both, or else in its place.
+    pub fn open_to_read(&mut self, screen: Screen, window: &mut Window, cx: &mut Context<Self>) {
+        let writing = matches!(self.active_screen(), Some(Screen::Essay { .. }));
+        // With two pages the sidebar may go.
+        let all = f32::from(window.viewport_size().width) / crate::theme::scale();
+        if writing && !self.in_focus_mode() && all >= 2. * WIDE_ENOUGH {
+            self.open_beside(screen, window, cx);
+        } else {
+            self.open(screen, window, cx);
         }
     }
 

@@ -246,8 +246,9 @@ impl RichTextView {
         }
         window.focus(&self.focus, cx);
         let Some(word) = self.misspelled_at_caret().and_then(|w| self.word_of(&w)) else { return true };
+        let locked = self.locked();
         let Some(s) = &mut self.spelling else { return true };
-        if s.suggestions.contains_key(&word) || self.read_only {
+        if s.suggestions.contains_key(&word) || locked {
             return true;
         }
         let speller = s.dictionary.speller.clone();
@@ -300,7 +301,7 @@ impl RichTextView {
             }
         };
         let mut menu = menu;
-        let wrong = v.misspelled_at_caret().filter(|_| !v.read_only).and_then(|w| v.word_of(&w));
+        let wrong = v.misspelled_at_caret().filter(|_| !v.locked()).and_then(|w| v.word_of(&w));
         if let Some((word, s)) = wrong.zip(v.spelling.as_ref()) {
             let found = s.suggestions.get(&word).map(Vec::as_slice).unwrap_or_default();
             if found.is_empty() {
@@ -317,21 +318,31 @@ impl RichTextView {
         }
         let selected = !v.editor.selection().is_collapsed();
         let mut menu = menu
-            .menu_with_enable("Cut", Box::new(CutSelection), selected && !v.read_only)
+            .menu_with_enable("Cut", Box::new(CutSelection), selected && !v.locked())
             .menu_with_enable("Copy", Box::new(CopySelection), selected)
-            .menu_with_enable("Paste", Box::new(PasteClipboard), !v.read_only);
-        if selected && !v.read_only && !v.selection_commands.is_empty() {
+            .menu_with_enable("Paste", Box::new(PasteClipboard), !v.locked());
+        if selected && !v.locked() && !v.selection_commands.is_empty() {
             menu = menu.separator();
             for (label, action) in &v.selection_commands {
                 menu = menu.menu(label.clone(), action.boxed_clone());
             }
         }
-        menu
+        if !v.is_essay {
+            return menu;
+        }
+        menu = menu.separator();
+        if !v.locked() {
+            menu = menu.menu("Mark a gap", Box::new(crate::MarkGap));
+        }
+        match v.editor.word_to_follow() {
+            Some(word) => menu.menu(format!("Follow \u{201c}{}\u{201d}", shortened(&word)), Box::new(crate::FollowWord)),
+            None => menu,
+        }
     }
 
     /// Puts `correction` in place of the marked word at the caret, in its formatting. One undo step.
     fn correct(&mut self, correction: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(at) = self.misspelled_at_caret().filter(|_| !self.read_only) else { return };
+        let Some(at) = self.misspelled_at_caret().filter(|_| !self.locked()) else { return };
         self.commit_composition();
         self.editor.replace_match(at, correction, Instant::now());
         self.edited(window, cx);
@@ -363,6 +374,14 @@ impl RichTextView {
         self.ignore_words([word.clone()], cx);
         cx.emit(RichTextEvent::WordIgnored(word));
     }
+}
+
+/// So much of `word` as a menu has room for.
+fn shortened(word: &str) -> String {
+    if word.chars().count() <= 28 {
+        return word.to_owned();
+    }
+    format!("{}\u{2026}", word.chars().take(27).collect::<String>().trim_end())
 }
 
 /// Presses the right mouse button at `at`.

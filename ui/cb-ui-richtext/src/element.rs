@@ -23,7 +23,7 @@ const TOP: f32 = 32.0;
 
 /// The margin at both sides of the text on a page of this width. It gives way slowly, so that nothing jumps while the
 /// page is made narrower.
-fn margin(width: f32) -> f32 {
+pub(crate) fn margin(width: f32) -> f32 {
     ((width - 260.) * 0.16).clamp(SMALL_MARGIN, MARGIN)
 }
 
@@ -88,7 +88,9 @@ impl Element for DocElement {
                 let mut above = bounds.size.height * 0.5;
                 while ix > 0 && above > px(0.) {
                     ix -= 1;
-                    above -= sh.layout(&blocks[ix], width, t, &view.palette, window).height;
+                    if !sh.hides(blocks[ix].id) {
+                        above -= sh.layout(&blocks[ix], width, t, &view.palette, window).height;
+                    }
                 }
                 -above
             } else {
@@ -109,7 +111,7 @@ impl Element for DocElement {
                 let row_y = cl.text_origin.y + cl.position(head.offset, view.affinity).y;
                 let lh = cl.m.line_height;
                 let near = sh.visible.first().map_or(0, |v| v.ix).saturating_sub(1)..=sh.visible.last().map_or(0, |v| v.ix) + 1;
-                if !near.contains(&cix) {
+                if !near.contains(&cix) && sh.only.is_none() {
                     // Far jump (Ctrl+End, find): put the caret a third of the way down.
                     let down = if centre { (bounds.size.height - lh) / 2. } else { bounds.size.height / 3. };
                     anchor = ScrollAnchor { block: head.block, offset: row_y - down };
@@ -179,12 +181,16 @@ impl Element for DocElement {
         // Lay out only what is visible (plus one block of overscan each side).
         let mut visible = Vec::new();
         let mut y = bounds.origin.y - anchor.offset;
-        if ix > 0 {
+        if ix > 0 && !sh.hides(blocks[ix - 1].id) {
             let l = sh.layout(&blocks[ix - 1], width, t, &view.palette, window);
             visible.push(Placed { id: blocks[ix - 1].id, ix: ix - 1, origin: point(column_x, y - l.height), layout: l });
         }
         let mut j = ix;
         while j < n && y < bounds.bottom() + px(200.) {
+            if sh.hides(blocks[j].id) {
+                j += 1;
+                continue;
+            }
             let l = sh.layout(&blocks[j], width, t, &view.palette, window);
             let h = l.height;
             visible.push(Placed { id: blocks[j].id, ix: j, origin: point(column_x, y), layout: l });
@@ -220,7 +226,8 @@ impl Element for DocElement {
         let entity = self.view.clone();
         let focus = self.view.read(cx).focus.clone();
         window.handle_input(&focus, ElementInputHandler::new(bounds, entity.clone()), cx);
-        window.set_cursor_style(CursorStyle::IBeam, &pre.hitbox);
+        let follows = self.view.read(cx).followed().is_some();
+        window.set_cursor_style(if follows { CursorStyle::PointingHand } else { CursorStyle::IBeam }, &pre.hitbox);
         for note in &pre.notes {
             window.set_cursor_style(CursorStyle::PointingHand, note);
         }
@@ -232,6 +239,7 @@ impl Element for DocElement {
         let t = view.typography.clone();
         let selected = view.editor.selected_ranges();
         let highlights = view.highlights.clone();
+        let underlined = view.underlined.clone();
         let collapsed = view.editor.selection().is_collapsed();
         let head = view.editor.selection().head;
         let affinity = view.affinity;
@@ -306,8 +314,10 @@ impl Element for DocElement {
                     }
                 }
 
-                // Find matches (under the selection).
-                for (_, r) in highlights.iter().filter(|(id, _)| *id == b.id) {
+                // Gaps, and find matches (under the selection).
+                let gaps = b.gaps().into_iter().map(|r| (r, p.gap));
+                let matches = highlights.iter().filter(|(id, _)| *id == b.id).map(|(_, r)| (r.clone(), p.search));
+                for (r, color) in gaps.chain(matches) {
                     for (ri, row) in l.rows.iter().enumerate() {
                         let (s, e) = (r.start.max(row.start), r.end.min(row.end));
                         if s >= e {
@@ -315,7 +325,7 @@ impl Element for DocElement {
                         }
                         let (x0, x1) = (l.x_for(ri, s), l.x_for(ri, e));
                         let rect = Bounds::new(point(text_origin.x + x0, text_origin.y + row.y), size(x1 - x0, lh));
-                        window.paint_quad(fill(rect, p.search));
+                        window.paint_quad(fill(rect, color));
                     }
                 }
 
@@ -374,6 +384,20 @@ impl Element for DocElement {
                 }
 
                 shared.borrow().numbers.paint(v, b, &t, &p, window, cx);
+
+                // Passages with a remark.
+                for (_, r) in underlined.iter().filter(|(id, _)| *id == b.id) {
+                    for (ri, row) in l.rows.iter().enumerate() {
+                        let (s, e) = (r.start.max(row.start), r.end.min(row.end));
+                        // Not the space where the line ends.
+                        let e = s + l.text.get(s..e).map_or(0, |words| words.trim_end().len());
+                        if s < e {
+                            let (x0, x1) = (l.x_for(ri, s), l.x_for(ri, e));
+                            let y = text_origin.y + row.y + lh / 2. + super::spelling::line_below(l.m.font_size) + px(2.);
+                            window.paint_quad(fill(Bounds::new(point(text_origin.x + x0, y), size(x1 - x0, px(1.))), p.remark));
+                        }
+                    }
+                }
 
                 // Misspelled words.
                 for r in misspelled {
@@ -436,6 +460,9 @@ impl Element for DocElement {
                 let Some(hit) = shared.borrow().hit_test(e.position) else { return };
                 let pos = e.position;
                 entity.update(cx, |v, cx| {
+                    if v.click_followed(pos, window, cx) {
+                        return;
+                    }
                     let plain = e.click_count == 1 && !e.modifiers.shift;
                     if !v.click_checkbox(pos, window, cx) && !(plain && v.click_note(pos, window, cx)) {
                         v.mouse_down(hit, e.modifiers.shift, e.click_count, window, cx)

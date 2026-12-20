@@ -1,8 +1,10 @@
 //! An essay as a reader takes it: plain text, part by part, with the way back from a place in it to the editor.
 
+use std::collections::HashMap;
 use std::ops::Range;
 
 use cb_richtext::{Block, BlockId, BlockKind, Document, Position, Selection};
+use cb_types::Quoted;
 
 /// As many questions as there may be about an essay: with more parts than that, the shortest are read together.
 const MOST_PARTS: usize = 8;
@@ -11,6 +13,9 @@ const LONG: usize = 900;
 /// Fewer words than this hold no argument.
 const FEW: usize = 25;
 
+/// So many letters are seldom twice in an essay.
+const ENOUGH: usize = 24;
+
 /// The words of some blocks, with the place of each block among them.
 pub(super) struct Words {
     pub text: String,
@@ -18,7 +23,8 @@ pub(super) struct Words {
 }
 
 impl Words {
-    fn of<'a>(blocks: impl IntoIterator<Item = &'a Block>) -> Words {
+    /// `numbers` are those of the premises, which stand before them and where the text refers to them.
+    fn of<'a>(blocks: impl IntoIterator<Item = &'a Block>, numbers: &HashMap<String, usize>) -> Words {
         let (mut text, mut places) = (String::new(), Vec::new());
         for b in blocks.into_iter().filter(|b| is_read(b)) {
             if !text.is_empty() {
@@ -27,16 +33,27 @@ impl Words {
             if b.quote_depth() > 0 {
                 text.push_str("> ");
             }
+            if let Some(n) = b.premise_label().and_then(|label| numbers.get(label)) {
+                text.push_str(&format!("({n}) "));
+            }
             let start = text.len();
-            // A footnote or a picture in the line: as many spaces as it has bytes, so that every place stays the same.
-            text.push_str(&b.text().replace(cb_richtext::inline::ATOM_CHAR, "   "));
+            text.push_str(b.text());
+            // Every place stays the same: a number from 1 to 9 in brackets is as long as what is there for it.
+            for (r, label) in cb_richtext::premises::references_in(&b.inline) {
+                if let Some(n) = numbers.get(label).filter(|n| **n < 10) {
+                    text.replace_range(start + r.start..start + r.end, &format!("({n})"));
+                }
+            }
+            // A footnote or a picture in the line: as many spaces as it has bytes.
+            let shown = text[start..].replace(cb_richtext::inline::ATOM_CHAR, "   ");
+            text.replace_range(start.., &shown);
             places.push((b.id, start..text.len()));
         }
         Words { text, places }
     }
 
     pub fn of_all(doc: &Document) -> Words {
-        Words::of(&doc.blocks)
+        Words::of(&doc.blocks, &doc.premise_numbers())
     }
 
     pub fn has(&self, block: BlockId) -> bool {
@@ -56,7 +73,44 @@ impl Words {
             .match_indices(quote)
             .filter(|(_, m)| !m.is_empty())
             .min_by_key(|(at, _)| (!home.contains(at), at.abs_diff(home.start)))?;
-        let end = start + quote.len();
+        self.selection(start..start + quote.len())
+    }
+
+    /// Where the words of a passage are, the nearest to where they were last, and not further from there than `within`.
+    pub fn find_quoted(&self, q: &Quoted, within: usize) -> Option<Selection> {
+        let found = self.text.match_indices(q.words.as_str()).filter(|(_, m)| !m.is_empty()).map(|(at, _)| at);
+        let start = found.min_by_key(|at| at.abs_diff(q.at)).filter(|at| at.abs_diff(q.at) <= within)?;
+        self.selection(start..start + q.words.len())
+    }
+
+    /// Where the words of a passage are, however far from where they were, if they are nowhere else and are not so few
+    /// that another place may well have them too.
+    pub fn find_alone(&self, q: &Quoted) -> Option<Selection> {
+        let mut found = self.text.match_indices(q.words.as_str());
+        let (start, _) = found.next().filter(|_| q.words.len() >= ENOUGH)?;
+        found.next().is_none().then(|| self.selection(start..start + q.words.len()))?
+    }
+
+    /// `now` without what was typed right before it since it had the words of `before`.
+    pub fn without_new_beginning(&self, now: Quoted, before: &Quoted) -> (Quoted, Option<Selection>) {
+        let new = now.words.len().saturating_sub(before.words.len());
+        if new == 0 || before.words.is_empty() || !now.words.ends_with(before.words.as_str()) {
+            return (now, None);
+        }
+        let at = now.at + new;
+        (Quoted { words: before.words.clone(), at }, self.selection(at..at + before.words.len()))
+    }
+
+    /// The words of a passage, which begins and ends in a paragraph that is read.
+    pub fn quoted(&self, s: &Selection) -> Option<Quoted> {
+        let place = |p: Position| self.places.iter().find(|(id, _)| *id == p.block).map(|(_, r)| (r.start + p.offset).min(r.end));
+        let (from, to) = (place(s.anchor)?, place(s.head)?);
+        let words = self.text.get(from..to).filter(|w| !w.trim().is_empty())?;
+        Some(Quoted { words: words.to_owned(), at: from })
+    }
+
+    fn selection(&self, r: Range<usize>) -> Option<Selection> {
+        let (start, end) = (r.start, r.end);
         let (first, f) = self.places.iter().find(|(_, r)| start < r.end)?;
         let (last, l) = self.places.iter().rev().find(|(_, r)| r.start < end)?;
         Some(Selection {
@@ -92,7 +146,7 @@ pub(super) struct Part {
 
 impl Part {
     pub fn words(&self, doc: &Document) -> Words {
-        Words::of(self.blocks.iter().filter_map(|ix| doc.blocks.get(*ix)))
+        Words::of(self.blocks.iter().filter_map(|ix| doc.blocks.get(*ix)), &doc.premise_numbers())
     }
 }
 
@@ -198,6 +252,16 @@ mod tests {
         let over = all.find("absence.\n\n> It is", quoted.id).expect("over two paragraphs");
         assert_eq!((over.anchor.block, over.head.block), (d.blocks[1].id, quoted.id));
         assert_eq!(all.paragraphs(&over).matches("It is an absence.").count(), 2);
+    }
+
+    #[test]
+    fn premises_are_read_with_their_numbers() {
+        let d = doc("(@a) Every hole has a host.\n\n(@b) No host is a hole.\n\nFrom (@a) and (@b) it follows. [^1]\n\n[^1]: Casati.\n");
+        let all = Words::of_all(&d);
+        assert!(all.text.starts_with("(1) Every hole has a host.\n\n(2) No host is a hole.\n\nFrom (1) and (2) it follows."), "{}", all.text);
+        let at = all.find("and (2) it", d.blocks[2].id).expect("the quote");
+        assert_eq!(at.anchor.block, d.blocks[2].id);
+        assert_eq!(d.blocks[2].text()[..at.anchor.offset].chars().count(), "From x ".len());
     }
 
     #[test]

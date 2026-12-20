@@ -1637,6 +1637,11 @@ fn merge_tx(conn: &Connection, keep: EntryId, absorb: EntryId) -> Result<(), Sto
         params![keep.blob(), absorb.blob()],
     )
     .db()?;
+    // The questions it bears on, and what bears on it. What is known of keep already stays.
+    for side in ["entry", "question"] {
+        let sql = format!("UPDATE OR IGNORE gathered SET {side} = ?1 WHERE {side} = ?2");
+        conn.execute(&sql, params![keep.blob(), absorb.blob()]).db()?;
+    }
     // Cite keys: absorb's key (and every alias that pointed at it) now resolve to keep.
     conn.execute(
         "UPDATE cite_key_aliases SET entry_id = ?1 WHERE entry_id = ?2",

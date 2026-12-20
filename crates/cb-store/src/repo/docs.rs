@@ -660,6 +660,8 @@ fn retire_replaced(conn: &Connection, gone: DocId, by: DocId) -> Result<(), Stor
     .db()?;
     conn.execute("UPDATE cuttings SET doc_id = ?2 WHERE doc_id = ?1", params![gone.blob(), by.blob()])
         .db()?;
+    conn.execute("UPDATE beside SET doc_id = ?2 WHERE doc_id = ?1", params![gone.blob(), by.blob()])
+        .db()?;
     conn.execute("UPDATE OR IGNORE course_essays SET doc_id = ?2 WHERE doc_id = ?1", params![gone.blob(), by.blob()])
         .db()?;
     conn.execute(

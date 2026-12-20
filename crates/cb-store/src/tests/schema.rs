@@ -698,3 +698,36 @@ async fn backlinks_use_the_dst_index() {
         "backlinks must be served by entry_links_dst: {plan:?}"
     );
 }
+
+/// Step 11: the summaries of paragraphs were taken out of the program. The writer's own lines go with them, and nothing
+/// else that stands beside an essay does.
+#[tokio::test]
+async fn the_lines_of_paragraphs_go_and_the_remarks_stay() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let db = dir.path().join("ten.sqlite3");
+    let s = Store::open(&db, StoreOptions::default()).expect("open");
+    let doc = s.docs().upsert(r"C:\lib\On time.md".into(), "On time".into(), 100).await.expect("doc").id;
+    for (text, place) in [("Say more.", 0), ("What time is.", 1)] {
+        let it = cb_types::Beside::new(doc, cb_types::BesideKind::Remark, text.into(), None, place);
+        s.docs().keep_beside(it).await.expect("kept");
+    }
+    write(&s, |c| {
+        c.execute("UPDATE beside SET kind = 'line' WHERE text = 'What time is.'", [])?;
+        c.execute_batch(
+            "CREATE TABLE paragraph_lines (doc_id BLOB NOT NULL, hash INTEGER NOT NULL, line TEXT NOT NULL,
+             PRIMARY KEY (doc_id, hash)) WITHOUT ROWID;",
+        )?;
+        c.pragma_update(None, "user_version", 10)
+    })
+    .await
+    .expect("back to version 10");
+    s.close(std::time::Duration::from_secs(10)).await.expect("close");
+
+    let s = Store::open(&db, StoreOptions::default()).expect("brought up");
+    assert_eq!(s.read(user_version).await.expect("version"), HEAD);
+    let kept = s.docs().beside(doc).await.expect("what stands beside it");
+    assert_eq!(kept.iter().map(|b| b.text.as_str()).collect::<Vec<_>>(), ["Say more."]);
+    let tables: i64 =
+        read(&s, |c| c.query_row("SELECT count(*) FROM sqlite_master WHERE name = 'paragraph_lines'", [], |r| r.get(0))).await;
+    assert_eq!(tables, 0);
+}

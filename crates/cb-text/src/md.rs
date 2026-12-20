@@ -12,6 +12,8 @@ use cb_types::EntryId;
 use pulldown_cmark::{Event, LinkType, Options, Parser, Tag, TagEnd};
 use uuid::Uuid;
 
+use crate::premises;
+
 /// Reading speed used for [`Counts::reading_minutes`] (words per minute; silent reading of non-fiction).
 const READING_WPM: u32 = 238;
 
@@ -34,7 +36,7 @@ fn options() -> Options {
 }
 
 /// The document after its front matter, as events with byte ranges in `text`.
-fn parser(text: &str) -> impl Iterator<Item = (Event<'_>, Range<usize>)> {
+pub(crate) fn parser(text: &str) -> impl Iterator<Item = (Event<'_>, Range<usize>)> {
     let skip = front_matter_len(text);
     Parser::new_ext(&text[skip..], options())
         .into_offset_iter()
@@ -412,7 +414,8 @@ fn citations(text: &str) -> Vec<(Range<usize>, Vec<String>)> {
             continue;
         }
         let content = &text[open + 1..close];
-        if !content.contains('@') {
+        // One that begins with a question mark is a gap, whatever is noted in it.
+        if !content.contains('@') || content.starts_with('?') {
             continue;
         }
         let keys: Option<Vec<String>> = content.split(';').map(item_key).collect();
@@ -491,13 +494,13 @@ pub struct Counts {
 ///
 /// - `words`: tokens separated by whitespace or an em dash that contain a letter or digit ("well-being", "3.14"
 ///   and "e.g." are one word each; a lone "—" or "&" is none). Front matter, code blocks, HTML, image text,
-///   footnote markers and `[@key]` citations are not counted.
+///   footnote markers, `[@key]` citations, the numbers of premises and gaps (`[?...]`) are not counted.
 /// - `chars`: characters of the stripped text, spaces included, line breaks excluded.
 /// - `paragraphs`: stripped blocks with at least one word (headings, paragraphs, list items, table rows).
 /// - `reading_minutes`: `words / 238` rounded up (0 for an empty document).
 #[must_use]
 pub fn counts(text: &str) -> Counts {
-    let plain = strip_markup(text);
+    let plain = without_gaps(strip(&premises::rewritten(text, |_, _| String::new())));
     let words = count_words(&plain);
     let chars = plain.chars().filter(|c| !matches!(c, '\n' | '\r')).count();
     let paragraphs = plain.split("\n\n").filter(|b| count_words(b) > 0).count();
@@ -508,6 +511,18 @@ pub fn counts(text: &str) -> Counts {
         paragraphs: u32::try_from(paragraphs).unwrap_or(u32::MAX),
         reading_minutes: words.div_ceil(READING_WPM),
     }
+}
+
+/// What is still to be written, `[?find the passage]`, is no part of the text.
+fn without_gaps(mut text: String) -> String {
+    let mut from = 0;
+    while let Some(at) = text[from..].find("[?").map(|i| from + i) {
+        match text[at + 2..].find(['[', ']', '\n']).map(|i| at + 2 + i) {
+            Some(end) if text[end..].starts_with(']') => text.replace_range(at..=end, " "),
+            _ => from = at + 2,
+        }
+    }
+    text
 }
 
 fn count_words(s: &str) -> usize {
@@ -531,9 +546,13 @@ fn push_gap(cur: &mut String) {
 /// Blocks (paragraphs, headings, list items, table rows, footnote definitions) are separated by a blank line; soft
 /// line breaks become spaces and hard breaks newlines. Emphasis, link and inline-code text is kept; code blocks,
 /// raw HTML, front matter, images, autolinked URLs, footnote markers, task boxes and `[@key]` citations are
-/// removed.
+/// removed. Premises and references to them have their numbers.
 #[must_use]
 pub fn strip_markup(text: &str) -> String {
+    strip(&premises::numbered(text, ""))
+}
+
+fn strip(text: &str) -> String {
     let cites: Vec<Range<usize>> = citations(text).into_iter().map(|(r, _)| r).collect();
     let mut out = String::with_capacity(text.len());
     let mut cur = String::new();

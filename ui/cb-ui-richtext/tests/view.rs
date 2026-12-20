@@ -630,3 +630,95 @@ fn a_text_that_can_only_be_read_stays_as_it_is() {
     t.press("backspace");
     assert_ne!(t.with(|v| v.editor.to_markdown()), before);
 }
+
+#[test]
+fn a_premise_is_numbered_referred_to_and_gone_to() {
+    let mut t = T::open("From this it follows.\n\nEvery hole has a host.\n\nNo host is a hole.\n");
+    let at = |t: &mut T, ix: usize| t.with(|v| v.editor.doc.blocks[ix].kind.is_premise());
+    t.set_caret(1, 0);
+    t.press("ctrl-shift-6");
+    t.set_caret(2, 0);
+    t.press("ctrl-shift-6");
+    assert!(!at(&mut t, 0) && at(&mut t, 1) && at(&mut t, 2));
+    t.set_caret(0, 4);
+    for c in ["(", "2", ")"] {
+        t.input(c);
+    }
+    assert!(t.with(|v| v.editor.doc.blocks[0].text().contains('\u{fffc}')), "it refers to the premise");
+    t.press("ctrl-a");
+    let copied = t.with(|v| v.editor.selected_plain());
+    assert!(copied.contains("From(2) this") && copied.contains("(1) Every hole") && copied.contains("(2) No host"), "{copied}");
+    t.frame();
+    let target = t.with(|v| {
+        let label = v.editor.doc.blocks[2].premise_label().map(str::to_owned).expect("a premise");
+        v.editor.premise_of(&label).map(|p| p.block)
+    });
+    let (x, y) = t.with(|v| {
+        let sh = v.shared.borrow();
+        let placed = sh.placed(v.editor.doc.blocks[0].id).expect("on the page");
+        let l = &placed.layout;
+        let p = placed.origin + l.text_origin + l.position(4, cb_richtext::Affinity::Downstream);
+        (p.x + px(3.), p.y + l.m.line_height / 2.)
+    });
+    let mut vcx = VisualTestContext::from_window(t.win.into(), &t.cx);
+    vcx.simulate_click(point(x, y), Modifiers::default());
+    assert_eq!(t.with(|v| Some(v.editor.selection().head.block)), target, "a click goes to the premise");
+}
+
+#[test]
+fn gaps_are_marked_and_gone_through() {
+    let mut t = T::open("One two.\n\nThree.\n");
+    assert!(!t.with(|v| v.has_gaps()));
+    t.set_caret(1, 5);
+    t.press("ctrl-shift-g");
+    assert_eq!(t.with(|v| v.save_markdown()), "One two.\n\nThree[?].\n");
+    t.input("why?");
+    assert_eq!(t.with(|v| v.save_markdown()), "One two.\n\nThree[?why?].\n");
+    t.press("ctrl-shift-g");
+    t.input(" More");
+    assert!(t.with(|v| v.save_markdown()).contains("[?why?] More."));
+    t.press("ctrl-home ctrl-g");
+    assert_eq!(t.with(|v| v.editor.selected_text()), "[?why?]");
+    t.frame();
+}
+
+#[test]
+fn a_word_is_followed_and_left_again() {
+    let filler = "Nothing of the kind is said in this paragraph, which goes on for a while.\n\n".repeat(40);
+    let md = format!("## First\n\nA substance lasts.\n\n{filler}## Second\n\n{filler}Of substances there are many.\n\n## Third\n\nEnd.\n");
+    let mut t = T::open(&md);
+    t.with(|v| v.is_essay = true);
+    let shown = |t: &mut T| {
+        t.frame();
+        t.with(|v| {
+            let sh = v.shared.borrow();
+            let on_page = v.editor.doc.blocks.iter().filter(|b| sh.placed(b.id).is_some());
+            on_page.map(|b| b.text().to_owned()).collect::<Vec<_>>()
+        })
+    };
+    t.set_caret(1, 4);
+    t.press("ctrl-shift-f");
+    assert_eq!(t.with(|v| v.followed().map(str::to_owned)).as_deref(), Some("substance"));
+    assert_eq!(shown(&mut t), ["First", "A substance lasts.", "Second", "Of substances there are many."]);
+    // Nothing is written meanwhile.
+    t.input("x");
+    t.press("backspace");
+    assert_eq!(t.with(|v| v.save_markdown()), md);
+    t.press("down");
+    assert_eq!(t.with(|v| v.editor.selected_text()), "substances");
+    t.press("escape");
+    assert_eq!(t.with(|v| (v.followed().is_some(), v.editor.selection().head.offset)), (false, 4), "back where it began");
+    assert!(shown(&mut t).len() > 4);
+
+    t.press("ctrl-shift-f down enter");
+    assert!(t.with(|v| v.followed().is_none()));
+    let here = t.with(|v| v.editor.caret_paragraph().1);
+    assert_eq!(here, "Of substances there are many.");
+    assert!(shown(&mut t).contains(&here), "it is on the page");
+    t.input("x");
+    assert!(t.with(|v| v.save_markdown()).contains("Of xsubstances"));
+    // Between words there is nothing to follow.
+    t.set_caret(1, 0);
+    t.press("ctrl-shift-f");
+    assert!(t.with(|v| v.followed().is_none()), "\"A\" says nothing");
+}

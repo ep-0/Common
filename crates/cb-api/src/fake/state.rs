@@ -252,6 +252,7 @@ pub(super) struct State {
     /// Readings found for a passage that an essay cites, by key.
     pub(super) readings: HashMap<String, cb_types::Resource>,
     pub(super) reading_list: Vec<cb_types::ReadingItem>,
+    pub(super) books: super::books::Books,
     /// Today's note to come back to, and whether it was hidden.
     pub(super) earlier: Option<(EntryId, bool)>,
     /// The bibliography entries made for an essay so far.
@@ -268,6 +269,7 @@ pub(super) struct State {
     pub(super) tokens_per_s: f32,
     pub(super) on_battery: bool,
     pub(super) lessons: super::lessons::FakeLessons,
+    pub(super) gathered: Vec<super::gathered::Gathered>,
 }
 
 impl State {
@@ -320,6 +322,7 @@ impl State {
             ignored_words: HashMap::new(),
             readings: HashMap::new(),
             reading_list: Vec::new(),
+            books: super::books::Books::default(),
             earlier: None,
             written: HashMap::new(),
             session: SessionState::default(),
@@ -331,6 +334,7 @@ impl State {
             tokens_per_s: 40.0,
             on_battery: false,
             lessons: Default::default(),
+            gathered: Vec::new(),
         };
         for detail in entries {
             state.ingest_entry(detail);

@@ -46,6 +46,7 @@ fn all_schemas() -> Vec<(&'static str, Value)> {
         ("gloss", gloss::Out::schema(&ctx)),
         ("verify", verify::Out::schema(&ctx)),
         ("annotate", annotate::Out::schema(&annotate_ctx())),
+        ("bears", cb_prompts::bears::Out::schema(&cb_prompts::bears::build("q", &["a", "b"]).ctx)),
         ("harvest", harvest::Out::schema(&ctx)),
         ("ledger", ledger::Ledger::schema(&ctx)),
         ("critic", critic::Out::schema(&ctx)),

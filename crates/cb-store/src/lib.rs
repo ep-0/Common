@@ -30,7 +30,7 @@ pub use journal::CaptureJournal;
 pub use migrate::refuse_newer;
 pub use repo::{
     AppMeta, Audit, Catalog, CitationRef, Collections, CourseRow, DialogueMetaPatch, DialogueRecord,
-    Dialogues, Docs, Entries, FoundDoc, Lessons, ListedDoc, Maintenance, NewDialogue, QueryLogRepo, ReadingList, Resources, Search, Shared,
+    Books, Dialogues, Docs, Entries, FoundDoc, Lessons, ListedDoc, Maintenance, NewDialogue, QueryLogRepo, ReadingList, Resources, Search, Shared,
     SourceCacheRepo, Stages, StoredWork, VecOwner, VecOwnerKind, Vectors,
 };
 pub use store::{Store, StoreOptions};

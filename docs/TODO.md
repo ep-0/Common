@@ -148,6 +148,50 @@ code is: [`RESUME.md`](RESUME.md).
 2. [x] **A scroll bar** wherever something is longer than its place, and **scrolling with the middle button**: hold it and drag, or
    click and move the pointer.
 
+## Proposed on 2026-12-20
+
+Taken from notable writing and research programs, checked against the code. Numbers go on from the list of 2026-12-19. Chosen on
+2026-12-20: all of these. 28 to 34 (revising, sources) were turned down; don't propose them again. Order of work: 20, 23, 24; then
+27, 21, 26; then 22, 35, 25; then 36.
+
+While drafting:
+
+20. [x] **Mark a gap and keep going** (S; Ghost, Buttondown): "find the passage in Kant" as a tinted gap in the text; step through them
+    later; one line before export if any are left. Not with `[[`, which is kept for note titles. Ctrl+Shift+G marks one, Ctrl+G
+    goes to the next.
+21. [x] **Remarks to yourself in the margin** (M; Scrivener): beside a passage, left out of exports. Ctrl+Alt+M; on a narrow page
+    a small mark in the margin opens it.
+22. [x] **What have I written about this?** (M; the Remembrance Agent, 1996): one key, for the paragraph being written. Ctrl+Alt+W:
+    "From your essays" under the related notes, three paragraphs at most, each opening its essay at that paragraph.
+
+Seeing the argument:
+
+23. [x] **Numbered premises** (M; org-mode): "(2)" in the text follows its premise when the order changes, also in Word and PDF. Built
+    like the footnote marks (`crates/cb-richtext/src/notes.rs`). Ctrl+Shift+6, and "(2)" typed in the text refers to one.
+24. [x] **Follow one word** (M; org-mode): the essay folds to the paragraphs with "substance" in them. Ctrl+Shift+F on a word.
+25. ~~**What each paragraph says**~~ (M; a research editor, UIST 2022): built, tried and taken out again on 2026-12-20. On twelve
+    hard paragraphs qwen3.5:4b gave 5 right lines and qwen3.5:9b 7; both sometimes turned a claim round ("some broken promises"
+    became "broken promises"). Taken out at the user's word, with the writer's own lines; database step 11 removes its table.
+26. [x] **The argument in steps** (M; Argdown): premises and conclusion written out, each joined to the sentence that states it.
+    The Argument tab beside the essay.
+27. [x] **Objections that stay until answered** (M; Argdown): kept from the critical reader, a dialogue or one's own head, each with the
+    paragraph that answers it. The critical reader's "Keep", and "Keep as an objection to the essay" on a dialogue's reply.
+
+From notes to essay:
+
+35. [x] **Questions that gather notes** (M; Tinderbox): an open question collects the notes that bear on it, a few good ones.
+    "Bears on this" in place of Related on a question: leave one out, add one by hand, or make an essay from them.
+
+A large one, to decide by itself:
+
+36. [x] **Read the book beside the essay** (L; Zotero): a PDF on one side; a marked passage becomes a quotation with its page and
+    footnote. Ctrl+Alt+O or "Open a PDF…"; select words, then Ctrl+Enter quotes them. Not yet: dropping a file on the window,
+    the book in "Add bibliography", scans without their words.
+
+Looked at and left out: writing forward only, first sentences only, showing only the joining words, a register of one's positions,
+chains of notes, definitions on hover, questions for each kind of argument, original and translation in step, a timetable for
+reading.
+
 ## Later, if people ask
 
 Import from Kindle highlights or a folder of Markdown files. Notes grouped into folios. A phone companion for capture.

@@ -1,6 +1,6 @@
 //! Every prompt, JSON schema, output validator, sampling preset and dialogue `ModeSpec` (DESIGN §4.8, §8.4, §8.9).
 //!
-//! Each prompt module (`analyze`, `rephrase`, `gloss`, `verify`, `annotate`, `harvest`, `ledger`, `critic`,
+//! Each prompt module (`analyze`, `rephrase`, `gloss`, `verify`, `annotate`, `bears`, `harvest`, `ledger`, `critic`,
 //! `seed_brief`) exposes a `build` function that returns a fully rendered [`cb_types::PromptRequest`] (messages,
 //! sampling preset, `think`, and the [`cb_types::ValidationCtx`] its validator needs), plus the wire type the model
 //! answers with. Wire types implement [`cb_types::Validate`] and [`cb_types::StructuredOutput`]: the schema is sent
@@ -16,6 +16,7 @@
 
 pub mod analyze;
 pub mod annotate;
+pub mod bears;
 pub mod catalog;
 pub mod critic;
 pub mod dialogue;

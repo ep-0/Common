@@ -2,12 +2,14 @@
 //! inspect tables and triggers directly through the writer and reader threads.
 
 mod bench;
+mod books;
 mod citations;
 mod collections;
 mod dialogues;
 mod docs;
 mod entries;
 mod fts_sync;
+mod gathered;
 mod import;
 mod inbox;
 mod lessons;

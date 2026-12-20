@@ -1,0 +1,18 @@
+[package]
+name = "cb-pdf"
+description = "Reading PDFs: page pictures, text in reading order with its places, page labels and contents"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+# Draws the pages. The two crates under it are named for the text (its glyphs come to a device of our own) and for
+# what the file says about itself (labels, contents, title). All three are pure Rust, Apache-2.0 OR MIT.
+hayro = { workspace = true }
+hayro-interpret = { workspace = true }
+hayro-syntax = { workspace = true }
+unicode-normalization = { workspace = true }

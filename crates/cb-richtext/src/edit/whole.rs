@@ -7,6 +7,13 @@ use super::{BlockId, Container, ContainerId, Document, EditIntent, Editor, Seg, 
 use crate::{Block, markdown};
 
 impl Editor {
+    /// Grows whenever another text takes the place of the whole one, also by undo and redo. Places in it are only about
+    /// right from then on.
+    #[must_use]
+    pub fn times_replaced(&self) -> u64 {
+        self.replaced
+    }
+
     /// Puts `markdown` in place of the text, as one undo step. The caret stays about where it was.
     pub fn replace_text(&mut self, markdown: &str, now: Instant) {
         self.end_composition();

@@ -179,6 +179,80 @@ fn note_op(ed: &mut Editor, rng: &mut Rng, now: Instant, clip: &mut String) -> S
     }
 }
 
+/// What touches premises and gaps, and text that is cut and put elsewhere.
+fn premise_op(ed: &mut Editor, rng: &mut Rng, now: Instant, clip: &mut String) -> String {
+    match rng.below(7) {
+        0 => {
+            ed.toggle_premise(now);
+            "premise".into()
+        }
+        1 | 2 => {
+            let t = *rng.pick(&["(1)", " (2) ", "(@p-abcde)", "(@one)", "so (3).", "(@x) y"]);
+            for c in t.chars() {
+                ed.type_text(&c.to_string(), now);
+            }
+            format!("type {t:?}")
+        }
+        3 => {
+            ed.mark_gap(now);
+            "gap".into()
+        }
+        4 => {
+            *clip = ed.selection_markdown();
+            ed.delete_selection_now(now);
+            format!("cut {clip:?}")
+        }
+        5 => {
+            *clip = ed.selection_markdown();
+            format!("copy {clip:?}")
+        }
+        _ => {
+            ed.paste_markdown(clip, now);
+            format!("paste {clip:?}")
+        }
+    }
+}
+
+#[test]
+fn random_edits_keep_premises_apart_and_readable() {
+    const PREMISES: &[&str] = &[
+        "# Title\n\n(@one) All *men* are mortal.\n\n(@two) Socrates is a man.\n\nFrom (@one) and **(@two)** it follows[^1].\n\n[^1]: See (@one).\n",
+        "(@p-abcde) One.\n\n- a (@p-abcde)\n- b\n\n> (@p-abcde) holds, (@p-zzzzz) is gone.\n\n\\(@p-abcde) begins.\n\n[?find it] end\n",
+    ];
+    let t0 = Instant::now();
+    for seed in 1..=300u64 {
+        let src = PREMISES[(seed as usize) % PREMISES.len()];
+        let mut rng = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
+        let mut ed = Editor::from_markdown(src);
+        assert_eq!(ed.to_markdown(), src);
+        let (mut log, mut stale, mut clip) = (Vec::new(), Vec::new(), String::new());
+        for i in 0..25 {
+            let now = t0 + Duration::from_millis(1000 * (seed * 100 + i));
+            let what = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                if rng.below(2) == 0 { premise_op(&mut ed, &mut rng, now, &mut clip) } else { op(&mut ed, &mut rng, now, &mut stale) }
+            }));
+            match what {
+                Ok(w) => log.push(w),
+                Err(e) => panic!("seed {seed}: op {i} panicked after {log:#?}: {:?}", e.downcast_ref::<String>()),
+            }
+            let saved = ed.to_markdown();
+            if let Err(e) = markdown::verify(&ed.doc, &saved) {
+                panic!("seed {seed}: after {log:#?}\nsaved: {saved:?}\n{e}");
+            }
+            let mut seen = std::collections::HashSet::new();
+            for label in ed.doc.blocks.iter().filter_map(|b| b.premise_label()) {
+                assert!(seen.insert(label), "seed {seed}: two premises are {label} after {log:#?}");
+            }
+        }
+        while ed.redo() {}
+        let last = ed.to_markdown();
+        while ed.undo() {}
+        assert_eq!(ed.to_markdown(), src, "seed {seed}: undo-all after {log:#?}");
+        while ed.redo() {}
+        assert_eq!(ed.to_markdown(), last, "seed {seed}: redo-all after {log:#?}");
+    }
+}
+
 #[test]
 fn random_edits_keep_notes_and_marks_together() {
     const NOTES: &[&str] = &[

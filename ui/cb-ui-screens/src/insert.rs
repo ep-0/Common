@@ -18,6 +18,7 @@ use gpui_kit::{
     div,
 };
 
+use crate::book::bears::BearsOn;
 use crate::essay::used_in;
 use crate::{EssayScreen, set_status, with_workspace};
 
@@ -57,8 +58,15 @@ pub fn insert_entry(
     });
 }
 
+/// What a note is picked for.
+enum For {
+    Essay(Entity<EssayScreen>),
+    /// The notes that bear on a question; the question itself is not offered.
+    Question(Entity<BearsOn>, EntryId),
+}
+
 pub struct InsertPicker {
-    essay: Entity<EssayScreen>,
+    to: For,
     input: Entity<InputState>,
     results: Vec<EntrySummary>,
     /// For the results that are in an essay: "Used in: On time".
@@ -69,6 +77,15 @@ pub struct InsertPicker {
 
 impl InsertPicker {
     pub fn new(essay: Entity<EssayScreen>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        Self::open(For::Essay(essay), window, cx)
+    }
+
+    /// Picks a note that bears on `question`.
+    pub fn for_question(bears: Entity<BearsOn>, question: EntryId, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        Self::open(For::Question(bears, question), window, cx)
+    }
+
+    fn open(to: For, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let input = cx.new(|cx| InputState::new(window, cx).placeholder("Search your Common Book…"));
         let sub = cx.subscribe_in(&input, window, |this, _, ev: &InputEvent, window, cx| match ev {
             InputEvent::Change => this.search(cx),
@@ -79,13 +96,18 @@ impl InsertPicker {
             }
             _ => {}
         });
-        let mut p = InsertPicker { essay, input, results: Vec::new(), used: HashMap::new(), _search: None, _subs: vec![sub] };
+        let mut p = InsertPicker { to, input, results: Vec::new(), used: HashMap::new(), _search: None, _subs: vec![sub] };
         p.search(cx);
         p
     }
 
     pub fn focus(&self, cx: &App) -> FocusHandle {
         self.input.focus_handle(cx)
+    }
+
+    /// The notes found, in the order they are shown.
+    pub fn found(&self) -> Vec<EntryId> {
+        self.results.iter().map(|e| e.id).collect()
     }
 
     fn search(&mut self, cx: &mut Context<Self>) {
@@ -97,6 +119,9 @@ impl InsertPicker {
             let placed: Vec<EntryId> = page.items.iter().filter(|e| e.placed_in_docs > 0).map(|e| e.id).collect();
             this.update(cx, |p, cx| {
                 p.results = page.items;
+                if let For::Question(_, question) = p.to {
+                    p.results.retain(|e| e.id != question);
+                }
                 cx.notify();
             })
             .ok();
@@ -113,11 +138,21 @@ impl InsertPicker {
     }
 
     fn pick(&mut self, e: &EntrySummary, format: InsertFormat, window: &mut Window, cx: &mut Context<Self>) {
-        insert_entry(self.essay.clone(), InsertTarget::Entry(e.id), format, window, cx);
-        let focus = self.essay.focus_handle(cx);
+        let focus = match &self.to {
+            For::Essay(essay) => {
+                insert_entry(essay.clone(), InsertTarget::Entry(e.id), format, window, cx);
+                Some(essay.focus_handle(cx))
+            }
+            For::Question(bears, _) => {
+                bears.update(cx, |b, cx| b.put(e.clone(), window, cx));
+                bears.read(cx).back(cx)
+            }
+        };
         with_workspace(window, cx, move |ws, window, cx| {
             ws.close_overlay(window, cx);
-            window.focus(&focus, cx);
+            if let Some(focus) = focus {
+                window.focus(&focus, cx);
+            }
         });
     }
 }
@@ -143,6 +178,8 @@ pub(crate) fn used_mark(id: impl Into<ElementId>, used: String) -> impl IntoElem
 
 impl Render for InsertPicker {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let for_essay = matches!(self.to, For::Essay(_));
+        let (heading, add) = if for_essay { ("Insert from Common Book", "Insert") } else { ("Add a note", "Add") };
         let rows = self.results.iter().enumerate().map(|(ix, e)| {
             let (e1, e2, e3) = (e.clone(), e.clone(), e.clone());
             div()
@@ -168,15 +205,15 @@ impl Render for InsertPicker {
                         .flex()
                         .flex_row()
                         .gap(px(4.))
-                        .child(Button::new(("ins-default", ix)).label("Insert").accessibility_label(format!("Insert: {}", e.title)).xsmall().primary().on_click(cx.listener(
+                        .child(Button::new(("ins-default", ix)).label(add).accessibility_label(format!("{add}: {}", e.title)).xsmall().primary().on_click(cx.listener(
                             move |p, _, window, cx| p.pick(&e1, default_format(&e1), window, cx),
                         )))
-                        .child(Button::new(("ins-cite", ix)).label("Citation").accessibility_label(format!("Insert a citation: {}", e.title)).xsmall().ghost().on_click(cx.listener(
+                        .children(for_essay.then(|| Button::new(("ins-cite", ix)).label("Citation").accessibility_label(format!("Insert a citation: {}", e.title)).xsmall().ghost().on_click(cx.listener(
                             move |p, _, window, cx| p.pick(&e2, InsertFormat::Footnote, window, cx),
-                        )))
-                        .child(Button::new(("ins-link", ix)).label("Link").accessibility_label(format!("Insert a link: {}", e.title)).xsmall().ghost().on_click(cx.listener(
+                        ))))
+                        .children(for_essay.then(|| Button::new(("ins-link", ix)).label("Link").accessibility_label(format!("Insert a link: {}", e.title)).xsmall().ghost().on_click(cx.listener(
                             move |p, _, window, cx| p.pick(&e3, InsertFormat::Link, window, cx),
-                        ))),
+                        )))),
                 )
         });
         div()
@@ -190,7 +227,7 @@ impl Render for InsertPicker {
             .border_1()
             .border_color(c(colors::BORDER))
             .bg(c(colors::POPOVER))
-            .child(div().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).child("Insert from Common Book"))
+            .child(div().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).child(heading))
             .child(Input::new(&self.input).aria_label("Search your Common Book"))
             .child(cb_ui_kit::scrolls(div().id("insert-list").flex_1().flex().flex_col().gap(px(2.)).children(rows)))
     }

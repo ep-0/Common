@@ -120,6 +120,7 @@ impl Editor {
     /// Inserts blocks with their footnotes inside an open transaction. A single plain paragraph joins the text around it.
     /// A note whose label is taken gets another one, and all of them go to the end.
     pub(super) fn insert_fragment_in(&mut self, steps: &mut Vec<Step>, at: Position, new: Fragment) {
+        let new = self.with_free_premises(new);
         if let BlockKind::Note(label) = self.doc.blocks[self.ix(at.block)].kind.clone() {
             let cites = new.iter().filter_map(|(kind, ..)| match kind {
                 BlockKind::Note(l) => Some(l.to_string()),

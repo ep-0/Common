@@ -37,6 +37,7 @@ impl EssayScreen {
         let before = self.editor.read(cx).save_markdown();
         if before != text {
             self.editor.update(cx, |v, cx| v.replace_text(text, window, cx));
+            self.stands.update(cx, |s, cx| s.text_replaced(cx));
             self.edits += 1;
         }
         self.autosave = None;
@@ -165,7 +166,7 @@ impl EssayScreen {
     }
 
     /// Puts an older version in place of the text. What it replaces is saved first, and kept as a version.
-    pub(crate) fn restore_version(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn restore_version(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
         if self.doc.is_none() {
             self.asking.restoring = Some(text);
             return;
@@ -200,7 +201,7 @@ impl EssayScreen {
         }
     }
 
-    fn back_to_text(&self, window: &mut Window, cx: &mut App) {
+    pub(super) fn back_to_text(&self, window: &mut Window, cx: &mut App) {
         let text = self.editor.focus_handle(cx);
         window.focus(&text, cx);
     }
@@ -228,7 +229,7 @@ impl EssayScreen {
     }
 }
 
-fn bar(asks: &'static str, more: Option<&'static str>, yes: Button, no: Button) -> AnyElement {
+pub(crate) fn bar(asks: &'static str, more: Option<&'static str>, yes: Button, no: Button) -> AnyElement {
     let name: SharedString = asks.into();
     div()
         .id("asking")

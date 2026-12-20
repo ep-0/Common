@@ -91,7 +91,7 @@ impl BookScreen {
             [one] if self.selected == Some(one.id) => {}
             [one] => self.select(one.id, cx),
             _ => {
-                (self.selected, self.detail) = (None, None);
+                (self.selected, self.detail, self.bears) = (None, None, None);
                 self.menu_open = false;
             }
         }
@@ -142,10 +142,21 @@ impl BookScreen {
 
     /// Begins an essay with the picked notes in it, in the order they were picked.
     pub fn essay_from_picked(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.essay_from(self.picked.clone(), None, window, cx);
+    }
+
+    /// Begins an essay with these notes in it, in this order, and calls it `title`.
+    pub(super) fn essay_from(
+        &mut self,
+        notes: Vec<EntrySummary>,
+        title: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if std::mem::replace(&mut self.gathering, true) {
             return;
         }
-        let (notes, core) = (self.picked.clone(), cb_ui_kit::core(cx));
+        let core = cb_ui_kit::core(cx);
         let gathering = cx.spawn_in(window, async move |this, cx| {
             let (mut found, mut missing) = (Vec::<InsertPayload>::new(), Vec::<EntrySummary>::new());
             let mut cited = Vec::new();
@@ -166,7 +177,7 @@ impl BookScreen {
                     this.keys_to_the_list(window, cx);
                 }
                 cx.notify();
-                crate::with_workspace(window, cx, move |ws, window, cx| begin_essay(ws, found, &missing, window, cx));
+                crate::with_workspace(window, cx, move |ws, window, cx| begin_essay(ws, found, &missing, title, window, cx));
             })
             .ok();
         });
@@ -285,6 +296,7 @@ fn begin_essay(
     ws: &mut Workspace,
     found: Vec<InsertPayload>,
     missing: &[EntrySummary],
+    title: Option<String>,
     window: &mut Window,
     cx: &mut Context<Workspace>,
 ) {
@@ -292,7 +304,7 @@ fn begin_essay(
         ws.open(Screen::Essay { doc: None }, window, cx);
         let essay = ws.active.and_then(|ix| ws.tabs.get(ix)).map(|t| t.view.view.clone());
         if let Some(Ok(essay)) = essay.map(|v| v.downcast::<EssayScreen>()) {
-            essay.update(cx, |e, cx| e.begin_with(found, window, cx));
+            essay.update(cx, |e, cx| e.begin_with(found, title, window, cx));
         }
     }
     let names: Vec<String> = missing.iter().map(|e| format!("“{}”", cut(&e.title, 40))).collect();

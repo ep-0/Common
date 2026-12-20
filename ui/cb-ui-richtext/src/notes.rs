@@ -1,13 +1,14 @@
 //! Footnotes on the page: the small raised numbers in the text, the notes under a thin rule at the end, and the way
-//! from one to the other and back.
+//! from one to the other and back. Premises too: the number beside each, and in the text the numbers that refer to them.
 
 use std::collections::{HashMap, HashSet};
 use std::time::Instant;
 
 use cb_richtext::edit::Work;
 use cb_richtext::notes::{mark_label, note_key};
-use cb_richtext::{Affinity, Block, BlockId, Document, Position, Selection, markdown};
-use gpui_kit::{App, Bounds, Context, Pixels, Point, SharedString, TextAlign, TextRun, Window, fill, font, point, px, size};
+use cb_richtext::premises::{reference_label, references_in};
+use cb_richtext::{Affinity, Block, BlockId, BlockKind, Document, Marks, Position, Selection, markdown};
+use gpui_kit::{App, Bounds, Context, FontStyle, FontWeight, Pixels, Point, SharedString, TextAlign, TextRun, Window, fill, font, point, px, size};
 
 use crate::layout::{NOTE_INDENT, Palette, Typography};
 use crate::{Placed, RichTextView};
@@ -17,10 +18,14 @@ const ABOVE: f32 = 26.;
 /// The number in the text, next to the size of the text.
 const SMALL: f32 = 0.62;
 
-/// What the footnotes show: the number of each, and which note has the rule above it.
+/// Stands in the line where a reference to a premise is, unseen: about as wide as "(1)", and in every font for text.
+const BRACKETED: &str = "\u{2030}";
+
+/// What footnotes and premises show: the number of each, and which note has the rule above it.
 #[derive(Default)]
 pub struct Numbers {
     by_key: HashMap<String, usize>,
+    premises: HashMap<String, usize>,
     first: HashSet<BlockId>,
     /// The version of the text they were counted in.
     counted: Option<u64>,
@@ -34,6 +39,7 @@ impl Numbers {
         }
         self.counted = Some(version);
         self.by_key = doc.note_numbers();
+        self.premises = doc.premise_numbers();
         self.first.clear();
         let mut after_note = false;
         for b in &doc.blocks {
@@ -63,6 +69,10 @@ impl Numbers {
     pub(crate) fn shown(&self, b: &Block) -> Option<String> {
         let mut shown: Option<String> = None;
         for (range, style) in b.inline.spans() {
+            if style.atom.as_deref().and_then(reference_label).is_some() {
+                shown.get_or_insert_with(|| b.inline.text.clone()).replace_range(range, BRACKETED);
+                continue;
+            }
             let Some(label) = style.atom.as_deref().and_then(mark_label) else { continue };
             let space = match self.of(label).unwrap_or(1) {
                 0..10 => "\u{2004}",
@@ -78,7 +88,7 @@ impl Numbers {
     pub(crate) fn paint(&self, v: &Placed, b: &Block, t: &Typography, p: &Palette, window: &mut Window, cx: &mut App) {
         let l = &v.layout;
         let lh = l.m.line_height;
-        let mut number = |n: usize, at: Point<Pixels>, font_size: Pixels, window: &mut Window| {
+        let number = |n: usize, at: Point<Pixels>, font_size: Pixels, window: &mut Window, cx: &mut App| {
             let text: SharedString = n.to_string().into();
             let run = TextRun {
                 len: text.len(),
@@ -94,17 +104,51 @@ impl Numbers {
         for (rect, label) in marks(v, b) {
             if let Some(n) = self.of(&label) {
                 let up = l.m.font_size * 0.24;
-                number(n, point(rect.origin.x, rect.origin.y - up), l.m.font_size * SMALL, window);
+                number(n, point(rect.origin.x, rect.origin.y - up), l.m.font_size * SMALL, window, cx);
             }
         }
-        if let cb_richtext::BlockKind::Note(label) = &b.kind {
+        for (rect, label, marks) in references(v, b) {
+            let n = self.premises.get(&label);
+            let text: SharedString = n.map_or("(?)".into(), |n| format!("({n})").into());
+            let mut face = font(t.body.clone());
+            if l.m.bold || marks.contains(Marks::BOLD) {
+                face.weight = FontWeight::SEMIBOLD;
+            }
+            if marks.contains(Marks::ITALIC) {
+                face.style = FontStyle::Italic;
+            }
+            let color = if n.is_some() { p.link } else { p.muted };
+            let run = TextRun { len: text.len(), font: face, color, background_color: None, underline: None, strikethrough: None };
+            let shape = |size: Pixels| window.text_system().shape_line(text.clone(), size, std::slice::from_ref(&run), None);
+            let mut line = shape(l.m.font_size);
+            if line.width > rect.size.width {
+                line = shape(l.m.font_size * (rect.size.width / line.width));
+            }
+            let x = rect.origin.x + (rect.size.width - line.width) / 2.;
+            let _ = line.paint(point(x, rect.origin.y), lh, TextAlign::Left, None, window, cx);
+        }
+        if let Some(n) = b.premise_label().and_then(|label| self.premises.get(label)) {
+            let text: SharedString = format!("({n})").into();
+            let run = TextRun {
+                len: text.len(),
+                font: font(t.body.clone()),
+                color: p.text,
+                background_color: None,
+                underline: None,
+                strikethrough: None,
+            };
+            let line = window.text_system().shape_line(text, l.m.font_size, &[run], None);
+            let at = point(v.origin.x, v.origin.y + l.text_origin.y);
+            let _ = line.paint(at, lh, TextAlign::Left, None, window, cx);
+        }
+        if let BlockKind::Note(label) = &b.kind {
             if l.above > px(0.) {
                 let width = px(180. * t.zoom).min(l.width);
                 let rule = Bounds::new(point(v.origin.x, v.origin.y + px(4. * t.zoom)), size(width, px(1.)));
                 window.paint_quad(fill(rule, p.quote_bar));
             }
             if let Some(n) = self.of(label) {
-                number(n, point(v.origin.x, v.origin.y + l.text_origin.y), l.m.font_size, window);
+                number(n, point(v.origin.x, v.origin.y + l.text_origin.y), l.m.font_size, window, cx);
             }
         }
     }
@@ -112,20 +156,28 @@ impl Numbers {
 
 /// Where the marks of a block stand in the window, with their labels.
 fn marks(v: &Placed, b: &Block) -> Vec<(Bounds<Pixels>, String)> {
-    let l = &v.layout;
     let marks = b.inline.spans().filter_map(|(r, s)| Some((r, mark_label(s.atom.as_deref()?)?.to_owned())));
-    marks
-        .map(|(r, label)| {
-            let row = l.row_for(r.start, Affinity::Downstream);
-            let (x0, x1) = (l.x_for(row, r.start), l.x_for(row, r.end));
-            let at = v.origin + l.text_origin + point(x0, l.rows[row].y);
-            (Bounds::new(at, size((x1 - x0).max(px(8.)), l.m.line_height)), label)
-        })
-        .collect()
+    marks.map(|(r, label)| (place(v, r), label)).collect()
+}
+
+/// The same of the references to premises, with how they are written.
+fn references(v: &Placed, b: &Block) -> Vec<(Bounds<Pixels>, String, Marks)> {
+    let refs = references_in(&b.inline).map(|(r, label)| (r.clone(), label.to_owned(), b.inline.style_at(r.end).marks));
+    refs.map(|(r, label, marks)| (place(v, r), label, marks)).collect()
+}
+
+/// Where what stands in the line at `r` is in the window.
+fn place(v: &Placed, r: std::ops::Range<usize>) -> Bounds<Pixels> {
+    let l = &v.layout;
+    let row = l.row_for(r.start, Affinity::Downstream);
+    let (x0, x1) = (l.x_for(row, r.start), l.x_for(row, r.end));
+    let at = v.origin + l.text_origin + point(x0, l.rows[row].y);
+    Bounds::new(at, size((x1 - x0).max(px(8.)), l.m.line_height))
 }
 
 impl RichTextView {
-    /// What can be clicked to get from a mark to its note and back, with the place it goes to.
+    /// What can be clicked to get from a mark to its note and back, and from a number to its premise, with the place it
+    /// goes to.
     pub(crate) fn note_targets(&self) -> Vec<(Bounds<Pixels>, Position)> {
         let shared = self.shared.borrow();
         let mut out = Vec::new();
@@ -134,7 +186,10 @@ impl RichTextView {
             for (rect, label) in marks(v, b) {
                 out.extend(self.editor.note_of(&note_key(&label)).map(|to| (rect, to)));
             }
-            if let cb_richtext::BlockKind::Note(label) = &b.kind {
+            for (rect, label, _) in references(v, b) {
+                out.extend(self.editor.premise_of(&label).map(|to| (rect, to)));
+            }
+            if let BlockKind::Note(label) = &b.kind {
                 let at = point(v.origin.x, v.origin.y + v.layout.text_origin.y);
                 let rect = Bounds::new(at, size(px(NOTE_INDENT * self.typography.zoom), v.layout.m.line_height));
                 out.extend(self.editor.mark_of(&note_key(label)).map(|to| (rect, to)));
@@ -143,7 +198,7 @@ impl RichTextView {
         out
     }
 
-    /// A click on the number of a footnote goes to its other end.
+    /// A click on the number of a footnote goes to its other end, one on the number of a premise to the premise.
     pub(crate) fn click_note(&mut self, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let Some((_, to)) = self.note_targets().into_iter().find(|(rect, _)| rect.contains(&at)) else { return false };
         self.commit_composition();
@@ -162,10 +217,25 @@ impl RichTextView {
             self.moved(false, window, cx);
             return true;
         }
-        if self.read_only || !self.editor.insert_footnote(Instant::now()) {
+        if self.locked() || !self.editor.insert_footnote(Instant::now()) {
             return false;
         }
         self.edited(window, cx);
+        true
+    }
+
+    /// Makes the selected paragraphs numbered premises, or plain ones again. The first new one is told of.
+    pub fn toggle_premise(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        self.commit_composition();
+        if self.locked() || !self.editor.toggle_premise(Instant::now()) {
+            return false;
+        }
+        self.edited(window, cx);
+        let doc = &self.editor.doc;
+        let here = doc.block(self.editor.ordered().0.block).and_then(Block::premise_label);
+        if let Some(n) = here.and_then(|label| doc.premise_numbers().get(label).copied()) {
+            cx.emit(crate::RichTextEvent::PremiseMade(n));
+        }
         true
     }
 
@@ -185,7 +255,7 @@ impl RichTextView {
         cx: &mut Context<Self>,
     ) -> bool {
         self.commit_composition();
-        if self.read_only {
+        if self.locked() {
             return false;
         }
         let entry = |md: &str| markdown::parse_fragment(md).into_iter().next().map(|(_, _, inline)| inline);

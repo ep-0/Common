@@ -7,7 +7,7 @@ use cb_types::{DocId, ExportFormat, SaveReason, kept};
 use cb_ui_kit::Screen;
 use cb_ui_richtext::RichTextView;
 use cb_ui_screens::{EssayScreen, HistoryScreen};
-use common::{H, control_names, futures_block, open, path_of, type_text};
+use common::{H, control_names, futures_block, open, path_of, press_named, type_text};
 use gpui_kit::{Entity, Focusable as _};
 
 /// An open essay whose file says `text`, with the keyboard in it.
@@ -222,4 +222,23 @@ fn passages_taken_out_again_are_listed_whatever_is_typed_next() {
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
     assert_eq!(futures_block(h.core.cuttings(doc)).len(), 2);
+}
+
+#[test]
+fn an_essay_with_a_gap_goes_out_only_when_asked_twice() {
+    let mut h = open(Screen::Book);
+    let (essay, editor, _) = essay(&mut h, "One [?find the page] two.\n");
+    h.with(&essay, |e, window, cx| e.export_to_word(window, cx));
+    h.render();
+    assert!(asks(&mut h, "Go to it") && asks(&mut h, "Export anyway"));
+    assert!(!h.cx.did_prompt_for_new_path());
+    press_named(&mut h, "Go to it");
+    h.render();
+    assert_eq!(h.cx.update(|cx| editor.read(cx).editor.selected_text()), "[?find the page]");
+    assert!(!asks(&mut h, "Export anyway"));
+    h.with(&essay, |e, window, cx| e.export_to_word(window, cx));
+    h.render();
+    press_named(&mut h, "Export anyway");
+    h.render();
+    assert!(h.cx.did_prompt_for_new_path() && !asks(&mut h, "Export anyway"));
 }

@@ -211,6 +211,10 @@ fn system_prompts_stay_within_budget() {
             annotate::build("x", &[]).messages[0].content.clone(),
         ),
         (
+            "bears",
+            cb_prompts::bears::build::<&str>("x", &[]).messages[0].content.clone(),
+        ),
+        (
             "harvest",
             harvest::build(&[], "").messages[0].content.clone(),
         ),

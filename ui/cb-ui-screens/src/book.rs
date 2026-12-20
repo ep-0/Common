@@ -30,6 +30,7 @@ use crate::insert::used_mark;
 use crate::review::Review;
 use crate::{GoThroughNew, NARROW, cut, from_lesson, kind_icon, kind_name, relative_date, set_status, with_workspace};
 
+pub mod bears;
 mod edit;
 mod list;
 mod together;
@@ -144,6 +145,8 @@ pub struct BookScreen {
     pub detail: Option<EntryDetail>,
     /// The chapter of the lessons that note was made from.
     pub made_from: Option<from_lesson::MadeFrom>,
+    /// The notes that bear on the open note, when that is a question.
+    pub bears: Option<Entity<bears::BearsOn>>,
     pub menu_open: bool,
     /// "More" was clicked under the readings.
     all_readings: bool,
@@ -249,6 +252,7 @@ impl BookScreen {
             selected: None,
             detail: None,
             made_from: None,
+            bears: None,
             menu_open: false,
             all_readings: false,
             unlisted: false,
@@ -308,6 +312,7 @@ impl BookScreen {
         self.picked.clear();
         self.selected = None;
         self.detail = None;
+        self.bears = None;
         self.menu_open = false;
         if self.panel.contains_focused(window, cx) {
             let back = self.came_from.take();
@@ -423,6 +428,7 @@ impl BookScreen {
                         s.compare(id, d.as_ref());
                         s.made_from = made_from;
                         s.detail = d;
+                        s.gather(cx);
                         cx.notify();
                     }
                 })
@@ -873,7 +879,8 @@ impl BookScreen {
                             ),
                     )
                     // The readings come last and late, so nothing is under them that would move.
-                    .children((!related.is_empty()).then(|| {
+                    .children(self.bears.clone())
+                    .children((self.bears.is_none() && !related.is_empty()).then(|| {
                         div()
                             .pt(px(12.))
                             .border_t_1()

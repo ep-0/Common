@@ -2,9 +2,18 @@
 
 use cb_types::{DocId, DocMeta, ExportFormat, NoticeLevel, file_stem_for};
 use cb_ui_kit::Workspace;
-use gpui_kit::{Context, Window};
+use gpui_kit::component::Sizable as _;
+use gpui_kit::component::button::Button;
+use gpui_kit::{AnyElement, Context, Window};
 
 use crate::{EssayScreen, set_status, with_workspace};
+
+/// Where an essay was to go.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum GoingOut {
+    File(ExportFormat),
+    Printer,
+}
 
 impl EssayScreen {
     pub fn export_to_word(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -19,6 +28,9 @@ impl EssayScreen {
     fn export(&mut self, fmt: ExportFormat, window: &mut Window, cx: &mut Context<Self>) {
         if self.editor.read(cx).save_markdown().trim().is_empty() {
             return set_status(window, cx, "There is nothing to export yet");
+        }
+        if self.asks_about_gaps(GoingOut::File(fmt), cx) {
+            return;
         }
         self.with_file(window, cx, move |s, doc, window, cx| s.export_file(doc, fmt, window, cx));
     }
@@ -64,7 +76,45 @@ impl EssayScreen {
         if self.editor.read(cx).save_markdown().trim().is_empty() {
             return set_status(window, cx, "There is nothing to print yet");
         }
+        if self.asks_about_gaps(GoingOut::Printer, cx) {
+            return;
+        }
         self.with_file(window, cx, |s, doc, window, cx| s.print_file(doc.id, window, cx));
+    }
+
+    /// With gaps in the text it is asked first. Asked for a second time, the essay goes out as it is.
+    fn asks_about_gaps(&mut self, to: GoingOut, cx: &mut Context<Self>) -> bool {
+        let asks = self.going_out != Some(to) && self.editor.read(cx).has_gaps();
+        self.going_out = asks.then_some(to);
+        cx.notify();
+        asks
+    }
+
+    fn go_to_gap(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.going_out = None;
+        self.editor.update(cx, |v, cx| v.next_gap(window, cx));
+        cx.notify();
+    }
+
+    fn go_out_anyway(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.going_out {
+            Some(GoingOut::File(fmt)) => self.export(fmt, window, cx),
+            Some(GoingOut::Printer) => self.print(window, cx),
+            None => {}
+        }
+    }
+
+    /// The line above the text that says so.
+    pub(crate) fn gaps_bar(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let to = self.going_out?;
+        let anyway = if to == GoingOut::Printer { "Print anyway" } else { "Export anyway" };
+        let button = |id: &'static str, label: &'static str| Button::new(id).label(label).small().outline();
+        Some(crate::essay::asking_for(
+            "There is still a gap in this essay.",
+            None,
+            button("go-to-gap", "Go to it").on_click(cx.listener(|s, _, window, cx| s.go_to_gap(window, cx))),
+            button("gap-anyway", anyway).on_click(cx.listener(|s, _, window, cx| s.go_out_anyway(window, cx))),
+        ))
     }
 
     fn print_file(&mut self, doc: DocId, window: &mut Window, cx: &mut Context<Self>) {

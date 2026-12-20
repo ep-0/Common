@@ -56,7 +56,7 @@ pub struct EnrichDeps {
 /// `stage_status`, so new captures overtake bulk re-runs. The non-async methods never block: they enqueue and return.
 #[derive(Clone)]
 pub struct Enricher {
-    inner: Arc<Inner>,
+    pub(crate) inner: Arc<Inner>,
 }
 
 /// One unit of queued work.
@@ -74,7 +74,7 @@ enum Job {
 }
 
 /// Shared state: the dependencies and the current limits.
-struct Inner {
+pub(crate) struct Inner {
     deps: EnrichDeps,
     #[expect(
         dead_code,
@@ -111,6 +111,11 @@ impl Held {
 impl Inner {
     fn held(&self) -> std::sync::MutexGuard<'_, Held> {
         self.held.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Whether work with a model is held back.
+    pub(crate) fn is_held(&self) -> bool {
+        self.held().back(WITH_AI).is_some()
     }
 
     /// Changes what holds work back. Notes that wait are taken up again: they go on, or wait for the new reason.
@@ -828,7 +833,7 @@ async fn link_by_words(inner: &Arc<Inner>, entry: EntryId, text: &str, analysis:
 const NOTE_MODELS: [ModelRole; 2] = [ModelRole::Fast, ModelRole::Primary];
 
 /// Asks one of the [`NOTE_MODELS`]; the large one if the small one is not installed.
-async fn ask<T: StructuredOutput>(
+pub(crate) async fn ask<T: StructuredOutput>(
     inner: &Inner,
     req: PromptRequest,
     priority: Priority,

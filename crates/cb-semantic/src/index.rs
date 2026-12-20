@@ -17,6 +17,8 @@ use crate::embed::{
 use crate::error::SemanticError;
 use crate::table::{VectorTable, above, top_k};
 
+mod likeness;
+
 /// How many related entries the Link stage stores as `entry_links(kind = semantic)` (§8.8).
 pub const RELATED_K: usize = 5;
 /// Minimum cosine for a related entry (§8.8; also the "Use my book" block's threshold, §8.9).

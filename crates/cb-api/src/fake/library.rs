@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 use cb_types::title::{UNTITLED, file_stem_for, is_untitled, title_for_file};
 use cb_types::{
-    Cutting, CuttingId, DocId, DocMeta, EntryId, FileText, FolderContents, LibraryNodeView, OpenedDoc, RecentDoc,
+    Beside, BesideId, Cutting, CuttingId, DocId, DocMeta, EntryId, FileText, FolderContents, LibraryNodeView, OpenedDoc, RecentDoc,
     RecoveryItem, SaveReason, SavedDoc, SessionState, ShelfEssay, SnapshotMeta, TabState, Timestamp, folder_name, kept,
     natural_cmp,
 };
@@ -101,6 +101,8 @@ pub(super) struct Library {
     own_titles: HashMap<DocId, String>,
     /// What was put aside with the essays, and whether it was deleted again.
     cuttings: Vec<(Cutting, bool)>,
+    /// The same for remarks, objections and steps.
+    beside: Vec<(Beside, bool)>,
 }
 
 /// (doc, from, to, title) for every document a path operation moved: one `DocMoved` each.
@@ -120,6 +122,7 @@ impl Library {
             places: HashMap::new(),
             own_titles: HashMap::new(),
             cuttings: Vec::new(),
+            beside: Vec::new(),
         };
         for node in nodes {
             lib.add_script_node(node);
@@ -153,7 +156,7 @@ impl Library {
         self.root.join(TRASH)
     }
 
-    fn in_trash(&self, p: &Path) -> bool {
+    pub(super) fn in_trash(&self, p: &Path) -> bool {
         p.starts_with(self.trash_dir())
     }
 
@@ -880,7 +883,8 @@ impl Library {
         let d = self.docs.get(&doc).ok_or_else(|| not_found("document"))?;
         let blank = self.files.get(&d.path).is_some_and(|n| !n.is_dir && !n.lossy && n.text.trim().is_empty())
             && d.snapshots.iter().all(|(s, _)| s.words == 0)
-            && self.cuttings(doc).is_empty();
+            && self.cuttings(doc).is_empty()
+            && self.beside(doc).is_empty();
         let path = d.path.clone();
         let trashed = if blank && !gathered && self.is_unnamed(doc) { self.trash(&path)?.1 } else { Moves::new() };
         Ok((named, trashed))
@@ -987,6 +991,28 @@ impl Library {
     pub(super) fn cuttings(&self, doc: DocId) -> Vec<Cutting> {
         let there = self.cuttings.iter().rev().filter(|(c, deleted)| c.doc == doc && !deleted);
         there.map(|(c, _)| c.clone()).collect()
+    }
+
+    pub(super) fn beside(&self, doc: DocId) -> Vec<Beside> {
+        let mut there: Vec<Beside> =
+            self.beside.iter().filter(|(b, deleted)| b.doc == doc && !deleted).map(|(b, _)| b.clone()).collect();
+        there.sort_by_key(|b| b.place);
+        there
+    }
+
+    pub(super) fn keep_beside(&mut self, it: Beside) -> Result<(), CoreError> {
+        self.doc_mut(it.doc)?;
+        match self.beside.iter_mut().find(|(b, _)| b.id == it.id) {
+            Some((b, _)) => *b = it,
+            None => self.beside.push((it, false)),
+        }
+        Ok(())
+    }
+
+    pub(super) fn mark_beside(&mut self, id: BesideId, deleted: bool) -> Result<DocId, CoreError> {
+        let found = self.beside.iter_mut().find(|(b, _)| b.id == id).ok_or_else(|| not_found("remark"))?;
+        found.1 = deleted;
+        Ok(found.0.doc)
     }
 
     pub(super) fn mark_cutting(&mut self, id: CuttingId, deleted: bool) -> Result<(), CoreError> {

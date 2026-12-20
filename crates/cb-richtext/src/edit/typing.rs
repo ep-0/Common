@@ -5,7 +5,7 @@
 use std::ops::Range;
 use std::time::Instant;
 
-use super::{Anchor, EditIntent, Editor, Position, Selection};
+use super::{Anchor, EditIntent, Editor, Position, Selection, Step};
 use crate::{BlockId, Marks};
 
 const EN_DASH: &str = "\u{2013}";
@@ -70,6 +70,23 @@ fn in_address(before: &str) -> bool {
 }
 
 impl Editor {
+    /// Types `text` as it is: without proper marks, but a number in brackets still refers to the premise that has it.
+    pub fn type_plainly(&mut self, text: &str, now: Instant) {
+        self.insert_text(text, now);
+        let Position { block, offset } = self.sel.head;
+        let Some(b) = self.doc.block(block).filter(|_| text == ")") else { return };
+        if b.kind.is_textual() && !b.inline.style_at(offset).marks.contains(Marks::CODE) {
+            self.refer(block, offset, now);
+        }
+    }
+
+    /// Puts a reference in place of the number in brackets before `end`, if there is such a premise.
+    fn refer(&mut self, block: BlockId, end: usize, now: Instant) {
+        if let Some((range, with)) = self.typed_reference(block, end) {
+            self.change_to(now, |ed, steps| ed.text_step(steps, block, range, with));
+        }
+    }
+
     /// Types `text`. One character may change what stands before the caret.
     pub fn type_text(&mut self, text: &str, now: Instant) {
         let mut chars = text.chars();
@@ -104,6 +121,9 @@ impl Editor {
                 }
             }
             c if !c.is_alphanumeric() && self.shorten(block, before.len(), now) => {}
+            ')' => {
+                self.refer(block, offset, now);
+            }
             '-' if same == 2 => {
                 self.change(block, last(2), EN_DASH, now);
                 if let Some(changed) = &mut self.changed {
@@ -132,10 +152,14 @@ impl Editor {
     }
 
     fn change(&mut self, block: BlockId, range: Range<usize>, with: &str, now: Instant) {
+        self.change_to(now, |ed, steps| ed.replace_in(steps, block, range, with));
+    }
+
+    fn change_to(&mut self, now: Instant, change: impl FnOnce(&mut Self, &mut Vec<Step>)) {
         let caret = self.anchor_at(self.sel.head);
         self.history.barrier();
         self.run(EditIntent::Other, now, |ed, steps| {
-            ed.replace_in(steps, block, range, with);
+            change(ed, steps);
             ed.sel = Selection::caret(ed.resolve_anchor(caret));
         });
         self.history.barrier();

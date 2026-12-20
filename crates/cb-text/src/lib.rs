@@ -11,9 +11,11 @@ pub mod foreign;
 pub mod lessons;
 pub mod md;
 pub mod passage;
+pub mod premises;
 pub mod query;
 pub mod quotation;
 pub mod tokens;
+pub mod written;
 
 mod fold;
 mod lang;

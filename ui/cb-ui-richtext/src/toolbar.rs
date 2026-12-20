@@ -28,6 +28,8 @@ pub enum ParagraphStyle {
     Title,
     Heading(u8),
     Quote,
+    /// A paragraph with a number the text can refer to.
+    Premise,
     Footnote,
     /// Code, Rule and verbatim (Raw) blocks: shown, not settable in the prototype.
     Other,
@@ -42,6 +44,7 @@ impl ParagraphStyle {
             ParagraphStyle::Heading(2) => "Heading 2",
             ParagraphStyle::Heading(_) => "Heading 3",
             ParagraphStyle::Quote => "Quote",
+            ParagraphStyle::Premise => "Premise (1)",
             ParagraphStyle::Footnote => "Footnote",
             ParagraphStyle::Other => "Other",
         }
@@ -81,6 +84,8 @@ pub enum FormatCommand {
     Heading(u8),
     /// Toggles a block quote around the selected paragraphs.
     Quote,
+    /// Makes the selected paragraphs numbered premises, or plain ones again.
+    Premise,
     BulletedList,
     NumberedList,
     Checklist,
@@ -93,6 +98,8 @@ pub enum FormatCommand {
     RemoveLink,
     /// A new footnote at the caret; in a note, back to the text.
     Footnote,
+    /// Marks what is still to be written.
+    Gap,
     Undo,
     Redo,
     SelectAll,
@@ -117,6 +124,7 @@ impl FormatCommand {
             ParagraphStyle::Title => FormatCommand::Title,
             ParagraphStyle::Heading(n) => FormatCommand::Heading(n),
             ParagraphStyle::Quote => FormatCommand::Quote,
+            ParagraphStyle::Premise => FormatCommand::Premise,
             ParagraphStyle::Footnote | ParagraphStyle::Other => return None,
         })
     }
@@ -137,6 +145,8 @@ impl Palette {
                 rule: rgb(0xDCDCE4).into(),
                 squiggle: rgb(0xC0322A).into(),
                 search: rgba(0xE5B64A66).into(),
+                gap: rgba(0xD9773A2E).into(),
+                remark: rgba(0x00000059).into(),
             }
         } else {
             Palette {
@@ -150,6 +160,8 @@ impl Palette {
                 rule: rgb(0x2A2B31).into(),
                 squiggle: rgb(0xE5534B).into(),
                 search: rgba(0xD9A54A55).into(),
+                gap: rgba(0xE08A503D).into(),
+                remark: rgba(0xFFFFFF59).into(),
             }
         }
     }
@@ -172,6 +184,7 @@ impl RichTextView {
     /// Replaces the whole document (new undo history). Emits no `Changed` event.
     pub fn load_markdown(&mut self, markdown: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.commit_composition();
+        self.stop_following();
         self.editor = Editor::from_markdown(markdown);
         self.mark_saved();
         self.highlights.clear();
@@ -194,6 +207,7 @@ impl RichTextView {
     /// `Changed` event: whoever replaces it knows what it is.
     pub fn replace_text(&mut self, markdown: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.commit_composition();
+        self.stop_following();
         let scroll = self.shared.borrow().scroll;
         let top = scroll.map(|s| self.editor.anchor_at(cb_richtext::edit::Position { block: s.block, offset: 0 }));
         self.editor.replace_text(markdown, Instant::now());
@@ -291,9 +305,11 @@ impl RichTextView {
             }
             C::Link => {
                 self.open_bar(BarKind::Link, window, cx);
-                return !self.read_only;
+                return !self.locked();
             }
             C::Footnote => return self.insert_footnote(window, cx),
+            C::Premise => return self.toggle_premise(window, cx),
+            C::Gap => return self.mark_gap(window, cx),
             C::ZoomIn | C::ZoomOut | C::ZoomReset => {
                 let z = match cmd {
                     C::ZoomIn => self.zoom() + 0.1,
@@ -311,7 +327,7 @@ impl RichTextView {
             }
             _ => {}
         }
-        if self.read_only {
+        if self.locked() {
             return false;
         }
         let ed = &mut self.editor;
@@ -377,6 +393,7 @@ impl RichTextView {
             BlockKind::Title => ParagraphStyle::Title,
             BlockKind::Heading(n) => ParagraphStyle::Heading(n.min(3)),
             BlockKind::Note(_) => ParagraphStyle::Footnote,
+            BlockKind::Premise(_) => ParagraphStyle::Premise,
             _ => ParagraphStyle::Other,
         };
         let list = match (st.list, st.task) {
@@ -393,7 +410,7 @@ impl RichTextView {
             link: self.editor.link_at_caret().map(|(_, _, l)| l.url.clone()),
             can_undo: st.can_undo,
             can_redo: st.can_redo,
-            read_only: self.read_only,
+            read_only: self.locked(),
             title_allowed: st.title_allowed,
             headings_allowed: st.headings_allowed,
             zoom: self.zoom(),
@@ -476,6 +493,7 @@ pub fn formatting_toolbar(editor: &Entity<RichTextView>, width: f32, cx: &App) -
     let sep = || div().flex_none().w(px(1.)).h(u(18.)).mx(u(6.)).bg(line);
     let style = st.style;
     let (title_ok, headings_ok) = (st.title_allowed, st.headings_allowed);
+    let premise_ok = !matches!(style, ParagraphStyle::Title | ParagraphStyle::Footnote | ParagraphStyle::Other);
     let there = focus.clone();
     let style_menu = Button::new("tb-style")
         .label(style.label())
@@ -486,7 +504,7 @@ pub fn formatting_toolbar(editor: &Entity<RichTextView>, width: f32, cx: &App) -
         .accessibility_label(format!("Paragraph style: {}", style.label()))
         .disabled(ro)
         .dropdown_menu(move |menu, _, _| {
-            use crate::{StyleHeading1, StyleHeading2, StyleHeading3, StyleNormal, StyleTitle, ToggleQuote};
+            use crate::{StyleHeading1, StyleHeading2, StyleHeading3, StyleNormal, StyleTitle, TogglePremise, ToggleQuote};
             menu.action_context(focus.clone())
                 .menu_with_check("Normal text", style == ParagraphStyle::Normal, Box::new(StyleNormal))
                 .menu_with_check_and_disabled("Title", style == ParagraphStyle::Title, Box::new(StyleTitle), !title_ok)
@@ -494,6 +512,7 @@ pub fn formatting_toolbar(editor: &Entity<RichTextView>, width: f32, cx: &App) -
                 .menu_with_check_and_disabled("Heading 2", style == ParagraphStyle::Heading(2), Box::new(StyleHeading2), !headings_ok)
                 .menu_with_check_and_disabled("Heading 3", style == ParagraphStyle::Heading(3), Box::new(StyleHeading3), !headings_ok)
                 .menu_with_check("Quote", style == ParagraphStyle::Quote, Box::new(ToggleQuote))
+                .menu_with_check_and_disabled("Premise (1)", style == ParagraphStyle::Premise, Box::new(TogglePremise), !premise_ok)
         });
     let zoom_label: SharedString = format!("{:.0}%", st.zoom * 100.).into();
     let ed = editor.clone();

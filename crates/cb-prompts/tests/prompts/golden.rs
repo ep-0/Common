@@ -2,7 +2,7 @@
 //! against. Any change to a prompt's bytes shows up here (and must come with a version bump, §8.1).
 
 use cb_prompts::dialogue::{self, GuideParts, OPENER_USER_TEXT, Opener};
-use cb_prompts::{analyze, annotate, critic, gloss, harvest, ledger, note, rephrase, seed_brief, verify};
+use cb_prompts::{analyze, annotate, bears, critic, gloss, harvest, ledger, note, rephrase, seed_brief, verify};
 use cb_types::{
     Challenge, CritiqueIssue, DialogueMode, EntryKind, Provenance, RefineStyle, StructuredOutput,
     TurnRole,
@@ -160,6 +160,19 @@ fn annotate() {
     assert_golden(
         "annotate",
         &render_request(&p, Some(&annotate::Out::schema(&p.ctx))),
+    );
+}
+
+#[test]
+fn bears() {
+    let notes = [
+        "Trust is built in drops and lost in buckets. \u{2014} Kevin Plank",
+        "A promise I would keep anyway binds me to nothing.",
+    ];
+    let p = bears::build("Why keep a promise when breaking it would do more good?", &notes);
+    assert_golden(
+        "bears",
+        &render_request(&p, Some(&bears::Out::schema(&p.ctx))),
     );
 }
 

@@ -10,6 +10,8 @@
 //! `cb_types::ids::EntryId` name the same type.
 
 pub mod backup;
+pub mod beside;
+pub mod books;
 pub mod brand;
 pub mod depth;
 pub mod dialogue;
@@ -35,10 +37,13 @@ pub mod unsent;
 pub mod validate;
 pub mod versions;
 pub mod working;
+pub mod written;
 
 mod serde_util;
 
 pub use backup::*;
+pub use beside::*;
+pub use books::*;
 pub use brand::*;
 pub use depth::*;
 pub use dialogue::*;
@@ -63,6 +68,7 @@ pub use unsent::*;
 pub use validate::*;
 pub use versions::{Cutting, kept};
 pub use working::*;
+pub use written::*;
 
 #[cfg(test)]
 mod test_util;

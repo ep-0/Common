@@ -7,6 +7,7 @@
 mod dialogues;
 mod dragging;
 mod moving;
+mod pdf;
 mod trash;
 mod tree;
 mod replies;
@@ -51,7 +52,7 @@ const UNDO_SHOWN: Duration = Duration::from_secs(60);
 actions!(
     studio,
     [NewEssay, OpenBook, OpenDialogues, OpenSettings, OpenWelcome, Capture, OpenPalette, OpenPaletteCommands,
-        CloseTab, NextTab, PrevTab, ToggleSidebar, CloseOverlay, NextControl, PreviousControl, RenameRow, DeleteRow]
+        CloseTab, NextTab, PrevTab, ToggleSidebar, CloseOverlay, NextControl, PreviousControl, RenameRow, DeleteRow, OpenPdf]
 );
 
 pub fn keymap() -> Vec<KeyBinding> {
@@ -62,6 +63,7 @@ pub fn keymap() -> Vec<KeyBinding> {
         KeyBinding::new("ctrl-p", OpenPalette, c),
         KeyBinding::new("ctrl-shift-p", OpenPaletteCommands, c),
         KeyBinding::new("ctrl-e", OpenBook, c),
+        KeyBinding::new("ctrl-alt-o", OpenPdf, c),
         KeyBinding::new("ctrl-w", CloseTab, c),
         KeyBinding::new("ctrl-tab", NextTab, c),
         KeyBinding::new("ctrl-shift-tab", PrevTab, c),
@@ -107,6 +109,8 @@ pub enum Screen {
     Settings,
     /// The lessons for a book, or the list of books.
     Lessons { id: Option<cb_types::CourseId> },
+    /// A book, a PDF file, that is read beside an essay.
+    Reading { id: cb_types::BookId },
     /// What was deleted and can be brought back.
     Trash,
     /// Overlay: capture a thought.
@@ -130,6 +134,7 @@ impl Screen {
             Screen::Dialogue { .. } => "Dialogue".into(),
             Screen::Settings => "Settings".into(),
             Screen::Lessons { .. } => "Lessons".into(),
+            Screen::Reading { .. } => "Book".into(),
             Screen::Trash => "Trash".into(),
             Screen::Capture => "Capture".into(),
         }
@@ -143,6 +148,7 @@ impl Screen {
             Screen::Dialogue { .. } => IconName::MessagesSquare,
             Screen::Settings => IconName::Settings,
             Screen::Lessons { .. } => IconName::BookMarked,
+            Screen::Reading { .. } => IconName::BookOpen,
             Screen::Trash => IconName::Trash,
             Screen::Capture => IconName::Plus,
         }
@@ -160,6 +166,7 @@ impl Screen {
             (Screen::Dialogue { id: Some(a) }, Screen::Dialogue { id: Some(b) }) => a == b,
             (Screen::History { doc: a, .. }, Screen::History { doc: b, .. }) => a == b,
             (Screen::Lessons { id: a }, Screen::Lessons { id: b }) => a == b,
+            (Screen::Reading { id: a }, Screen::Reading { id: b }) => a == b,
             (a, b) => a.is_singleton() && a == b,
         }
     }
@@ -1344,6 +1351,7 @@ impl Render for Workspace {
             .text_color(c(colors::TEXT))
             .on_action(page(cx, |ws, _: &NewEssay, window, cx| ws.open(Screen::Essay { doc: None }, window, cx)))
             .on_action(page(cx, |ws, _: &OpenBook, window, cx| ws.open(Screen::Book, window, cx)))
+            .on_action(page(cx, |ws, _: &OpenPdf, window, cx| ws.ask_for_pdf(window, cx)))
             .on_action(page(cx, |ws, _: &OpenDialogues, window, cx| ws.go_dialogues(window, cx)))
             .on_action(page(cx, |ws, _: &OpenSettings, window, cx| ws.open(Screen::Settings, window, cx)))
             .on_action(page(cx, |ws, _: &OpenWelcome, window, cx| ws.open(Screen::Welcome, window, cx)))

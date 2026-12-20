@@ -22,13 +22,18 @@ use super::{Block, BlockId, BlockKind, Container, ContainerId, Document, Heading
 
 mod bibliography;
 mod find;
+mod follow;
+mod gaps;
+mod meant;
 mod notes;
+mod premises;
 mod whole;
 mod sections;
 mod typing;
 
 pub use bibliography::{BIBLIOGRAPHY, Work};
 pub use find::FindOptions;
+pub use follow::Followed;
 pub use notes::Fragment;
 pub use sections::Section;
 
@@ -308,6 +313,8 @@ pub struct Editor {
     pending: Option<Style>,
     journal: VecDeque<MapEntry>,
     journal_base: u64,
+    /// How often another text took the place of the whole one (`whole.rs`).
+    replaced: u64,
     composing: Option<u64>,
     next_group: u64,
     /// The mark changed last while typing, and the last opening single one (`typing.rs`).
@@ -366,6 +373,7 @@ impl Editor {
             pending: None,
             journal: VecDeque::new(),
             journal_base: 0,
+            replaced: 0,
             composing: None,
             next_group: 1,
             changed: None,
@@ -508,7 +516,8 @@ impl Editor {
     /// The paragraph containing the caret: (id, text) for "related to this paragraph" queries.
     pub fn caret_paragraph(&self) -> (BlockId, String) {
         let id = self.sel.head.block;
-        (id, self.doc.block(id).map(|b| b.inline.text.replace(crate::inline::ATOM_CHAR, "")).unwrap_or_default())
+        let text = self.doc.block(id).map(|b| self.doc.with_numbers(&b.inline).replace(crate::inline::ATOM_CHAR, ""));
+        (id, text.unwrap_or_default())
     }
 
     // ---------------------------------------------------------------- transaction plumbing
@@ -518,6 +527,7 @@ impl Editor {
         let mut steps = Vec::new();
         f(self, &mut steps);
         let tended = self.tend_notes(&mut steps);
+        self.tend_premises(&mut steps);
         if steps.iter().any(|s| matches!(s, Step::Blocks { .. })) {
             self.normalize_after(&mut steps);
         }
@@ -573,6 +583,7 @@ impl Editor {
             },
         };
         step.apply(&mut self.doc);
+        self.replaced += u64::from(matches!(step, Step::Whole { .. }));
         self.journal.push_back(entry);
         if self.journal.len() > JOURNAL_MAX {
             self.journal.pop_front();
@@ -720,6 +731,10 @@ impl Editor {
             let segs = vec![Seg { from: last.id, lo: e.offset, hi: last.inline.len(), to: last.id, at: 0 }];
             (m, segs, Position { block: last.id, offset: 0 })
         };
+        if s.offset == 0 && first.kind.is_premise() && last.kind.is_premise() {
+            // All of the first one is gone.
+            merged.kind = last.kind.clone();
+        }
         if matches!(merged.kind, BlockKind::Title | BlockKind::Heading(_)) {
             merged.inline.text = merged.inline.text.replace('\n', " ");
         }
@@ -839,6 +854,14 @@ impl Editor {
             return;
         }
         let len = b.inline.len();
+        if b.kind.is_premise() && p.offset == 0 {
+            if len == 0 {
+                return self.update_block(steps, ix, |nb| nb.kind = BlockKind::Paragraph);
+            }
+            // What is there keeps its label, and with it what refers to it.
+            let nb = self.doc.new_block(self.new_premise(), Vec::new(), Inline::default());
+            return self.replace_blocks(steps, ix, 0, vec![nb], vec![]);
+        }
         // The Title stays first (I5): Enter at its start opens a Normal paragraph after it.
         if b.kind == BlockKind::Title && p.offset == 0 && len > 0 {
             let nb = self.doc.new_block(BlockKind::Paragraph, Vec::new(), Inline::default());
@@ -859,7 +882,9 @@ impl Editor {
         let mut head = self.touched(&b);
         head.inline = b.inline.slice(0..cut_a);
         // "Style for following paragraph": Title is followed by Normal; a heading split at its end too.
-        let tail_kind = if b.kind == BlockKind::Title || (!matches!(b.kind, BlockKind::Paragraph) && p.offset == len) {
+        let tail_kind = if b.kind.is_premise() {
+            self.new_premise()
+        } else if b.kind == BlockKind::Title || (!matches!(b.kind, BlockKind::Paragraph) && p.offset == len) {
             BlockKind::Paragraph
         } else {
             b.kind.clone()
@@ -917,6 +942,9 @@ impl Editor {
             }
             if let BlockKind::Note(label) = &b.kind {
                 return ed.backspace_at_note(steps, ix, &crate::notes::note_key(label));
+            }
+            if b.kind.is_premise() {
+                return ed.update_block(steps, ix, |nb| nb.kind = BlockKind::Paragraph);
             }
             // At the start of a block: first remove the list bullet or quote (Word), then merge.
             if b.kind.is_textual() {
@@ -1233,8 +1261,14 @@ impl Editor {
                         }
                     }
                     None => {
-                        let ni = ed.fresh_item(kind, if b.kind == BlockKind::Paragraph { checked } else { None });
-                        ed.update_block(steps, ix, |nb| nb.path.push(Container::Item(ni)));
+                        let plain = b.kind == BlockKind::Paragraph || b.kind.is_premise();
+                        let ni = ed.fresh_item(kind, if plain { checked } else { None });
+                        ed.update_block(steps, ix, |nb| {
+                            if plain {
+                                nb.kind = BlockKind::Paragraph;
+                            }
+                            nb.path.push(Container::Item(ni));
+                        });
                     }
                 }
             }
@@ -1757,6 +1791,10 @@ impl Editor {
                 continue;
             }
             let mut nb = b.clone();
+            if b.kind.is_premise() && (r.start > 0 || count == 1 && r.end < b.inline.len()) {
+                // A part of a premise is only words.
+                nb.kind = BlockKind::Paragraph;
+            }
             if !b.kind.is_atomic() {
                 // Reference links would lose their definitions: write them inline.
                 nb.inline = b.inline.slice(r).with_inline_links();

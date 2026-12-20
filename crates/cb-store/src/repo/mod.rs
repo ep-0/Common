@@ -3,6 +3,8 @@
 //! All futures are `Send`, so callers can await them inside tokio tasks.
 
 mod audit;
+mod beside;
+mod books;
 mod cache;
 mod catalog;
 mod collections;
@@ -12,6 +14,7 @@ mod docs;
 mod earlier;
 mod entries;
 mod entry_query;
+mod gathered;
 mod kept;
 mod lessons;
 mod maint;
@@ -25,6 +28,7 @@ mod shelf;
 mod stages;
 mod vectors;
 mod versions;
+mod written;
 
 /// The links query of `Entries::links` (tests check its query plan).
 #[cfg(test)]
@@ -39,6 +43,7 @@ pub(crate) use docs::backfill_path_keys;
 pub(crate) use resources::recompute_dedupe_keys;
 
 pub use audit::Audit;
+pub use books::Books;
 pub use cache::SourceCacheRepo;
 pub use catalog::Catalog;
 pub use collections::Collections;

@@ -8,6 +8,7 @@
 //!
 //! Every public item is re-exported at the crate root.
 
+mod bears;
 mod enricher;
 mod error;
 mod words;

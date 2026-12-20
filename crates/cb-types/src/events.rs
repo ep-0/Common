@@ -107,6 +107,10 @@ pub enum CoreEvent {
     ReadingListChanged,
     /// Lessons were added, changed or removed, or the person was somewhere else in them.
     LessonsChanged,
+    /// A remark, an objection or a step beside this essay was added, changed or removed.
+    BesideChanged(DocId),
+    /// The notes that bear on this question changed.
+    GatheredChanged(EntryId),
 }
 
 /// Implemented by cb-core (coalescing, §6.3). Lives in cb-types so cb-enrich and cb-dialogue can both take it.

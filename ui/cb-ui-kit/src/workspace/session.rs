@@ -35,6 +35,7 @@ fn screen_of(tab: &TabState) -> Option<Screen> {
         TabState::SETTINGS => Some(Screen::Settings),
         TabState::LESSONS if tab.target.is_empty() => Some(Screen::Lessons { id: None }),
         TabState::LESSONS => tab.target.parse().ok().map(|id| Screen::Lessons { id: Some(id) }),
+        TabState::READING => tab.target.parse().ok().map(|id| Screen::Reading { id }),
         _ => None,
     }
 }
@@ -139,6 +140,7 @@ impl Workspace {
                 Screen::Book => (TabState::BOOK, String::new()),
                 Screen::Settings => (TabState::SETTINGS, String::new()),
                 Screen::Lessons { id } => (TabState::LESSONS, id.map(|id| id.to_string()).unwrap_or_default()),
+                Screen::Reading { id } => (TabState::READING, id.to_string()),
                 _ => nothing(),
             };
             let (caret, scroll_y) = (place.caret, place.scrolled);

@@ -1,6 +1,6 @@
 //! Copying from a dialogue: what is selected with the mouse, one message, or all of it.
 
-use cb_types::{DialogueView, Turn, TurnRole};
+use cb_types::{Beside, BesideKind, DialogueView, DocId, Seed, Timestamp, Turn, TurnRole};
 use cb_ui_kit::theme::{c, colors, px};
 use gpui_kit::base::TextSelection;
 use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenuItem};
@@ -112,7 +112,37 @@ fn copy(text: String, window: &mut Window, cx: &mut App) {
     set_status(window, cx, "Copied");
 }
 
+/// The essay a dialogue is about.
+fn essay_of(v: &DialogueView) -> Option<DocId> {
+    match &v.seed {
+        Seed::Selection { doc, .. } => Some(*doc),
+        _ => None,
+    }
+}
+
+/// Keeps words from a dialogue with the essay it is about, after the objections that are there.
+fn keep_as_objection(doc: DocId, words: String, window: &mut Window, cx: &mut App) {
+    let place = Timestamp::now().as_millisecond();
+    let kept = cb_ui_kit::core(cx).keep_beside(Beside::new(doc, BesideKind::Objection, words, None, place));
+    window
+        .spawn(cx, async move |cx| {
+            let said = match kept.await {
+                Ok(()) => "Kept with the objections to the essay, under Argument.".to_owned(),
+                Err(e) => format!("{}. {}", e.title, e.detail),
+            };
+            cx.update(|window, cx| crate::say(window, cx, said)).ok();
+        })
+        .detach();
+}
+
 impl DialogueScreen {
+    /// Keeps these words as an objection, if the dialogue is about an essay.
+    pub fn keep_objection(&self, words: String, window: &mut Window, cx: &mut App) {
+        if let Some(doc) = self.view.as_ref().and_then(essay_of) {
+            keep_as_objection(doc, words, window, cx);
+        }
+    }
+
     /// Puts the whole dialogue on the clipboard.
     pub fn copy_dialogue(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(v) = &self.view {
@@ -127,6 +157,8 @@ impl DialogueScreen {
             return el;
         }
         let change = self.changeable().filter(|last| last.id == t.id).map(|_| cx.entity().downgrade());
+        // Only what was selected: an answer as a whole is seldom one objection.
+        let essay = self.view.as_ref().and_then(essay_of);
         let again = self.can_answer_again(t).then(|| self.answer_again_menu(cx));
         let turn = div().id(SharedString::from(format!("turn-{}", t.id))).child(el);
         // The keyboard can go to the last reply, for this menu. A click leaves it in the box.
@@ -148,7 +180,7 @@ impl DialogueScreen {
         turn.context_menu(move |menu, window, cx| {
                 // A click in the menu ends the selection.
                 let selected = TextSelection::selected_text(window, cx).trim().to_owned();
-                let text = text.clone();
+                let (text, to_keep) = (text.clone(), selected.clone());
                 let change = change.clone().map(|me| {
                     PopupMenuItem::new("Change").on_click(move |_, window, cx| {
                         me.update(cx, |s, cx| s.change_last(window, cx)).ok();
@@ -160,6 +192,14 @@ impl DialogueScreen {
                         .on_click(move |_, window, cx| copy(selected.clone(), window, cx)),
                 )
                 .item(PopupMenuItem::new("Copy message").on_click(move |_, window, cx| copy(text.clone(), window, cx)));
+                let menu = match essay {
+                    Some(doc) => menu.item(
+                        PopupMenuItem::new("Keep as an objection to the essay")
+                            .disabled(to_keep.is_empty())
+                            .on_click(move |_, window, cx| keep_as_objection(doc, to_keep.clone(), window, cx)),
+                    ),
+                    None => menu,
+                };
                 let menu = change.into_iter().fold(menu, |menu, change| menu.item(change));
                 match &again {
                     Some(again) => again(menu.separator(), window, cx),

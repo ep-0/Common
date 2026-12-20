@@ -172,6 +172,9 @@ id_blob!(
     cb_types::RunId,
     cb_types::CollectionId,
     cb_types::CuttingId,
+    cb_types::BesideId,
+    cb_types::BookId,
+    cb_types::BookMarkId,
     cb_types::CourseId
 );
 

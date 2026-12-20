@@ -283,6 +283,26 @@ impl CoreApi for FakeCore {
         self.call(move |st, _| Ok(st.suggest_for_passage(&passage)))
     }
 
+    fn written_before(&self, doc: Option<DocId>, passage: String) -> Pending<Vec<cb_types::EarlierPassage>> {
+        self.call(move |st, _| Ok(st.written_before(doc, &passage)))
+    }
+
+    fn gathered(&self, question: EntryId) -> Pending<Vec<EntrySummary>> {
+        self.call(move |st, _| Ok(st.bears_on(question)))
+    }
+
+    fn gather_for(&self, question: EntryId) -> Pending<Vec<EntrySummary>> {
+        self.call(move |st, fx| Ok(st.gather_for(question, fx)))
+    }
+
+    fn leave_out(&self, question: EntryId, entry: EntryId, out: bool) -> Pending<()> {
+        self.call(move |st, fx| st.leave_out(question, entry, out, fx))
+    }
+
+    fn put_to(&self, question: EntryId, entry: EntryId) -> Pending<()> {
+        self.call(move |st, fx| st.put_to(question, entry, fx))
+    }
+
     fn find_sources_for_text(&self, text: String) -> StreamHandle<Vec<RankedResource>> {
         self.stream(move |st, tx, fx| {
             if st.settings.network.offline || text.trim().is_empty() {
@@ -535,6 +555,33 @@ impl CoreApi for FakeCore {
         self.call(move |st, _| st.library.mark_cutting(id, false))
     }
 
+    fn beside(&self, doc: DocId) -> Pending<Vec<cb_types::Beside>> {
+        self.call(move |st, _| Ok(st.library.beside(doc)))
+    }
+
+    fn keep_beside(&self, it: cb_types::Beside) -> Pending<()> {
+        self.call(move |st, fx| {
+            let doc = it.doc;
+            st.library.keep_beside(it)?;
+            fx.emit(CoreEvent::BesideChanged(doc));
+            Ok(())
+        })
+    }
+
+    fn delete_beside(&self, id: cb_types::BesideId) -> Pending<()> {
+        self.call(move |st, fx| {
+            fx.emit(CoreEvent::BesideChanged(st.library.mark_beside(id, true)?));
+            Ok(())
+        })
+    }
+
+    fn restore_beside(&self, id: cb_types::BesideId) -> Pending<()> {
+        self.call(move |st, fx| {
+            fx.emit(CoreEvent::BesideChanged(st.library.mark_beside(id, false)?));
+            Ok(())
+        })
+    }
+
     fn record_insertion(&self, doc: DocId, payload: InsertPayload) -> Pending<()> {
         self.call(move |st, fx| st.record_insertion(doc, &payload, fx))
     }
@@ -779,6 +826,48 @@ impl CoreApi for FakeCore {
         let r = crate::guard::guarded_call(|| dialogue::critique(&passage, base_offset, focus))
             .unwrap_or_else(|panic| Err(CoreError::internal(panic)));
         self.respond(r)
+    }
+
+    // ---- books ----
+
+    fn open_book(&self, path: PathBuf) -> Pending<cb_types::BookFile> {
+        self.call(move |st, _| Ok(st.books.open(path)))
+    }
+
+    fn books(&self) -> Pending<Vec<cb_types::BookFile>> {
+        self.call(|st, _| Ok(st.books.all()))
+    }
+
+    fn book(&self, id: cb_types::BookId) -> Pending<cb_types::BookFile> {
+        self.call(move |st, _| st.books.one(id).cloned())
+    }
+
+    fn find_book(&self, id: cb_types::BookId, path: PathBuf) -> Pending<cb_types::BookFile> {
+        self.call(move |st, _| st.books.found(id, path))
+    }
+
+    fn name_book(&self, id: cb_types::BookId, title: Option<String>, author: Option<String>) -> Pending<()> {
+        self.call(move |st, _| st.books.name(id, title, author))
+    }
+
+    fn leave_book(&self, id: cb_types::BookId, page: u32, place: f32, zoom: f32) -> Pending<()> {
+        self.call(move |st, _| st.books.leave(id, page, place, zoom))
+    }
+
+    fn book_marks(&self, id: cb_types::BookId) -> Pending<Vec<cb_types::BookMark>> {
+        self.call(move |st, _| Ok(st.books.marks(id)))
+    }
+
+    fn keep_book_mark(&self, mark: cb_types::BookMark) -> Pending<()> {
+        self.call(move |st, _| st.books.keep_mark(mark))
+    }
+
+    fn delete_book_mark(&self, id: cb_types::BookMarkId) -> Pending<()> {
+        self.call(move |st, _| st.books.delete_mark(id, true))
+    }
+
+    fn restore_book_mark(&self, id: cb_types::BookMarkId) -> Pending<()> {
+        self.call(move |st, _| st.books.delete_mark(id, false))
     }
 
     // ---- lessons ----

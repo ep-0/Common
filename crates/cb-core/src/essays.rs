@@ -295,11 +295,12 @@ async fn was_never_written_in(c: &Core, meta: &DocMeta) -> bool {
     blank && holds_nothing(c, meta.id).await
 }
 
-/// Whether no version of it has a word in it, and nothing was put aside with it.
+/// Whether no version of it has a word in it, and nothing was put aside with it or stands beside it.
 async fn holds_nothing(c: &Core, doc: DocId) -> bool {
     let docs = c.store.docs();
     docs.snapshots(doc).await.is_ok_and(|all| all.iter().all(|s| s.words == 0))
         && docs.cuttings(doc).await.is_ok_and(|aside| aside.is_empty())
+        && docs.beside(doc).await.is_ok_and(|beside| beside.is_empty())
 }
 
 /// Whether the person gathered no notes for it yet. The ones of the chapter it was begun from came by themselves.

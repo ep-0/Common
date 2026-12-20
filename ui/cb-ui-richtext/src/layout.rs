@@ -26,6 +26,10 @@ pub struct Palette {
     pub squiggle: Hsla,
     /// Find matches.
     pub search: Hsla,
+    /// What is still to be written.
+    pub gap: Hsla,
+    /// The line under a passage that has a remark.
+    pub remark: Hsla,
 }
 
 impl Default for Palette {
@@ -42,6 +46,8 @@ impl Default for Palette {
             rule: hsla(0.08, 0.1, 0.8, 1.),
             squiggle: hsla(0.0, 0.8, 0.5, 1.),
             search: hsla(0.14, 0.9, 0.6, 0.35),
+            gap: hsla(0.06, 0.8, 0.6, 0.25),
+            remark: hsla(0.08, 0.1, 0.4, 0.7),
         }
     }
 }
@@ -82,6 +88,8 @@ pub const QUOTE_INDENT: f32 = 22.0;
 pub const ITEM_INDENT: f32 = 28.0;
 /// The number of a footnote stands before its text.
 pub const NOTE_INDENT: f32 = 26.0;
+/// The number of a premise, in brackets, stands before its text.
+pub const PREMISE_INDENT: f32 = 36.0;
 
 pub fn font_size_for(kind: &BlockKind) -> f32 {
     style_tokens(kind, false).0
@@ -101,6 +109,7 @@ pub fn style_tokens(kind: &BlockKind, quoted: bool) -> (f32, f32, bool, bool, f3
         BlockKind::Raw => (14.0, 20.0, false, true, 4.0, 10.0),
         BlockKind::Rule => (17.0, 17.0, false, false, 8.0, 8.0),
         BlockKind::Note(_) => (14.0, 22.0, false, false, 0.0, 6.0),
+        BlockKind::Premise(_) => (17.0, 30.0, false, false, 0.0, 16.0),
     }
 }
 
@@ -117,7 +126,11 @@ pub fn metrics(b: &Block, t: &Typography) -> Metrics {
             Container::Item(_) => ITEM_INDENT,
         })
         .sum();
-    let indent = if b.kind.is_note() { NOTE_INDENT } else { indent };
+    let indent = match b.kind {
+        BlockKind::Note(_) => NOTE_INDENT,
+        BlockKind::Premise(_) => PREMISE_INDENT,
+        _ => indent,
+    };
     Metrics {
         font_size: px(size * z),
         line_height: px((lh * z).round()),
@@ -261,11 +274,13 @@ pub fn text_runs(b: &Block, m: &Metrics, t: &Typography, p: &Palette) -> Vec<Tex
         }
         let underline = (style.marks.contains(Marks::UNDERLINE) || style.link.is_some())
             .then(|| UnderlineStyle { thickness: px(1.), color: None, wavy: false });
+        // The number of a premise is drawn over what stands in its place.
+        let drawn = style.atom.as_deref().and_then(cb_richtext::premises::reference_label).is_some();
         let strikethrough = style.marks.contains(Marks::STRIKE).then(|| StrikethroughStyle { thickness: px(1.), color: None });
         runs.push(TextRun {
             len: range.len(),
             font: f,
-            color: if style.link.is_some() { p.link } else { p.text },
+            color: if drawn { gpui_kit::transparent_black() } else if style.link.is_some() { p.link } else { p.text },
             background_color: if code { Some(p.code_bg) } else { None },
             underline,
             strikethrough,
@@ -420,7 +435,7 @@ pub fn layout_block_with(
     layout_shown(b, None, px(0.), width, t, p, window, prev, segmented)
 }
 
-/// Lays out a block: `shown` in place of its text, if it has footnote marks, and `above` more room over it. `prev` is the block's previous layout (still held, so its shaped segments
+/// Lays out a block: `shown` in place of its text, if it has footnote marks or references, and `above` more room over it. `prev` is the block's previous layout (still held, so its shaped segments
 /// are in gpui's cache); `segmented: false` shapes every hard line whole (equivalence tests).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn layout_shown(

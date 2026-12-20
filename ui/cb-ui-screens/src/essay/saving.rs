@@ -59,7 +59,9 @@ fn one_after_the_other(notes: &[InsertPayload]) -> String {
 impl EssayScreen {
     pub(super) fn changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.edits += 1;
+        self.going_out = None;
         self.look_for_put_back(cx);
+        self.stands.update(cx, |s, cx| s.follow(cx));
         let me = cx.entity().downgrade();
         cx.set_global(LastEssay(me));
         let waiting = self.unsaved_since.get_or_insert_with(Instant::now).elapsed();
@@ -196,6 +198,7 @@ impl EssayScreen {
             None => self.set_doc(saved.meta, window, cx),
         }
         self.kept(edits, cx);
+        self.stands.update(cx, |s, cx| s.store_words(cx));
         self.name_after_text(cx);
         cx.notify();
     }
@@ -214,15 +217,25 @@ impl EssayScreen {
     }
 
     /// Puts notes into a new essay, one after the other with their sources under the text, and the caret before them. The
-    /// first of them does not give the essay its name.
-    pub(crate) fn begin_with(&mut self, notes: Vec<InsertPayload>, window: &mut Window, cx: &mut Context<Self>) {
+    /// first of them does not give the essay its name; `title` does.
+    pub(crate) fn begin_with(
+        &mut self,
+        notes: Vec<InsertPayload>,
+        title: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let text = one_after_the_other(&notes);
         self.editor.update(cx, |v, cx| {
             v.insert_at_caret(&text, window, cx);
             v.go_to_place(0, 0., window, cx);
         });
         self.not_a_title = title_in(self.editor.read(cx), true);
-        self.with_file(window, cx, move |_, doc, _, cx| {
+        self.with_file(window, cx, move |_, doc, window, cx| {
+            if let Some(title) = title {
+                let path = doc.path.clone();
+                crate::with_workspace(window, cx, move |ws, _, cx| ws.rename_essay(path, title, cx));
+            }
             let core = cb_ui_kit::core(cx);
             let recording = cx.spawn(async move |_, _| {
                 for note in notes {

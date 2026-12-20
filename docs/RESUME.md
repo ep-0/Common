@@ -15,6 +15,31 @@ open is `dist\Common.exe`; the old one is in `dist\old version` (notes written t
 `cargo xtask check-contracts` fails: the listing in `docs/contracts.md` has not been regenerated since the first snapshot. The repository folder keeps its name, and
 older documents below still say "Common Book" for the product.
 
+**Ideas 20 to 36 (2026-12-20): being built in four groups** (`TODO.md`, "Proposed on 2026-12-20"), each installed when it is
+done. Group 1 (20 gaps, 23 numbered premises, 24 following a word) is in this folder (uncommitted) and in `dist\Common.exe`; the
+one before it is `target\paused\Common-before-premises.exe`. Where things are: `cb-richtext/src/{gaps,premises}.rs` and
+`edit/{gaps,premises,follow}.rs`, `cb-ui-richtext/src/{gaps,follow,notes}.rs`; in a file a premise is `(@label) words` and a gap
+`[?words]`. All tests pass; `the_deeper_model_is_opened_for_the_replies_that_want_it` fails when the PC is short of memory while
+it runs, because it asks how much really is free.
+
+Group 2 (21 remarks in the margin, 26 the argument in steps, 27 objections that stay until answered) is in this folder
+(uncommitted) and in `dist\Common.exe` since 2026-12-20 14:20; the one before it is `target\paused\Common-before-remarks.exe`.
+Where things are: table `beside` (migration 7), `cb-types/src/beside.rs`, `cb-store/src/repo/beside.rs`,
+`cb-richtext/src/edit/meant.rs`, `cb-ui-richtext/src/beside.rs`, `cb-ui-screens/src/essay/{jot,stands,argument,margin}.rs`,
+tests `cb-ui-screens/tests/beside.rs`.
+
+Groups 3 (22 what I have written, 35 questions that gather notes) and 4 (36 a PDF beside the essay) are in this folder
+(uncommitted) and in `dist\Common.exe`; the one before is `target\paused\Common-before-pdf.exe`. They are migrations 8
+(`gathered`) and 10 (`books`, `book_marks`). Idea 25 (a line for what each paragraph says) was built, tried on the real models,
+found unreliable and taken out on the user's word: migration 9 made its table and 11 removes it with the writer's own lines.
+The program without it is in `dist\Common.exe` since 2026-12-20 (all 2,336 tests pass); the one that still had the summaries is
+`target\paused\Common-with-summaries.exe`.
+Where things are: `cb-text/src/written.rs`, `cb-core/src/{written,gather}.rs`, prompt `cb-prompts/src/bears.rs`,
+`cb-ui-screens/src/essay/written.rs`, `book/bears.rs`, the PDF crate `crates/cb-pdf` (hayro 0.10; `made.rs` writes the
+small books the tests open) and its screen `cb-ui-screens/src/reader.rs` with `reader/`. The commits of the
+work are also in `target\paused\ideas-20-36.bundle` (`git fetch target/paused/ideas-20-36.bundle group36`). Copies that share `target\p1` must have their own workspace version
+(`lanes\apart.py <dir> <n>`; `0` sets it back before a commit), or cargo takes one copy's crates for another's.
+
 **Ideas 1 to 17 (2026-12-19): done** (`TODO.md`, "Proposed on 2026-12-19"). Built, merged, reviewed, in this folder (uncommitted)
 and in `dist\Common.exe`. The review found 23 real faults; all are fixed now. Not tried by hand: taking the selected text from
 Edge, Chrome, Firefox, Acrobat and Word (`app/common/src/selection.rs`), the new prompts with the real model (critical reader,

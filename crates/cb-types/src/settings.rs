@@ -754,6 +754,8 @@ impl TabState {
     pub const SETTINGS: &'static str = "settings";
     /// The lessons for a book, or with an empty target the list of books.
     pub const LESSONS: &'static str = "lessons";
+    /// A book (a PDF file) that is read beside an essay.
+    pub const READING: &'static str = "reading";
 }
 
 /// Field-level settings edit. cb-core's settings actor applies every edit, from the UI or from core itself (a

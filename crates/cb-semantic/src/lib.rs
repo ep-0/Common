@@ -37,6 +37,7 @@ mod tests {
         assert_send(&ix.related(e, RELATED_K, RELATED_MIN_SCORE));
         assert_send(&ix.near_duplicates(e));
         assert_send(&ix.suggest_for_passage("passage", &[e], 5));
+        assert_send(&ix.likeness("passage", &[]));
         assert_send(&ix.backfill(Box::new(|_, _| {})));
     }
 

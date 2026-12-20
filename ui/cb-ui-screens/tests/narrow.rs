@@ -109,7 +109,7 @@ fn nothing_is_out_of_reach_on_the_narrowest_page() {
         let long = "What the clock does not measure, and why that matters to whoever waits";
         let (one, doc) = essay(&mut h, long, "# Waiting\n\nOne waits for something.\n");
         all_in_reach(&mut h, "an essay");
-        for pane in [Pane::Outline, Pane::Related, Pane::Sources, Pane::Discuss] {
+        for pane in [Pane::Outline, Pane::Argument, Pane::Related, Pane::Sources, Pane::Discuss] {
             h.with(&one, |e, _, cx| e.set_pane(pane, cx));
             h.render();
             all_in_reach(&mut h, "an essay with its side panel");

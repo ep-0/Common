@@ -43,6 +43,9 @@ impl Global for Commands {}
 
 type Run = fn(&mut Window, &mut App);
 
+/// So many of the books that were read are offered.
+const READ_LAST: usize = 5;
+
 /// Adds a command that the palette offers whatever is open.
 pub fn add_command(cx: &mut App, label: &'static str, run: Run) {
     cx.default_global::<Commands>().0.push((label, run));
@@ -65,6 +68,8 @@ enum Item {
     Hit(SearchHit),
     /// The lessons for a book.
     Lessons(cb_types::CourseId, SharedString),
+    /// A book that was read lately.
+    Book(cb_types::BookId, SharedString),
 }
 
 impl Item {
@@ -75,13 +80,14 @@ impl Item {
             Item::Do(l, _) => (*l).into(),
             Item::Undelete(title) => format!("Bring back “{title}”").into(),
             Item::Hit(h) => h.title.clone().into(),
-            Item::Lessons(_, title) => title.clone(),
+            Item::Lessons(_, title) | Item::Book(_, title) => title.clone(),
         }
     }
     fn detail(&self) -> SharedString {
         match self {
             Item::Open(..) | Item::Page(_) | Item::Do(..) | Item::Undelete(_) => "Command".into(),
             Item::Lessons(..) => "Lessons".into(),
+            Item::Book(..) => "Book".into(),
             Item::Hit(h) => match h.kind {
                 SearchHitKind::Entry(_) => "Note".into(),
                 SearchHitKind::Doc(_) => "Essay".into(),
@@ -94,6 +100,7 @@ impl Item {
             Item::Open(_, s) => s.clone(),
             Item::Undelete(_) | Item::Page(_) | Item::Do(..) => return None,
             Item::Lessons(id, _) => Screen::Lessons { id: Some(*id) },
+            Item::Book(id, _) => Screen::Reading { id: *id },
             Item::Hit(h) => match h.kind {
                 // TODO(prototype): select the note in the Book list.
                 SearchHitKind::Entry(_) => Screen::Book,
@@ -127,6 +134,8 @@ pub struct CommandPalette {
     page: Vec<PageCommand>,
     /// The books there are lessons for. They are offered once something is typed.
     books: Vec<(cb_types::CourseId, SharedString)>,
+    /// The books read last, for the same.
+    read: Vec<(cb_types::BookId, SharedString)>,
     list: ScrollHandle,
     _search: Option<Task<()>>,
     _books: Task<()>,
@@ -142,10 +151,13 @@ impl CommandPalette {
             _ => {}
         });
         let courses = crate::core(cx).courses();
+        let read = crate::core(cx).books();
         let books = cx.spawn(async move |this, cx| {
             let books = courses.await.unwrap_or_default();
+            let read = read.await.unwrap_or_default();
             this.update(cx, |p: &mut Self, cx| {
                 p.books = books.into_iter().map(|b| (b.id, b.title.into())).collect();
+                p.read = read.into_iter().take(READ_LAST).map(|b| (b.id, b.name().into())).collect();
                 cx.notify();
             })
             .ok();
@@ -159,6 +171,7 @@ impl CommandPalette {
             deleted: None,
             page: Vec::new(),
             books: Vec::new(),
+            read: Vec::new(),
             list: ScrollHandle::new(),
             _search: None,
             _books: books,
@@ -216,6 +229,8 @@ impl CommandPalette {
         if !q.is_empty() && !self.commands_only {
             let books = self.books.iter().filter(|(_, title)| title.to_lowercase().contains(&q));
             items.extend(books.map(|(id, title)| Item::Lessons(*id, title.clone())));
+            let read = self.read.iter().filter(|(_, title)| title.to_lowercase().contains(&q) || "open a pdf".contains(&q));
+            items.extend(read.map(|(id, title)| Item::Book(*id, title.clone())));
         }
         items.extend(self.hits.iter().cloned().map(Item::Hit));
         items
@@ -254,6 +269,7 @@ impl CommandPalette {
                     return window.defer(cx, run);
                 }
                 match screen {
+                    Some(screen @ Screen::Reading { .. }) => ws.open_to_read(screen, window, cx),
                     Some(screen) => ws.open(screen, window, cx),
                     None => ws.undo_delete(window, cx),
                 }

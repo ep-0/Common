@@ -101,7 +101,7 @@ impl Cuttings {
 
 /// The words of a passage, without its formatting, a line for each paragraph.
 fn plain(markdown: &str) -> String {
-    let blocks = cb_richtext::markdown::parse_fragment(markdown);
+    let blocks = cb_richtext::markdown::parse_fragment(&cb_text::premises::numbered(markdown, ""));
     let words: Vec<String> = blocks
         .iter()
         .filter(|(kind, ..)| !kind.is_note())
@@ -197,7 +197,8 @@ impl EssayScreen {
         if self.read_only.is_some() || self.editor.read(cx).read_only {
             return set_status(window, cx, "This essay can only be read.");
         }
-        if text.trim().is_empty() {
+        // While a word is followed through the essay, what is selected is that word.
+        if text.trim().is_empty() || self.editor.read(cx).followed().is_some() {
             return set_status(window, cx, "Select a passage to put it aside.");
         }
         if std::mem::replace(&mut self.putting_aside, true) {

@@ -357,6 +357,11 @@ impl Store {
         crate::repo::Lessons { store: self }
     }
 
+    /// The PDF files that are read beside an essay, and the passages marked in them.
+    pub fn books(&self) -> crate::repo::Books<'_> {
+        crate::repo::Books { store: self }
+    }
+
     /// Enrichment stage states (the durable job table).
     pub fn stages(&self) -> Stages<'_> {
         Stages { store: self }

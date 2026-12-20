@@ -26,6 +26,7 @@ cb-semantic = { path = "crates/cb-semantic" }
 cb-enrich = { path = "crates/cb-enrich" }
 cb-dialogue = { path = "crates/cb-dialogue" }
 cb-docs = { path = "crates/cb-docs" }
+cb-pdf = { path = "crates/cb-pdf" }
 cb-spell = { path = "crates/cb-spell" }
 cb-api = { path = "crates/cb-api" }
 cb-core = { path = "crates/cb-core" }
@@ -39,6 +40,8 @@ cb-ui-screens = { path = "ui/cb-ui-screens" }
 gpui-kit = { version = "=1.0.0" }
 gpui_platform = { version = "=0.3.0" }
 icu_segmenter = "=2.4.0"
+# The version gpui brings along: its `RenderImage` is made of these.
+image = { version = "0.25.10", default-features = false }
 embed-resource = "3"
 
 # async and HTTP
@@ -80,6 +83,10 @@ html2text = "0.17.4"
 flate2 = "1.1.11"
 
 # documents and OS
+# Reading PDFs (cb-pdf): drawing, glyphs and the file itself. Pure Rust, one family, released together.
+hayro = "0.10"
+hayro-interpret = "0.10"
+hayro-syntax = "0.10"
 docx-rs = { version = "0.4.22", default-features = false }
 directories = "6.0"
 process-wrap = { version = "11.1", default-features = false, features = ["std", "creation-flags", "job-object", "kill-on-drop"] }

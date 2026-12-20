@@ -39,12 +39,14 @@ use cb_types::{DialogueView, EntryDetail, HostState, LibraryNodeView, UserQuesti
 use crate::CoreApi;
 
 mod backup;
+mod books;
 mod cite;
 mod collections;
 mod core_impl;
 mod dialogue;
 mod enrich;
 mod entries;
+mod gathered;
 mod hub;
 mod lessons;
 mod library;
@@ -58,6 +60,7 @@ mod state;
 mod system;
 mod text;
 mod trash;
+mod written;
 
 /// What FakeCore starts with and how it behaves.
 #[derive(Clone, Debug)]

@@ -2,9 +2,10 @@
 //!
 //! The Markdown is read with pulldown-cmark (tables, footnotes, strikethrough, task lists; front matter is cut off
 //! first by [`crate::front_matter`]) and written with named Word styles, so the document can be restyled in Word:
-//! "Heading 1".."Heading 6", "Quote", "Source Code", "Footnote Text", "Bibliography", and the character styles
+//! "Heading 1".."Heading 6", "Quote", "Premise", "Source Code", "Footnote Text", "Bibliography", and the character styles
 //! "Hyperlink", "Verbatim Char" and "Footnote Reference".
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::io::Cursor;
 
@@ -17,6 +18,7 @@ use docx_rs::{
 use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 
 use crate::error::ExportError;
+use crate::export::AFTER_NUMBER;
 use crate::front_matter;
 use crate::paper;
 use crate::rich::{self, Rich, Span};
@@ -268,6 +270,17 @@ fn base_document() -> Docx {
                 .based_on("Normal")
                 .next("Normal")
                 .indent(Some(INDENT), None, Some(INDENT), None),
+        )
+        .add_style(
+            Style::new("Premise", StyleType::Paragraph)
+                .name("Premise")
+                .based_on("Normal")
+                .indent(
+                    Some(INDENT),
+                    Some(SpecialIndentType::Hanging(INDENT)),
+                    None,
+                    None,
+                ),
         )
         .add_style(
             Style::new("SourceCode", StyleType::Paragraph)
@@ -803,6 +816,14 @@ impl<'f> Converter<'f> {
         let strike = self.strike > 0;
         let underline = self.underline > 0;
         let para = self.para_mut();
+        // The number of a premise stands before the text, which begins at the tab.
+        let mut text = Cow::Borrowed(text);
+        if let Some((number, rest)) = text.split_once(AFTER_NUMBER) {
+            let rest = rest.trim_start().to_owned();
+            text = Cow::Owned(format!("{number}\t{rest}"));
+            para.style = Some("Premise");
+        }
+        let text = &*text;
         let in_link = para.link.is_some();
         let mut run = Run::new();
         if code {
@@ -1068,6 +1089,17 @@ mod tests {
             "Missing note[^x] and a bell  and a tab\tend."
         );
         assert_eq!(clean("a\u{0}b\u{FFFE}c\td"), "abc\td");
+    }
+
+    #[test]
+    fn premises_have_their_number_at_the_side() {
+        let md = format!("(1){AFTER_NUMBER} All *men* are mortal.\n\n(2){AFTER_NUMBER} **So** is he.\n\nFrom (1) it follows.\n");
+        let (blocks, _) = convert(&md, None);
+        let paragraphs = paragraphs(&blocks);
+        let read: Vec<_> = paragraphs.iter().map(|p| (style(p), text(p))).collect();
+        assert_eq!(read[0], (Some("Premise"), "(1)\tAll men are mortal.".to_owned()));
+        assert_eq!(read[1], (Some("Premise"), "(2)\tSo is he.".to_owned()));
+        assert_eq!(read[2], (None, "From (1) it follows.".to_owned()));
     }
 
     #[test]

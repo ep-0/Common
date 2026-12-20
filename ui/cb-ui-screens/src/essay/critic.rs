@@ -3,8 +3,8 @@
 
 use std::collections::HashSet;
 
-use cb_richtext::BlockId;
-use cb_types::{CoreEvent, CritiqueComment, JobId, Seed};
+use cb_richtext::{BlockId, Selection};
+use cb_types::{BesideKind, CoreEvent, CritiqueComment, DocId, JobId, Seed};
 use cb_ui_kit::theme::{c, colors, px};
 use cb_ui_kit::{WorkingLine, Workspace, shell};
 use cb_ui_richtext::RichTextView;
@@ -13,7 +13,7 @@ use gpui_kit::component::Sizable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::{
-    AnyElement, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _, Render,
+    AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _, Render,
     Role, SharedString, StatefulInteractiveElement as _, Styled as _, Task, WeakEntity, Window, div,
 };
 
@@ -202,19 +202,28 @@ impl Critic {
 
     /// A dialogue about the passage that begins with the question.
     pub fn discuss(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(p) = self.points.get(ix) else { return };
-        let words = Words::of_all(&self.editor.read(cx).editor.doc);
-        let passage = words.find(&p.quote, p.block).map(|s| words.paragraphs(&s)).filter(|t| !t.is_empty());
-        let quote = one_line(&p.quote);
-        let passage = passage.unwrap_or_else(|| p.quote.clone());
-        let says = if one_line(&passage) == quote { p.question.clone() } else { format!("> {quote}\n\n{}", p.question) };
-        let doc = self.essay.upgrade().and_then(|e| e.read(cx).doc.as_ref().map(|d| d.id));
-        let seed = match doc {
-            Some(doc) => Seed::Selection { doc, text: passage, start: 0 },
-            None => Seed::Text(passage),
+        let Some((quote, question, block)) = self.points.get(ix).map(|p| (p.quote.clone(), p.question.clone(), p.block)) else {
+            return;
         };
-        let saying = Saying::Ai { title: crate::dialogue::title_from(&p.question), words: says };
-        start_saying(seed, saying, |_, _| {}, window, cx);
+        let essay = self.essay.upgrade().and_then(|e| e.read(cx).doc.as_ref().map(|d| d.id));
+        let editor = self.editor.clone();
+        let doc = &editor.read(cx).editor.doc;
+        discuss_point(essay, &Words::of_all(doc), |w| w.find(&quote, block), &quote, &question, window, cx);
+    }
+
+    /// Keeps the question as an objection to answer, with the passage. It is under Argument from then on.
+    pub fn keep(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(p) = self.points.get(ix) else { return };
+        let question = p.question.clone();
+        let passage = Words::of_all(&self.editor.read(cx).editor.doc).find(&p.quote, p.block);
+        let kept = self.essay.update(cx, |e, cx| {
+            let about = passage.and_then(|s| e.stands.read(cx).quote(&s, cx));
+            e.keep_beside(BesideKind::Objection, question, about, window, cx);
+        });
+        if kept.is_ok() {
+            crate::say(window, cx, "Kept with the objections, under Argument.");
+            self.dismiss(ix, cx);
+        }
     }
 
     fn render_start(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -253,14 +262,7 @@ impl Critic {
     }
 
     fn render_point(&self, ix: usize, p: &Point, cx: &mut Context<Self>) -> AnyElement {
-        let quote = one_line(&p.quote);
-        let short = match quote.char_indices().nth(SHOWN) {
-            Some((end, _)) => {
-                let whole_words = quote[..end].rfind(' ').unwrap_or(end);
-                format!("{}…", quote[..whole_words].trim_end_matches([' ', ',', ';', ':']))
-            }
-            None => quote,
-        };
+        let short = shortened(&p.quote);
         let says = format!("{} About: {short}", p.question);
         let body = || {
             div()
@@ -291,12 +293,26 @@ impl Critic {
             .border_color(c(colors::BORDER))
             .child(
                 div().flex_1().min_w_0().flex().flex_col().items_start().gap(px(4.)).child(passage).child(
-                    Button::new(("critic-discuss", ix))
-                        .label("Discuss")
-                        .xsmall()
-                        .ghost()
+                    div()
+                        .flex()
+                        .flex_row()
+                        .gap(px(4.))
                         .ml(px(-4.))
-                        .on_click(cx.listener(move |critic, _, window, cx| critic.discuss(ix, window, cx))),
+                        .child(
+                            Button::new(("critic-discuss", ix))
+                                .label("Discuss")
+                                .xsmall()
+                                .ghost()
+                                .on_click(cx.listener(move |critic, _, window, cx| critic.discuss(ix, window, cx))),
+                        )
+                        .child(
+                            Button::new(("critic-keep", ix))
+                                .label("Keep")
+                                .tooltip("Keep it as an objection to answer")
+                                .xsmall()
+                                .ghost()
+                                .on_click(cx.listener(move |critic, _, window, cx| critic.keep(ix, window, cx))),
+                        ),
                 ),
             )
             .child(dismiss)
@@ -314,6 +330,38 @@ fn reading(name: Option<&str>) -> SharedString {
 
 fn one_line(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// The first words of a passage, as many as are shown of it.
+pub(super) fn shortened(passage: &str) -> String {
+    let words = one_line(passage);
+    let Some((end, _)) = words.char_indices().nth(SHOWN) else { return words };
+    let whole_words = words[..end].rfind(' ').unwrap_or(end);
+    format!("{}…", words[..whole_words].trim_end_matches([' ', ',', ';', ':']))
+}
+
+/// A dialogue about a passage of the essay that begins with a question or an objection. `find` gives the passage with the
+/// words `quote`, if it is there still.
+pub(super) fn discuss_point(
+    essay: Option<DocId>,
+    words: &Words,
+    find: impl FnOnce(&Words) -> Option<Selection>,
+    quote: &str,
+    says: &str,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let passage = find(words).map(|s| words.paragraphs(&s)).filter(|t| !t.is_empty());
+    let passage = passage.unwrap_or_else(|| quote.to_owned());
+    let quote = one_line(quote);
+    let says_at_first = if quote.is_empty() || one_line(&passage) == quote { says.to_owned() } else { format!("> {quote}\n\n{says}") };
+    let seed = match essay {
+        _ if passage.is_empty() => Seed::None,
+        Some(doc) => Seed::Selection { doc, text: passage, start: 0 },
+        None => Seed::Text(passage),
+    };
+    let saying = Saying::Ai { title: crate::dialogue::title_from(says), words: says_at_first };
+    start_saying(seed, saying, |_, _| {}, window, cx);
 }
 
 impl Render for Critic {

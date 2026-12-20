@@ -22,6 +22,7 @@ pub mod history;
 pub mod insert;
 pub mod lessons;
 pub mod meaning;
+pub mod reader;
 pub mod reading;
 pub mod settings;
 mod source;
@@ -44,20 +45,25 @@ pub use essay::EssayScreen;
 pub use history::HistoryScreen;
 pub use insert::InsertPicker;
 pub use lessons::LessonsScreen;
+pub use reader::ReaderScreen;
 pub use settings::SettingsScreen;
 pub use trash::TrashScreen;
 pub use welcome::WelcomeScreen;
 
 actions!(
     screens,
-    [SaveEssay, RenameEssay, InsertFromBook, Submit, RenameDialogue, KeepWorkedOut, ExportToWord, ExportToPdf, PrintEssay, ToggleSpelling, GoThroughNew, AddBibliography, PutAside, GoToChapter]
+    [SaveEssay, RenameEssay, InsertFromBook, Submit, RenameDialogue, KeepWorkedOut, ExportToWord, ExportToPdf, PrintEssay, ToggleSpelling, GoThroughNew, AddBibliography, PutAside, WriteRemark, WriteObjection, WrittenBefore, GoToChapter]
 );
 
 /// Writes what the open essays, and the notes that are being changed, have not saved yet. The window closes when these are done.
 pub fn save_open_essays(cx: &App) -> Vec<cb_api::Pending<()>> {
     let Some(ws) = Workspace::global(cx) else { return Vec::new() };
     let essays = ws.read(cx).tabs.iter().filter_map(|t| t.view.view.clone().downcast::<EssayScreen>().ok());
-    essays.filter_map(|e| e.read(cx).close(cx)).chain(book::save_open_forms(cx)).collect()
+    let closed = essays.flat_map(|e| {
+        let e = e.read(cx);
+        e.close(cx).into_iter().chain(e.store_beside_at_the_end(cx))
+    });
+    closed.chain(book::save_open_forms(cx)).chain(reader::leave_open_books(cx)).collect()
 }
 
 /// Writes what is typed in the capture box, if it is open: the window is closing.
@@ -102,6 +108,8 @@ pub fn keymap() -> Vec<KeyBinding> {
         KeyBinding::new("ctrl-;", InsertFromBook, Some(essay::CONTEXT)),
         KeyBinding::new("ctrl-shift-i", InsertFromBook, Some(essay::CONTEXT)),
         KeyBinding::new("ctrl-shift-x", PutAside, Some(essay::CONTEXT)),
+        KeyBinding::new("ctrl-alt-m", WriteRemark, Some(essay::CONTEXT)),
+        KeyBinding::new("ctrl-alt-w", WrittenBefore, Some(essay::CONTEXT)),
         KeyBinding::new("ctrl-enter", Submit, Some(capture::CONTEXT)),
         KeyBinding::new("ctrl-enter", Submit, Some(dialogue::CONTEXT)),
         KeyBinding::new("ctrl-enter", Submit, Some(book::FORM)),
@@ -116,6 +124,8 @@ pub fn keymap() -> Vec<KeyBinding> {
         KeyBinding::new("shift-tab", cb_ui_kit::workspace::PreviousControl, Some("KeepPoints > Input")),
         KeyBinding::new("tab", cb_ui_kit::workspace::NextControl, Some("AskBox > Input")),
         KeyBinding::new("shift-tab", cb_ui_kit::workspace::PreviousControl, Some("AskBox > Input")),
+        KeyBinding::new("tab", cb_ui_kit::workspace::NextControl, Some("Jot > Input")),
+        KeyBinding::new("shift-tab", cb_ui_kit::workspace::PreviousControl, Some("Jot > Input")),
     ]
 }
 
@@ -124,6 +134,7 @@ pub fn register(cx: &mut App) {
     cx.bind_keys(cb_ui_richtext::keymap());
     cx.bind_keys(keymap());
     cx.bind_keys(anywhere::keymap());
+    cx.bind_keys(reader::keymap());
     capture::load_unkept(cx);
     spelling::init(cx);
     essay_look::init(cx);
@@ -133,6 +144,7 @@ pub fn register(cx: &mut App) {
     cb_ui_kit::add_page_commands(cx, book::palette_commands());
     cb_ui_kit::add_page_commands(cx, dialogue::keep::palette_commands());
     cb_ui_kit::add_page_commands(cx, from_lesson::palette_commands());
+    cb_ui_kit::add_page_commands(cx, reader::palette_commands());
     cb_ui_kit::add_command(cx, "An earlier note", earlier::open_another);
     cb_ui_kit::set_empty_page_extra(cx, |cx| earlier::Earlier::shared(cx).into());
     cb_ui_kit::set_place_reader(cx, |view, cx| {
@@ -174,6 +186,11 @@ pub fn register(cx: &mut App) {
         }
         Screen::Lessons { id } => {
             let v = cx.new(|cx| LessonsScreen::new(id, window, cx));
+            let focus = v.read(cx).focus.clone();
+            ScreenView { view: v.into(), focus: Some(focus) }
+        }
+        Screen::Reading { id } => {
+            let v = cx.new(|cx| ReaderScreen::new(id, window, cx));
             let focus = v.read(cx).focus.clone();
             ScreenView { view: v.into(), focus: Some(focus) }
         }
@@ -240,6 +257,13 @@ pub(crate) fn set_page_status(
     with_workspace(window, cx, move |ws, _, cx| ws.set_page_status(id, text, cx));
 }
 
+/// Shows everything around the page again, when something was asked for that stands there.
+pub(crate) fn leave_focus_mode(window: &mut gpui_kit::Window, cx: &mut App) {
+    if cb_ui_kit::page_alone(cx) {
+        with_workspace(window, cx, |ws, window, cx| ws.leave_focus_mode(window, cx));
+    }
+}
+
 /// Sets the left status-bar slot: something that was done, or could not be.
 pub(crate) fn set_status(window: &mut gpui_kit::Window, cx: &mut App, text: impl Into<SharedString>) {
     let text = text.into();
@@ -254,7 +278,7 @@ pub(crate) fn say(window: &mut gpui_kit::Window, cx: &mut App, text: impl Into<S
 
 gpui_kit::assets::icon_assets!(
     pub ScreenIcons,
-    [Lightbulb, CircleQuestionMark, TextQuote, Gem, BookMarked, MessageCircle, CornerDownLeft, RotateCcw, PenLine, Quote, FolderOpen, Lock, LockOpen, Glasses, Bookmark]
+    [Lightbulb, CircleQuestionMark, TextQuote, Gem, BookMarked, MessageCircle, CornerDownLeft, RotateCcw, PenLine, Quote, FolderOpen, Lock, LockOpen, Glasses, Bookmark, MessageSquareText, MoveHorizontal]
 );
 
 /// `cb_ui_kit::StudioAssets` plus the icons the screens use (pass to `application().with_assets`).

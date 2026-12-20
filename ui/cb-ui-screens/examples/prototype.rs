@@ -30,14 +30,14 @@ fn main() {
         }
     }
     // CB_BAR=changed|unsaved|aside|versions: an essay another program changed, one with text from before a crash, one with
-    // passages put aside, the versions of one, and (long) one of many pages.
+    // passages put aside, the versions of one, (long) one of many pages, and (premises) one with an argument and gaps.
     let bar = std::env::var("CB_BAR").unwrap_or_default();
     let begun_in = (bar == "move").then(|| begin_in_a_folder(&core));
-    let with_words = matches!(bar.as_str(), "changed" | "unsaved" | "aside" | "versions" | "long").then(|| essay_with_words(&core, &bar));
+    let with_words = matches!(bar.as_str(), "changed" | "unsaved" | "aside" | "versions" | "long" | "premises" | "beside").then(|| essay_with_words(&core, &bar));
     if bar == "folders" {
         with_folders(&core);
     }
-    // CB_SCREEN=essay|book|dialogue|settings|capture|trash picks the first screen (dev convenience).
+    // CB_SCREEN=essay|book|dialogue|settings|capture|trash|lessons|reading picks the first screen (dev convenience).
     // "+" after it also shows the screen in use: a written essay with the side panel open, an open
     // note, a dialogue under way, the Local AI page.
     let wanted = std::env::var("CB_SCREEN").unwrap_or_default();
@@ -51,6 +51,7 @@ fn main() {
         "capture" => Screen::Capture,
         "trash" => Screen::Trash,
         "lessons" => lessons(&core, &bar),
+        "reading" => a_book(&core),
         _ => Screen::Welcome,
     };
     let first = with_words.unwrap_or(first);
@@ -274,10 +275,25 @@ fn open_too(name: &str, window: &mut Window, cx: &mut App) {
         "book" => Screen::Book,
         "settings" => Screen::Settings,
         "trash" => Screen::Trash,
+        "reading" => a_book(&core),
         "dialogue" => Screen::Dialogue { id: ws.read(cx).recent_dialogues.first().map(|d| d.0) },
         other => return eprintln!("CB_OPEN: what is {other:?}?"),
     };
-    ws.update(cx, |ws, cx| ws.open(screen, window, cx));
+    ws.update(cx, |ws, cx| match screen {
+        Screen::Reading { .. } => ws.open_to_read(screen, window, cx),
+        _ => ws.open(screen, window, cx),
+    });
+}
+
+/// A PDF file: the one CB_PDF names. CB_SCREEN=reading shows it alone, CB_BAR=long CB_OPEN=reading beside an essay.
+fn a_book(core: &std::sync::Arc<dyn cb_api::CoreApi>) -> Screen {
+    // Without one, a small book made for the trial.
+    let path = std::env::var("CB_PDF").unwrap_or_else(|_| {
+        let made = std::env::temp_dir().join("Common trial Metaphysics.pdf");
+        std::fs::write(&made, cb_pdf::made::metaphysics()).expect("the trial book");
+        made.to_string_lossy().into_owned()
+    });
+    Screen::Reading { id: block_on(core.open_book(path.into())).expect("a book").id }
 }
 
 /// One step of CB_DO.
@@ -385,6 +401,18 @@ that decides it. That seems right to me, but it also seems too easy. If a heap i
 tree, or a person? I do not think that I am a way in which somebody counts cells.\n\nSee \
 https://plato.stanford.edu/entries/sorites-paradox/averyveryverylongaddresswithoutanyplacetobreakitthatgoesonandon/index.html";
 
+/// CB_BAR=premises: an argument in numbered steps, with gaps where something is still to be written.
+const WITH_PREMISES: &str = "# The same ship\n\n## The puzzle\n\nA ship is repaired plank by plank until none of the old ones \
+is left. Is it the same substance that set out? Three things seem true, and they cannot all be.\n\n(@survives) The ship \
+survives the loss of any one plank.\n\n(@passes) What survives each of a series of changes survives them all, however many \
+there are and however long it takes.\n\n(@parts) A thing is nothing over and above its parts.\n\nFrom (@survives) and \
+(@passes) it follows that the ship in the harbour is the one that left. But (@parts) says that a thing with none of the same \
+parts is another thing. [?say why nobody gives up the first]\n\n## What gives way\n\nI want to keep (@passes) and deny \
+(@parts). Parts come and go in an orderly way, and the order is not one more part.\n\n### Substances and heaps\n\nA heap \
+of sand is not a substance, because nothing holds its grains together except that they lie where they lie.[^1] Substances \
+hold themselves together.\n\n## An objection\n\nSomeone may say that the order is only in the eye of the sailor. [?] \
+That would make every ship a story told about planks.\n\n[^1]: Leibniz says as much of a flock of sheep.\n";
+
 /// CB_BAR=notes: an essay with footnotes and a bibliography.
 const WITH_NOTES: &str = "# On boredom\n\nBoredom is not the absence of things to do; it is the absence of any reason to \
 prefer one of them.[^1] It arrives when attention has nothing to hold on to, and it stays for as long as we keep \
@@ -403,6 +431,32 @@ fn essay_with_words(core: &std::sync::Arc<dyn cb_api::CoreApi>, bar: &str) -> Sc
     block_on(core.open_essay(made.id)).expect("open");
     match bar {
         "long" => save(&PASSAGE.repeat(8), SaveReason::Autosave).expect("saved"),
+        "premises" => save(WITH_PREMISES, SaveReason::Autosave).expect("saved"),
+        // beside: the same with remarks, objections and the steps of its argument.
+        "beside" => {
+            save(WITH_PREMISES, SaveReason::Autosave).expect("saved");
+            use cb_types::{Beside, BesideKind as K, Quoted, Standing};
+            let about = |words: &str| Some(Quoted { words: words.into(), at: 0 });
+            let keep = |kind, text: &str, quoted, place, change: &dyn Fn(&mut Beside)| {
+                let mut it = Beside::new(made.id, kind, text.into(), quoted, place);
+                change(&mut it);
+                block_on(core.keep_beside(it)).expect("kept");
+            };
+            let same = |_: &mut Beside| {};
+            keep(K::Remark, "Hobbes adds a second ship, built from the old planks. Do I need it?", about("Is it the same substance that set out?"), 0, &same);
+            keep(K::Remark, "Too quick. Locke would say it depends on what we are counting.", about("A thing is nothing over and above its parts."), 1, &same);
+            keep(K::Remark, "Say who holds this.", about("Parts come and go in an orderly way"), 2, &same);
+            keep(K::Step, "The ship survives the loss of any one plank.", about("The ship survives the loss of any one plank."), 0, &same);
+            keep(K::Step, "What survives each change survives them all.", about("What survives each of a series of changes survives them all"), 1, &same);
+            keep(K::Step, "So the ship in the harbour is the one that left.", about("the ship in the harbour is the one that left"), 2, &|b| b.follows = true);
+            keep(K::Step, "An order is nothing over and above the things ordered.", None, 3, &same);
+            keep(K::Objection, "If the old planks are put together again, there are two ships with the same claim.", about("the ship in the harbour is the one that left"), 0, &same);
+            keep(K::Objection, "The order is only in the eye of the sailor.", about("the order is only in the eye of the sailor"), 1, &|b| {
+                b.standing = Standing::Answered;
+                b.answer = Some(Quoted { words: "That would make every ship a story told about planks.".into(), at: 0 });
+            });
+            keep(K::Objection, "Why should a ship be a substance at all?", None, 2, &|b| b.standing = Standing::SetAside);
+        }
         "unsaved" => {
             let text = format!("{PASSAGE}\n\nAnd a last thought, before the lights went out.\n");
             core.recovery().update(made.id, made.path.clone(), text.into(), 1);
@@ -558,7 +612,7 @@ fn show_in_use(window: &mut Window, cx: &mut App) {
         });
     } else if let Some((bar, essay)) = std::env::var("CB_BAR")
         .ok()
-        .filter(|bar| matches!(bar.as_str(), "changed" | "unsaved" | "aside"))
+        .filter(|bar| matches!(bar.as_str(), "changed" | "unsaved" | "aside" | "beside"))
         .zip(view.clone().downcast::<EssayScreen>().ok())
     {
         essay.update(cx, |e, cx| {
@@ -571,6 +625,9 @@ fn show_in_use(window: &mut Window, cx: &mut App) {
             }
             if bar == "aside" {
                 e.set_pane(cb_ui_screens::essay::Pane::Outline, cx);
+            }
+            if bar == "beside" && std::env::var("CB_PANE").is_ok() {
+                e.set_pane(cb_ui_screens::essay::Pane::Argument, cx);
             }
         });
     } else if std::env::var("CB_BAR").is_ok_and(|bar| bar.starts_with("idea")) {

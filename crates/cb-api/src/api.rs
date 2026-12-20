@@ -60,6 +60,20 @@ pub trait CoreApi: Send + Sync + 'static {
     fn enrich(&self, id: EntryId, stages: StageSet, force: bool) -> Pending<()>;
     fn cancel_enrich(&self, id: EntryId) -> Pending<()>;
     fn suggest_for_passage(&self, doc: Option<DocId>, passage: String) -> Pending<Vec<Suggestion>>;
+    /// What the person wrote about the same in other essays than `doc`: paragraphs of theirs, at most three, the best first
+    /// and each from another essay. Nothing when there is only a word or two in common.
+    fn written_before(&self, doc: Option<DocId>, passage: String) -> Pending<Vec<cb_types::EarlierPassage>>;
+    /// The notes that are known to bear on a question: those the person put there first, then the best. None from the
+    /// trash or the archive.
+    fn gathered(&self, question: EntryId) -> Pending<Vec<EntrySummary>>;
+    /// Looks for more of them and gives the same list. Takes a while; dropping it ends the search. Without a model to ask
+    /// it is what is known already, and no error.
+    fn gather_for(&self, question: EntryId) -> Pending<Vec<EntrySummary>>;
+    /// The note has nothing to do with the question, for good; `out` false takes that back. Emits `GatheredChanged`, like
+    /// the next one.
+    fn leave_out(&self, question: EntryId, entry: EntryId, out: bool) -> Pending<()>;
+    /// Puts a note to the question by hand. It stays, whatever the question says later.
+    fn put_to(&self, question: EntryId, entry: EntryId) -> Pending<()>;
     /// User-initiated source search; uses the OpenAlex reserve. Dropping the handle cancels it. A search that finds
     /// nothing sends an empty list; one that could not reach any source (or offline) ends without sending one.
     fn find_sources_for_text(&self, text: String) -> StreamHandle<Vec<RankedResource>>;
@@ -180,6 +194,13 @@ pub trait CoreApi: Send + Sync + 'static {
     /// Takes it off the list; `restore_cutting` puts it back.
     fn delete_cutting(&self, id: cb_types::CuttingId) -> Pending<()>;
     fn restore_cutting(&self, id: cb_types::CuttingId) -> Pending<()>;
+    /// The remarks, objections and steps of the argument that stand beside the essay, in the person's order.
+    fn beside(&self, doc: DocId) -> Pending<Vec<cb_types::Beside>>;
+    /// Keeps one as it is now, whether it was there before or not. Emits `BesideChanged`, like the next two.
+    fn keep_beside(&self, it: cb_types::Beside) -> Pending<()>;
+    /// Takes it away; `restore_beside` puts it back.
+    fn delete_beside(&self, id: cb_types::BesideId) -> Pending<()>;
+    fn restore_beside(&self, id: cb_types::BesideId) -> Pending<()>;
     /// Which dictionary the editor's Speller loads (`None` = the embedded en_US) and the user dictionary path. The
     /// Speller reads and learns words itself inside cb-spell, on gpui's background executor.
     fn spell_config(&self) -> Pending<SpellConfig>;
@@ -243,6 +264,27 @@ pub trait CoreApi: Send + Sync + 'static {
         focus: Option<CritiqueIssue>,
         job: JobId,
     ) -> Pending<Vec<CritiqueComment>>;
+
+    // ---- books: PDF files read beside an essay ----
+
+    /// The book in this file, which is new if it was never opened. Only where it is is kept: the file is read by the
+    /// screen, and never changed or copied.
+    fn open_book(&self, path: PathBuf) -> Pending<cb_types::BookFile>;
+    /// The one opened last first.
+    fn books(&self) -> Pending<Vec<cb_types::BookFile>>;
+    fn book(&self, id: cb_types::BookId) -> Pending<cb_types::BookFile>;
+    /// Its file was moved to `path`. If that is another book already, that one comes back.
+    fn find_book(&self, id: cb_types::BookId, path: PathBuf) -> Pending<cb_types::BookFile>;
+    fn name_book(&self, id: cb_types::BookId, title: Option<String>, author: Option<String>) -> Pending<()>;
+    /// Keeps where it is left: the page (from 0), how much of it was scrolled away (0 to 1), and the zoom (0 = as wide as
+    /// the window).
+    fn leave_book(&self, id: cb_types::BookId, page: u32, place: f32, zoom: f32) -> Pending<()>;
+    /// The passages marked in it, as they come in the book.
+    fn book_marks(&self, id: cb_types::BookId) -> Pending<Vec<cb_types::BookMark>>;
+    fn keep_book_mark(&self, mark: cb_types::BookMark) -> Pending<()>;
+    /// Takes it away; `restore_book_mark` puts it back.
+    fn delete_book_mark(&self, id: cb_types::BookMarkId) -> Pending<()>;
+    fn restore_book_mark(&self, id: cb_types::BookMarkId) -> Pending<()>;
 
     // ---- lessons: a book read chapter by chapter ----
 

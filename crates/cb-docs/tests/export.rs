@@ -49,6 +49,19 @@ A note.[^1]\n\n\
 [^1]: The footnote text.\n";
 
 #[test]
+fn premises_are_numbered_wherever_the_essay_goes() {
+    let md = "(@all) All *men* are mortal [@seneca-letters-13].\n\n(@p-12abc) Socrates is one.\n\nBy (@all) and (@p-12abc), so it is.\n";
+    let page = html(md, &bib(), CiteStyle::Chicago);
+    assert!(page.contains("<p class=\"premise\"><span class=\"number\">(1)</span>All <em>men</em> are mortal (<a"), "{page}");
+    assert!(page.contains("<span class=\"number\">(2)</span>Socrates is one.</p>\n<p>By (1) and (2), so it is.</p>"), "{page}");
+    let out = markdown_with_bib(md, &bib(), CiteStyle::Chicago);
+    assert!(out.starts_with("(1) All *men* are mortal (Seneca 1917).\n\n(2) Socrates is one.\n\nBy (1) and (2), so it is.\n"), "{out}");
+    let file = docx(md, &bib(), CiteStyle::Chicago).expect("a file");
+    let words = format!("{:?}", docx_rs::read_docx(&file).expect("opens").document);
+    assert!(words.contains("Premise") && !words.contains("12abc") && !words.contains('\u{E0F1}'));
+}
+
+#[test]
 fn markdown_export_renders_citations_and_appends_the_bibliography() {
     let out = markdown_with_bib(ESSAY, &bib(), CiteStyle::Chicago);
     assert!(

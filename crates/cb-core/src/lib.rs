@@ -51,6 +51,7 @@ mod essays;
 mod essays_folder;
 mod fit;
 mod export;
+mod gather;
 mod handle;
 mod lessons;
 mod line;
@@ -63,6 +64,7 @@ mod start;
 mod trash;
 mod used;
 mod versions;
+mod written;
 
 pub use adopt::{Adopted, adopt_previous};
 pub use backup::{AtStart, newest_good_backup, restore_backup, restore_if_asked};

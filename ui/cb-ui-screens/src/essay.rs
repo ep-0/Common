@@ -18,7 +18,7 @@ use cb_types::links::{self, LinkKind, SafeLink, SourceLinks};
 use cb_ui_kit::shell;
 use cb_ui_kit::theme::{c, colors, px};
 use cb_ui_kit::{NameBox, NameBoxDone, PageCommand, Screen, ScreenView, Workspace};
-use cb_ui_richtext::{RichTextEvent, RichTextView, formatting_toolbar};
+use cb_ui_richtext::{Missing, RichTextEvent, RichTextView, following_bar, formatting_toolbar};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{Selectable as _, Sizable as _};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -31,19 +31,27 @@ use gpui_kit::{
     Subscription, Task, WeakEntity, Window, div,
 };
 
+use crate::export::GoingOut;
 use crate::insert::InsertPicker;
 use crate::{essay_look, spelling};
-use crate::{AddBibliography, ExportToPdf, ExportToWord, InsertFromBook, NARROW, PrintEssay, PutAside, RenameEssay, SaveEssay, ToggleSpelling, kind_icon, set_status, thousands, with_workspace};
+use crate::{AddBibliography, ExportToPdf, ExportToWord, InsertFromBook, NARROW, PrintEssay, PutAside, RenameEssay, SaveEssay, ToggleSpelling, WriteObjection, WriteRemark, WrittenBefore, kind_icon, set_status, thousands, with_workspace};
 
+mod argument;
 mod aside;
 mod asking;
 pub mod critic;
 mod cuttings;
+mod jot;
 mod lesson;
+mod margin;
 mod outline;
 mod passages;
 mod place;
 mod saving;
+mod stands;
+mod written;
+
+pub(crate) use asking::bar as asking_for;
 
 pub const CONTEXT: &str = "Essay";
 /// The box in the side panel.
@@ -60,7 +68,14 @@ pub(crate) fn palette_commands() -> Vec<PageCommand> {
         command("Find", Rc::new(cb_ui_richtext::Find)),
         command("Replace", Rc::new(cb_ui_richtext::Replace)),
         command("Insert footnote", Rc::new(cb_ui_richtext::InsertFootnote)),
+        command("Numbered premise", Rc::new(cb_ui_richtext::TogglePremise)),
+        command("Mark a gap", Rc::new(cb_ui_richtext::MarkGap)),
+        command("Go to the next gap", Rc::new(cb_ui_richtext::NextGap)),
+        command("Follow a word", Rc::new(cb_ui_richtext::FollowWord)),
         command("Put aside", Rc::new(PutAside)),
+        command("Write a remark", Rc::new(WriteRemark)),
+        command("Write an objection", Rc::new(WriteObjection)),
+        command("What have I written about this?", Rc::new(WrittenBefore)),
         spelling("Turn off spell check", |s, cx| essay(s, cx) && spelling::is_on(cx)),
         spelling("Turn on spell check", |s, cx| essay(s, cx) && !spelling::is_on(cx)),
         command("Add bibliography", Rc::new(AddBibliography)),
@@ -105,6 +120,8 @@ pub fn last_essay(cx: &App) -> Option<Entity<EssayScreen>> {
 pub enum Pane {
     /// The headings, and the passages put aside.
     Outline,
+    /// The steps of the argument, and the objections to it.
+    Argument,
     /// The notes set aside for this essay, and those related to the passage.
     Related,
     Sources,
@@ -136,6 +153,8 @@ pub struct EssayScreen {
     renaming: Option<(Entity<NameBox>, Subscription)>,
     error: Option<String>,
     asking: asking::Asking,
+    /// The essay was to go out with gaps in it, which is asked about first.
+    pub(crate) going_out: Option<GoingOut>,
     pub pane: Pane,
     /// The side panel is open. Nothing is looked up for it while it is closed.
     pub side_open: bool,
@@ -150,6 +169,8 @@ pub struct EssayScreen {
     pub suggestions: Vec<Suggestion>,
     /// The buttons of each related note, which show when pointed at or when the keyboard is on them.
     related_focus: [FocusHandle; RELATED],
+    /// Passages of the other essays about the same.
+    pub written: written::Written,
     pub sources: Vec<RankedResource>,
     looking: Looking,
     outline: Entity<outline::Outline>,
@@ -158,6 +179,10 @@ pub struct EssayScreen {
     putting_aside: bool,
     put_back: Vec<cuttings::PutBack>,
     aside: Entity<aside::Aside>,
+    /// Remarks, objections and steps, with the passages they are about.
+    pub stands: Entity<stands::Stands>,
+    pub argument: Entity<argument::Argument>,
+    pub margin: Entity<margin::Margin>,
     pub critic: Entity<critic::Critic>,
     pub discuss: Entity<TextareaState>,
     dialogues: Vec<DialogueSummary>,
@@ -174,7 +199,13 @@ impl EssayScreen {
             let mut v = RichTextView::new("", window, cx);
             v.use_studio_style(prose);
             v.name = "Essay text".into();
-            v.selection_commands = vec![("Put aside".into(), Box::new(PutAside))];
+            v.selection_commands = vec![
+                ("Put aside".into(), Box::new(PutAside)),
+                ("Write a remark".into(), Box::new(WriteRemark)),
+                ("Write an objection".into(), Box::new(WriteObjection)),
+                ("What have I written about this?".into(), Box::new(WrittenBefore)),
+            ];
+            v.is_essay = true;
             // Nothing can be typed over a text that is not there yet.
             v.read_only = doc.is_some();
             v
@@ -190,6 +221,9 @@ impl EssayScreen {
                 RichTextEvent::WordNotLearned(word, why) => {
                     set_status(window, cx, format!("Couldn't add \u{201c}{word}\u{201d} to your dictionary: {why}"));
                 }
+                RichTextEvent::PremiseMade(n) => set_status(window, cx, format!("Type ({n}) in the text to refer to this premise.")),
+                RichTextEvent::Nothing(Missing::Gap) => set_status(window, cx, "No gaps are left in this essay."),
+                RichTextEvent::Nothing(Missing::Word) => set_status(window, cx, "Put the caret in a word to follow it through the essay."),
                 _ => {}
             }
         });
@@ -249,6 +283,9 @@ impl EssayScreen {
         });
         // Closing the tab stops the timer that would have saved the last words.
         let closed = cx.on_release(|s, cx| {
+            for stored in s.store_beside_at_the_end(cx) {
+                cx.spawn(async move |_| stored.await.ok()).detach();
+            }
             let Some(closing) = s.close(cx) else { return };
             cx.spawn(async move |cx| {
                 let closed = closing.await;
@@ -289,6 +326,10 @@ impl EssayScreen {
         let essay = cx.weak_entity();
         let outline = cx.new(|cx| outline::Outline::new(essay.clone(), editor.clone(), cx));
         let critic = cx.new(|cx| critic::Critic::new(essay.clone(), editor.clone(), cx));
+        let stands = cx.new(|cx| stands::Stands::new(editor.clone(), cx));
+        let argument = cx.new(|cx| argument::Argument::new(essay.clone(), editor.clone(), stands.clone(), window, cx));
+        let margin = cx.new(|cx| margin::Margin::new(essay.clone(), editor.clone(), stands.clone(), cx));
+        let beside = cx.observe(&margin, |_, _, cx| cx.notify());
         EssayScreen {
             editor,
             doc: None,
@@ -305,6 +346,7 @@ impl EssayScreen {
             renaming: None,
             error: None,
             asking: asking::Asking::default(),
+            going_out: None,
             pane: Pane::Related,
             side_open: false,
             side_over: false,
@@ -313,6 +355,7 @@ impl EssayScreen {
             all_readings: false,
             suggestions: Vec::new(),
             related_focus: std::array::from_fn(|_| cx.focus_handle()),
+            written: written::Written::new(cx),
             sources: Vec::new(),
             looking: Looking::NotYet,
             outline,
@@ -320,13 +363,16 @@ impl EssayScreen {
             putting_aside: false,
             put_back: Vec::new(),
             aside: cx.new(|cx| aside::Aside::new(essay, cx)),
+            stands,
+            argument,
+            margin,
             critic,
             discuss,
             dialogues: Vec::new(),
             autosave: None,
             suggest: None,
             _sources: None,
-            _subs: [sub, sub2, moved, woken, in_front, closed, checked, look].into_iter().chain(in_sight).collect(),
+            _subs: [sub, sub2, moved, woken, in_front, closed, checked, look, beside].into_iter().chain(in_sight).collect(),
         }
     }
 
@@ -345,6 +391,7 @@ impl EssayScreen {
         self.refresh_suggestions(cx);
         self.load_ignored(id, cx);
         self.look_for_chapter(cx);
+        self.go_where_asked(window, cx);
         self.ask_what_is_left(o.recovery.map(|r| r.journal_text), window, cx);
     }
 
@@ -373,6 +420,7 @@ impl EssayScreen {
         let (id, title) = (meta.id, meta.title.clone());
         self.doc = Some(meta);
         self.cuttings.update(cx, |p, cx| p.belong_to(id, cx));
+        self.stands.update(cx, |s, cx| s.belong_to(id, cx));
         with_workspace(window, cx, move |ws, _, cx| {
             ws.set_title_for(&view, title, cx);
             ws.set_screen_for(&view, Screen::Essay { doc: Some(id) }, cx);
@@ -467,6 +515,7 @@ impl EssayScreen {
             return;
         }
         let doc = self.doc.as_ref().map(|d| d.id);
+        self.look_in_essays(doc, passage.clone(), cx);
         let pending = cb_ui_kit::core(cx).suggest_for_passage(doc, passage);
         self.suggest = Some(cx.spawn(async move |this, cx| {
             if let Ok(s) = pending.await {
@@ -576,7 +625,7 @@ impl EssayScreen {
     fn open_side(&mut self, cx: &mut Context<Self>) {
         self.side_open = true;
         match self.pane {
-            Pane::Outline | Pane::Sources => {}
+            Pane::Outline | Pane::Argument | Pane::Sources => {}
             Pane::Related => self.refresh_suggestions(cx),
             Pane::Discuss => self.load_dialogues(cx),
         }
@@ -595,14 +644,17 @@ impl EssayScreen {
                 self.cuttings.update(cx, |p, cx| p.refresh(cx));
             }
             Pane::Related => self.aside.update(cx, |p, cx| p.refresh(cx)),
-            Pane::Sources => {}
+            // It is told of every change.
+            Pane::Argument | Pane::Sources => {}
             Pane::Discuss => self.critic.update(cx, |p, cx| p.refresh(cx)),
         }
     }
 
     fn discuss_section(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let question = self.discuss.read(cx).value().trim().to_string();
-        let passage = self.passage(cx);
+        let mut passage = self.editor.read(cx).editor.premises_meant();
+        passage.push(self.passage(cx));
+        let passage = passage.join("\n\n");
         let seed = match self.doc.as_ref() {
             Some(d) => Seed::Selection { doc: d.id, text: passage, start: 0 },
             None => Seed::Text(passage),
@@ -647,10 +699,11 @@ impl EssayScreen {
         self.doc.as_ref().map(|d| d.title.clone()).unwrap_or_else(|| "Untitled".into()).into()
     }
 
-    fn render_related(&self, window: &Window, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
+    fn render_related(&self, window: &Window, cx: &mut Context<Self>) -> Option<gpui_kit::AnyElement> {
         let prose = cb_ui_kit::families(cx).prose;
         if self.suggestions.is_empty() {
-            return shell::muted("Notes related to the paragraph you are in appear here.").into_any_element();
+            let nothing = self.written.found.is_empty();
+            return nothing.then(|| shell::muted("Notes related to the paragraph you are in appear here.").into_any_element());
         }
         // Those that stand above are not shown twice.
         let aside = self.aside.read(cx);
@@ -737,7 +790,7 @@ impl EssayScreen {
                         ),
                 )
         });
-        div()
+        let list = div()
             .flex()
             .flex_col()
             .gap(px(2.))
@@ -750,8 +803,8 @@ impl EssayScreen {
                     .text_color(c(colors::ACCENT))
                     .child("More in Common Book")
                     .on_click(|_, window, cx| with_workspace(window, cx, |ws, window, cx| ws.open(Screen::Book, window, cx))),
-            )
-            .into_any_element()
+            );
+        Some(list.into_any_element())
     }
 
     fn render_sources(&self, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
@@ -1163,7 +1216,7 @@ impl Render for EssayScreen {
                     .tooltip(if self.side_open {
                         "Close the side panel"
                     } else {
-                        "Outline, notes, reading and discussion"
+                        "Outline, argument, notes, reading and discussion"
                     })
                     .small()
                     .ghost()
@@ -1176,6 +1229,7 @@ impl Render for EssayScreen {
         });
         let segs = [
             (Pane::Outline, "Outline"),
+            (Pane::Argument, "Argument"),
             (Pane::Related, "Notes"),
             (Pane::Sources, "Reading"),
             (Pane::Discuss, "Discuss"),
@@ -1184,7 +1238,9 @@ impl Render for EssayScreen {
             let on = p == self.pane;
             shell::pressable(div().id(label), Role::Tab, label)
                 .aria_selected(on)
-                .flex_1()
+                // As much room as its word needs: there are five of them.
+                .flex_auto()
+                .px(px(4.))
                 .h(px(24.))
                 .flex()
                 .items_center()
@@ -1207,14 +1263,18 @@ impl Render for EssayScreen {
         let side_shown = self.side_open && !alone;
         self.side_over = side_shown && !fits;
         let over = self.side_over;
-        let around = crate::around_text(if side_shown && !over { wide - SIDE } else { wide });
+        let page = if side_shown && !over { wide - SIDE } else { wide };
+        let around = crate::around_text(page);
         let side = side_shown.then(|| {
             let parts = || div().flex().flex_col().gap(px(14.));
             let pane = match self.pane {
                 Pane::Outline => parts().child(self.outline.clone()).child(self.cuttings.clone()).into_any_element(),
-                Pane::Related => {
-                    parts().child(self.aside.clone()).child(self.render_related(window, cx)).into_any_element()
-                }
+                Pane::Argument => self.argument.clone().into_any_element(),
+                Pane::Related => parts()
+                    .child(self.aside.clone())
+                    .children(self.render_related(window, cx))
+                    .children(self.render_earlier(cx))
+                    .into_any_element(),
                 Pane::Sources => self.render_sources(cx),
                 Pane::Discuss => self.render_discuss(cx),
             };
@@ -1246,20 +1306,28 @@ impl Render for EssayScreen {
                         .children(segs),
                 )
                 .child(pane);
+            let inside = cb_ui_kit::scrolls(inside);
+            let inside = if self.pane == Pane::Related { inside.tracked(&self.written.scroll) } else { inside };
             panel
                 .w(px(SIDE))
                 .h_full()
                 .bg(c(colors::RIGHT_PANEL))
                 .border_l_1()
                 .border_color(c(colors::BORDER))
-                .child(cb_ui_kit::scrolls(inside))
+                .child(inside)
         });
-        let top = px(match (alone, narrow) {
+        let above = match (alone, narrow) {
             (true, _) => 72.,
             (_, true) => 16.,
             _ => 40.,
-        });
+        };
+        let top = px(above);
+        // Remarks stand in what is free of the page beside the lines.
+        let sheet = (page - 2. * around).min(width);
+        let free = (page - sheet) / 2. + self.editor.read(cx).room_beside(sheet);
+        let beside = self.margin.update(cx, |m, cx| m.draw(page, free, above, alone, cx));
         let text = div()
+            .relative()
             // A click on what is seen of the text beside the panel goes back to it.
             .on_mouse_down(MouseButton::Left, cx.listener(|s, _, _, cx| s.uncover_text(cx)))
             // Beside the text too, where there is nothing but the page.
@@ -1271,7 +1339,9 @@ impl Render for EssayScreen {
             .px(px(around))
             .flex()
             .justify_center()
-            .child(div().w_full().max_w(px(width)).h_full().child(self.editor.clone()));
+            .child(div().w_full().max_w(px(width)).h_full().child(self.editor.clone()))
+            // After the text: they look for its lines.
+            .children(beside);
         let text = cb_ui_kit::around("essay-text", &self.editor.read(cx).scroll_handle(), text).free(top).shy(alone);
         div()
             .id("essay")
@@ -1284,6 +1354,9 @@ impl Render for EssayScreen {
             .on_action(cx.listener(|s, _: &RenameEssay, window, cx| s.rename(window, cx)))
             .on_action(cx.listener(|s, _: &crate::GoToChapter, window, cx| s.go_to_chapter(window, cx)))
             .on_action(cx.listener(|s, _: &PutAside, window, cx| s.put_aside(window, cx)))
+            .on_action(cx.listener(|s, _: &WriteRemark, window, cx| s.write_remark(window, cx)))
+            .on_action(cx.listener(|s, _: &WriteObjection, window, cx| s.write_objection(window, cx)))
+            .on_action(cx.listener(|s, _: &WrittenBefore, window, cx| s.written_before(window, cx)))
             .on_action(cx.listener(|s, _: &AddBibliography, window, cx| s.add_bibliography(window, cx)))
             .on_action(cx.listener(|s, _: &ExportToWord, window, cx| s.export_to_word(window, cx)))
             .on_action(cx.listener(|s, _: &ExportToPdf, window, cx| s.export_to_pdf(window, cx)))
@@ -1293,6 +1366,8 @@ impl Render for EssayScreen {
             .children((!alone).then(|| formatting_toolbar(&self.editor, wide, cx)))
             .children(banner)
             .children(self.asking_bar(cx))
+            .children(self.gaps_bar(cx))
+            .children(following_bar(&self.editor, cx))
             .child(
                 div()
                     .relative()

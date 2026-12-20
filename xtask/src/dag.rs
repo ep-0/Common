@@ -75,6 +75,7 @@ pub const ALLOWED_INTERNAL: &[(&str, &[&str])] = &[
     ),
     ("cb-docs", &["cb-types", "cb-text", "cb-settings"]),
     ("cb-spell", &[]),
+    ("cb-pdf", &[]),
     ("cb-api", &["cb-types", "cb-text"]),
     (
         "cb-core",
@@ -95,6 +96,7 @@ pub const ALLOWED_INTERNAL: &[(&str, &[&str])] = &[
             "cb-dialogue",
             "cb-docs",
             "cb-spell",
+            "cb-pdf",
             "cb-api",
         ],
     ),
@@ -136,6 +138,7 @@ pub const UI_ALLOWED_INTERNAL: &[&str] = &[
     "cb-types",
     "cb-text",
     "cb-spell",
+    "cb-pdf",
     "cb-ui-kit",
     "cb-richtext",
     "cb-ui-richtext",

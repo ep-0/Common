@@ -56,10 +56,35 @@ pub(crate) const MIGRATIONS: &[Migration] = &[
         sql: include_str!("../migrations/0006_lessons.sql"),
         post: None,
     },
+    Migration {
+        version: 7,
+        sql: include_str!("../migrations/0007_beside.sql"),
+        post: None,
+    },
+    Migration {
+        version: 8,
+        sql: include_str!("../migrations/0008_gathered.sql"),
+        post: None,
+    },
+    Migration {
+        version: 9,
+        sql: include_str!("../migrations/0009_paragraph_lines.sql"),
+        post: None,
+    },
+    Migration {
+        version: 10,
+        sql: include_str!("../migrations/0010_books.sql"),
+        post: None,
+    },
+    Migration {
+        version: 11,
+        sql: include_str!("../migrations/0011_no_paragraph_lines.sql"),
+        post: None,
+    },
 ];
 
 /// The newest schema version this build knows.
-pub(crate) const HEAD: u32 = 6;
+pub(crate) const HEAD: u32 = 11;
 
 /// Migration 3 post-step: Unicode comparison keys for documents and tags (merging rows that are the same document
 /// or the same tag), and resource dedupe keys that keep the case of URL paths.

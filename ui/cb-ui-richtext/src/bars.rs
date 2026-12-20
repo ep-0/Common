@@ -66,9 +66,10 @@ impl RichTextView {
             });
             return;
         }
-        if kind == BarKind::Link && self.read_only {
+        if kind == BarKind::Link && self.locked() {
             return;
         }
+        self.stop_following();
         // The words looked for before are offered again, selected, so typing replaces them.
         let initial = match kind {
             BarKind::Find => {
@@ -108,7 +109,7 @@ impl RichTextView {
     /// Opens the find bar with the row for replacing, and puts the keyboard where there is something to fill in.
     pub fn open_replace(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.open_bar(BarKind::Find, window, cx);
-        if self.read_only {
+        if self.locked() {
             return;
         }
         let found = !self.highlights.is_empty();
@@ -155,7 +156,7 @@ impl RichTextView {
 
     /// Replaces the match that is selected and goes to the next one.
     pub fn replace_current(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(with) = self.replacement(cx).filter(|_| !self.read_only) else { return };
+        let Some(with) = self.replacement(cx).filter(|_| !self.locked()) else { return };
         // The text may have been changed or the caret moved since.
         let Some(current) = self.bar.as_ref().and_then(|b| b.current).filter(|&c| self.is_selected(c)) else {
             return self.find_from_caret(window, cx);
@@ -168,7 +169,7 @@ impl RichTextView {
 
     /// Replaces every match. Ctrl+Z brings them all back at once.
     pub fn replace_all(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(with) = self.replacement(cx).filter(|_| !self.read_only) else { return };
+        let Some(with) = self.replacement(cx).filter(|_| !self.locked()) else { return };
         let n = self.editor.replace_all(&self.find_query(cx), self.find_options, &with, Instant::now());
         if n == 0 {
             return;
@@ -222,7 +223,7 @@ impl RichTextView {
 
     /// Sets (Some) or removes (None) the link on the selection or under the caret.
     pub fn set_link(&mut self, url: Option<&str>, window: &mut Window, cx: &mut Context<Self>) {
-        if self.read_only {
+        if self.locked() {
             return;
         }
         self.commit_composition();
@@ -328,7 +329,7 @@ impl RichTextView {
         };
         let row = || div().flex().flex_row().items_center().gap(u(4.));
         let mut first = row();
-        if kind == BarKind::Find && !self.read_only {
+        if kind == BarKind::Find && !self.locked() {
             let open = bar.with.is_some();
             let name = if open { "Hide replace" } else { "Replace (Ctrl+H)" };
             let icon = if open { IconName::ChevronDown } else { IconName::ChevronRight };

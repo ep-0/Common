@@ -639,6 +639,26 @@ impl CoreApi for CoreImpl {
         })
     }
 
+    fn written_before(&self, doc: Option<DocId>, passage: String) -> Pending<Vec<cb_types::EarlierPassage>> {
+        self.go(move |c| async move { crate::written::before(&c, doc, &passage).await })
+    }
+
+    fn gathered(&self, question: EntryId) -> Pending<Vec<EntrySummary>> {
+        self.go(move |c| async move { crate::gather::known(&c, question).await })
+    }
+
+    fn gather_for(&self, question: EntryId) -> Pending<Vec<EntrySummary>> {
+        self.go_while_wanted(move |c| async move { crate::gather::look(&c, question).await })
+    }
+
+    fn leave_out(&self, question: EntryId, entry: EntryId, out: bool) -> Pending<()> {
+        self.go(move |c| async move { crate::gather::leave_out(&c, question, entry, out).await })
+    }
+
+    fn put_to(&self, question: EntryId, entry: EntryId) -> Pending<()> {
+        self.go(move |c| async move { crate::gather::put_to(&c, question, entry).await })
+    }
+
     fn find_sources_for_text(&self, text: String) -> StreamHandle<Vec<RankedResource>> {
         let (tx, rx) = async_channel::unbounded();
         if self.0.stopped.load(Ordering::Acquire) {
@@ -1218,6 +1238,35 @@ impl CoreApi for CoreImpl {
         self.go(move |c| async move { c.store.docs().mark_cutting(id, false).await.ce("Could not bring it back") })
     }
 
+    fn beside(&self, doc: DocId) -> Pending<Vec<cb_types::Beside>> {
+        self.go(move |c| async move { c.store.docs().beside(doc).await.ce("Could not read the remarks") })
+    }
+
+    fn keep_beside(&self, it: cb_types::Beside) -> Pending<()> {
+        self.go(move |c| async move {
+            let doc = it.doc;
+            c.store.docs().keep_beside(it).await.ce("Could not keep it")?;
+            c.emit(CoreEvent::BesideChanged(doc));
+            Ok(())
+        })
+    }
+
+    fn delete_beside(&self, id: cb_types::BesideId) -> Pending<()> {
+        self.go(move |c| async move {
+            let doc = c.store.docs().mark_beside(id, true).await.ce("Could not delete it")?;
+            c.emit(CoreEvent::BesideChanged(doc));
+            Ok(())
+        })
+    }
+
+    fn restore_beside(&self, id: cb_types::BesideId) -> Pending<()> {
+        self.go(move |c| async move {
+            let doc = c.store.docs().mark_beside(id, false).await.ce("Could not bring it back")?;
+            c.emit(CoreEvent::BesideChanged(doc));
+            Ok(())
+        })
+    }
+
     fn spell_config(&self) -> Pending<SpellConfig> {
         self.go(|c| async move {
             Ok(SpellConfig {
@@ -1416,6 +1465,48 @@ impl CoreApi for CoreImpl {
         self.go_while_wanted(move |c| async move {
             dlg(c.dialogue.critique(passage, base_offset, focus, job).await)
         })
+    }
+
+    // ---- books ----
+
+    fn open_book(&self, path: PathBuf) -> Pending<cb_types::BookFile> {
+        self.go(move |c| async move { c.store.books().open(path).await.ce("Could not open the book") })
+    }
+
+    fn books(&self) -> Pending<Vec<cb_types::BookFile>> {
+        self.go(move |c| async move { c.store.books().all().await.ce("Could not read the books") })
+    }
+
+    fn book(&self, id: cb_types::BookId) -> Pending<cb_types::BookFile> {
+        self.go(move |c| async move { c.store.books().one(id).await.ce("Could not open the book") })
+    }
+
+    fn find_book(&self, id: cb_types::BookId, path: PathBuf) -> Pending<cb_types::BookFile> {
+        self.go(move |c| async move { c.store.books().found(id, path).await.ce("Could not open the book") })
+    }
+
+    fn name_book(&self, id: cb_types::BookId, title: Option<String>, author: Option<String>) -> Pending<()> {
+        self.go(move |c| async move { c.store.books().name(id, title, author).await.ce("Could not keep the title") })
+    }
+
+    fn leave_book(&self, id: cb_types::BookId, page: u32, place: f32, zoom: f32) -> Pending<()> {
+        self.go(move |c| async move { c.store.books().leave(id, page, place, zoom).await.ce("Could not keep the page") })
+    }
+
+    fn book_marks(&self, id: cb_types::BookId) -> Pending<Vec<cb_types::BookMark>> {
+        self.go(move |c| async move { c.store.books().marks(id).await.ce("Could not read the marks") })
+    }
+
+    fn keep_book_mark(&self, mark: cb_types::BookMark) -> Pending<()> {
+        self.go(move |c| async move { c.store.books().keep_mark(mark).await.ce("Could not keep the mark") })
+    }
+
+    fn delete_book_mark(&self, id: cb_types::BookMarkId) -> Pending<()> {
+        self.go(move |c| async move { c.store.books().delete_mark(id, true).await.ce("Could not remove the mark") })
+    }
+
+    fn restore_book_mark(&self, id: cb_types::BookMarkId) -> Pending<()> {
+        self.go(move |c| async move { c.store.books().delete_mark(id, false).await.ce("Could not bring it back") })
     }
 
     // ---- lessons ----

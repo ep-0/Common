@@ -33,15 +33,46 @@ use crate::rich::{self, escape_html, escape_markdown};
 #[must_use]
 pub fn html(md: &str, bib: &[BibItem], style: CiteStyle) -> String {
     let style = Rendered::for_output(style);
+    let md = &*with_numbered_premises(md);
     let own = has_bibliography(md);
     let rw = citations::rewrite(md, bib, style, !own);
-    let mut out = markdown_to_html(&rw.text);
+    let mut out = premises_set_apart(markdown_to_html(&rw.text));
     if own {
         out = with_own_bibliography(&out);
     } else if !rw.cited.is_empty() {
         out.push_str(&bibliography_html(&rw.cited, style));
     }
     out
+}
+
+/// Stands behind the number of a premise until it is laid out. No text has it: it is a letter for private use.
+pub(crate) const AFTER_NUMBER: char = '\u{E0F1}';
+
+/// `md` with the numbers of its premises, which [`AFTER_NUMBER`] follows, and of the references to them.
+fn with_numbered_premises(md: &str) -> Cow<'_, str> {
+    if !md.contains("(@") {
+        return Cow::Borrowed(md);
+    }
+    let md = md.replace(AFTER_NUMBER, "");
+    Cow::Owned(cb_text::premises::numbered(&md, AFTER_NUMBER.encode_utf8(&mut [0; 4])).into_owned())
+}
+
+/// The premises of a page with their numbers beside the text.
+fn premises_set_apart(page: String) -> String {
+    let mut out = String::with_capacity(page.len());
+    let mut rest = page.as_str();
+    while let Some(at) = rest.find(AFTER_NUMBER) {
+        let (before, after) = (&rest[..at], &rest[at + AFTER_NUMBER.len_utf8()..]);
+        match before.rsplit_once("<p>") {
+            Some((above, number)) if number.starts_with('(') => {
+                out.push_str(above);
+                out.push_str(&format!("<p class=\"premise\"><span class=\"number\">{number}</span>"));
+            }
+            _ => out.push_str(before),
+        }
+        rest = after.strip_prefix(' ').unwrap_or(after);
+    }
+    out + rest
 }
 
 /// The essay has a section called "Bibliography", which the editor makes.
@@ -118,6 +149,7 @@ fn is_first_line(body: &str, title: &str) -> bool {
 /// with hanging indents.
 pub fn docx(md: &str, bib: &[BibItem], style: CiteStyle) -> Result<Vec<u8>, ExportError> {
     let style = Rendered::for_output(style);
+    let md = &*with_numbered_premises(md);
     let rw = citations::rewrite(md, bib, style, false);
     let references = (!rw.cited.is_empty() && !has_bibliography(md)).then(|| docx_out::References {
         heading: style.heading(),
@@ -131,11 +163,12 @@ pub fn docx(md: &str, bib: &[BibItem], style: CiteStyle) -> Result<Vec<u8>, Expo
 
 /// `md` with citations rendered in `style` and the bibliography appended.
 ///
-/// Nothing else in the text changes. With `CiteStyle::Pandoc` the `[@key]` citations stay and the cited items are
+/// Premises and references to them have their numbers. Nothing else in the text changes. With `CiteStyle::Pandoc` the `[@key]` citations stay and the cited items are
 /// appended as a CSL YAML `references:` block, so `pandoc --citeproc` can render the file in any style. Without a
 /// resolvable citation the text is returned as it is.
 #[must_use]
 pub fn markdown_with_bib(md: &str, bib: &[BibItem], style: CiteStyle) -> String {
+    let md = &*cb_text::premises::numbered(md, "");
     match Rendered::of(style) {
         None => {
             let cited = citations::cited(md, bib);
@@ -243,6 +276,8 @@ h2 { font-size: 1.4em; margin: 1.6em 0 0.6em; }
 h3 { font-size: 1.15em; margin: 1.4em 0 0.5em; }
 h4, h5, h6 { font-size: 1em; margin: 1.2em 0 0.4em; }
 p { margin: 0 0 0.9em; orphans: 3; widows: 3; }
+p.premise { padding-left: 3em; }
+p.premise .number { display: inline-block; width: 3em; margin-left: -3em; }
 blockquote { margin: 1.2em 0 1.2em 1.5em; padding-left: 1em; border-left: 2px solid #888; break-inside: avoid; }
 pre, code { font-family: "Cascadia Mono", Consolas, "Courier New", monospace; font-size: 0.88em; }
 pre { white-space: pre-wrap; background: #f4f4f4; padding: 0.6em 0.8em; break-inside: avoid; }

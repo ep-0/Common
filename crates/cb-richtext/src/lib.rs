@@ -7,9 +7,11 @@
 //! paths expressible in Markdown after every structural edit (invariants I7-I9).
 
 pub mod edit;
+pub mod gaps;
 pub mod inline;
 pub mod markdown;
 pub mod notes;
+pub mod premises;
 
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
@@ -40,11 +42,13 @@ pub enum BlockKind {
     Raw,
     /// The text of a footnote, with its label. One paragraph at the top level; any other is Raw.
     Note(Arc<str>),
+    /// A paragraph with a number the text can refer to, with its label. At the top level only.
+    Premise(Arc<str>),
 }
 
 impl BlockKind {
     pub fn is_textual(&self) -> bool {
-        matches!(self, BlockKind::Paragraph | BlockKind::Title | BlockKind::Heading(_) | BlockKind::Note(_))
+        matches!(self, BlockKind::Paragraph | BlockKind::Title | BlockKind::Heading(_) | BlockKind::Note(_) | BlockKind::Premise(_))
     }
     pub fn is_note(&self) -> bool {
         matches!(self, BlockKind::Note(_))
@@ -365,7 +369,7 @@ impl Document {
         self.blocks
             .iter()
             .filter(|b| !matches!(b.kind, BlockKind::Raw | BlockKind::Code { .. }))
-            .map(|b| b.inline.text.unicode_words().count())
+            .map(|b| gaps::without(&b.inline.text).unicode_words().count())
             .sum()
     }
 
@@ -496,6 +500,9 @@ impl Document {
             if kind.is_note() {
                 out.clear();
             }
+            if kind.is_premise() && !out.is_empty() {
+                kind = BlockKind::Paragraph;
+            }
             // I9: `checked` only on a Paragraph directly inside its item.
             let last = out.len().saturating_sub(1);
             for (d, c) in out.iter_mut().enumerate() {
@@ -588,7 +595,7 @@ impl Document {
                     b.inline.runs.iter().all(|r| r.style == Style::plain()),
                     "I3: Raw text is plain source"
                 ),
-                BlockKind::Note(_) => assert!(b.path.is_empty(), "a note is in no list and no quote"),
+                BlockKind::Note(_) | BlockKind::Premise(_) => assert!(b.path.is_empty(), "in no list and no quote"),
                 BlockKind::Title | BlockKind::Heading(_) => {
                     assert!(!b.inline.text.contains('\n'), "I4: no hard breaks in headings")
                 }

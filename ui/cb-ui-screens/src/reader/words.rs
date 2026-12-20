@@ -1,0 +1,417 @@
+//! The words one selects in a book, and what becomes of them: a quotation in the essay with the page in a footnote, a
+//! mark that stays in the book, a note in the Common Book, a dialogue.
+
+use std::ops::Range;
+
+use cb_types::{
+    BookFile, BookMark, BookMarkId, Capture, EntryId, EntryKind, EntryOrigin, NoteSource, Provenance, Seed, Timestamp,
+};
+use cb_ui_kit::shell;
+use cb_ui_kit::theme::{c, colors, px};
+use gpui_kit::component::Sizable as _;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::{
+    AnyElement, ClipboardItem, Context, InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, ParentElement as _, Pixels, Point, Role, StatefulInteractiveElement as _, Styled as _, Window, div,
+};
+
+use super::{ReaderScreen, Spot};
+use crate::essay::{last_essay, start_and_open};
+use crate::set_status;
+
+/// A quotation with fewer words goes into the sentence, a longer one gets a paragraph of its own.
+const SHORT: usize = 40;
+/// About how wide the bar under the words is.
+const BAR: f32 = 330.;
+
+/// Words of the book, and where they are.
+pub(super) struct Passage {
+    words: String,
+    /// The first and the last page, as printed.
+    from: String,
+    to: String,
+    /// What of each page.
+    parts: Vec<(usize, Range<usize>)>,
+}
+
+/// "Aristotle, *Metaphysics*, p. 214."
+fn source_of(book: &BookFile, from: &str, to: &str) -> String {
+    let author = book.author.as_deref().map(|a| format!("{}, ", escaped(a))).unwrap_or_default();
+    format!("{author}*{}*, {}.", escaped(&book.name()), pages(from, to))
+}
+
+fn pages(from: &str, to: &str) -> String {
+    if from == to { format!("p. {from}") } else { format!("pp. {from}\u{2013}{to}") }
+}
+
+/// Plain words in Markdown: nothing in them makes them bold, a link or a heading.
+fn escaped(words: &str) -> String {
+    let mut out = String::with_capacity(words.len() + 8);
+    for ch in words.chars() {
+        if matches!(ch, '\\' | '`' | '*' | '_' | '[' | ']' | '<' | '>' | '|' | '~' | '$') {
+            out.push('\\');
+        }
+        out.push(ch);
+    }
+    out
+}
+
+/// A line that begins like a list or a heading stays a line of text.
+fn guarded(line: &str) -> String {
+    let line = escaped(line.trim());
+    if line.starts_with(['-', '+', '#', '=']) {
+        return format!("\\{line}");
+    }
+    let digits = line.bytes().take_while(u8::is_ascii_digit).count();
+    match line.as_bytes().get(digits) {
+        Some(b'.' | b')') if digits > 0 => format!("{}\\{}", &line[..digits], &line[digits..]),
+        _ => line,
+    }
+}
+
+/// The words as a quotation with a footnote that says where they are from.
+fn quotation(words: &str, source: &str) -> String {
+    let words = words.trim();
+    let short = words.split_whitespace().count() < SHORT && !words.contains('\n');
+    let quoted = if short {
+        format!("\u{201c}{}\u{201d}", escaped(words))
+    } else {
+        words.lines().map(|l| format!("> {}", guarded(l)).trim_end().to_owned()).collect::<Vec<_>>().join("\n")
+    };
+    format!("{quoted}[^1]\n\n[^1]: {source}")
+}
+
+impl ReaderScreen {
+    /// The page at a point of the window, and the point on that page as it is printed.
+    fn on_paper(&self, at: Point<Pixels>) -> Option<(usize, f32, f32)> {
+        if self.laid.tops.is_empty() {
+            return None;
+        }
+        let at = at - self.scroll.bounds().origin - self.scroll.offset();
+        let (x, y) = (f32::from(at.x), f32::from(at.y));
+        let page = self.laid.page_at(y);
+        Some((page, (x - self.laid.left(page)) / self.laid.k, (y - self.laid.tops[page]) / self.laid.k))
+    }
+
+    fn spot(&mut self, at: Point<Pixels>) -> Option<Spot> {
+        let (page, x, y) = self.on_paper(at)?;
+        Some((page, self.text_of(page).at(x, y)?))
+    }
+
+    pub(super) fn mouse_down(&mut self, e: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(&self.focus, cx);
+        (self.chosen, self.removed) = (None, None);
+        let spot = self.spot(e.position);
+        self.selected = match (spot, self.selected) {
+            (Some((page, at)), _) if e.click_count > 1 => {
+                let word = self.text_of(page).word_at(at);
+                Some(((page, word.start), (page, word.end)))
+            }
+            (Some(spot), Some((from, _))) if e.modifiers.shift => Some((from, spot)),
+            (spot, _) => spot.map(|spot| (spot, spot)),
+        };
+        if spot.is_none() && e.click_count > 1 {
+            self.say_picture(e.position, window, cx);
+        }
+        self.selecting = true;
+        cx.notify();
+    }
+
+    pub(super) fn mouse_moved(&mut self, e: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.selecting {
+            return;
+        }
+        // The button was let go where nobody heard of it.
+        if e.pressed_button != Some(MouseButton::Left) {
+            self.selecting = false;
+            return cx.notify();
+        }
+        match (self.spot(e.position), self.selected) {
+            (Some(spot), Some((from, to))) if spot != to => {
+                self.selected = Some((from, spot));
+                cx.notify();
+            }
+            (None, None) => self.say_picture(e.position, window, cx),
+            _ => {}
+        }
+    }
+
+    pub(super) fn mouse_up(&mut self, e: &MouseUpEvent, cx: &mut Context<Self>) {
+        if !std::mem::take(&mut self.selecting) {
+            return;
+        }
+        if self.selected.is_none_or(|(from, to)| from == to) {
+            self.selected = None;
+            self.chosen = self.mark_at(e.position);
+        }
+        cx.notify();
+    }
+
+    /// Says once why nothing can be selected, on a page that has no text.
+    fn say_picture(&mut self, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((page, ..)) = self.on_paper(at) else { return };
+        if !self.said_picture && self.text_of(page).chars.is_empty() {
+            self.said_picture = true;
+            set_status(window, cx, "This page is a picture; its words can't be selected.");
+        }
+    }
+
+    fn mark_at(&mut self, at: Point<Pixels>) -> Option<BookMarkId> {
+        let (page, x, y) = self.on_paper(at)?;
+        let text = self.text_of(page);
+        let on = |m: &&BookMark| {
+            let boxes = text.boxes(m.start as usize..m.end as usize);
+            m.page as usize == page && boxes.iter().any(|b| b[0] <= x && x <= b[2] && b[1] - 1. <= y && y <= b[3] + 1.)
+        };
+        self.marks.iter().rev().find(on).map(|m| m.id)
+    }
+
+    /// A mark was clicked, or the keyboard pressed it.
+    pub(super) fn choose(&mut self, id: BookMarkId, cx: &mut Context<Self>) {
+        if self.selected.is_none_or(|(from, to)| from == to) {
+            (self.selected, self.chosen, self.removed) = (None, Some(id), None);
+            cx.notify();
+        }
+    }
+
+    /// What is selected on a page.
+    pub(super) fn selected_on(&self, page: usize) -> Option<Range<usize>> {
+        let (a, b) = self.selected?;
+        let (from, to) = (a.min(b), a.max(b));
+        if from == to || page < from.0 || page > to.0 {
+            return None;
+        }
+        let start = if page == from.0 { from.1 } else { 0 };
+        Some(start..if page == to.0 { to.1 } else { self.texts.get(&page)?.text.len() })
+    }
+
+    /// The words that are selected, or those of the mark that was clicked.
+    fn passage(&mut self) -> Option<Passage> {
+        if let Some(m) = self.marks.iter().find(|m| self.chosen == Some(m.id)) {
+            let parts = vec![(m.page as usize, m.start as usize..m.end as usize)];
+            return Some(Passage { words: m.words.clone(), from: m.label.clone(), to: m.label.clone(), parts });
+        }
+        let (a, b) = self.selected?;
+        let on: Range<usize> = a.0.min(b.0)..a.0.max(b.0) + 1;
+        for page in on.clone() {
+            self.text_of(page);
+        }
+        let there = on.filter_map(|page| Some((page, self.selected_on(page)?)));
+        let parts: Vec<_> = there.filter(|(page, range)| !self.words_on(*page, range.clone()).is_empty()).collect();
+        let words = parts.iter().map(|(page, range)| self.words_on(*page, range.clone())).collect::<Vec<_>>().join(" ");
+        let (from, to) = (self.label(parts.first()?.0), self.label(parts.last()?.0));
+        Some(Passage { words, from, to, parts })
+    }
+
+    fn words_on(&self, page: usize, range: Range<usize>) -> String {
+        self.texts.get(&page).map(|t| t.quote(range).trim().to_owned()).unwrap_or_default()
+    }
+
+    /// Puts the words in the essay used last, at its caret, and marks them in the book.
+    pub fn quote_in_essay(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(passage), Some(row)) = (self.passage(), self.row.as_ref()) else { return };
+        let Some(essay) = last_essay(cx) else { return set_status(window, cx, "Open an essay first") };
+        let text = quotation(&passage.words, &source_of(row, &passage.from, &passage.to));
+        let title = essay.read(cx).title();
+        essay.update(cx, |e, cx| {
+            e.uncover_text(cx);
+            e.editor.update(cx, |v, cx| v.insert_at_caret(&text, window, cx));
+        });
+        self.mark(&passage, window, cx);
+        self.selected = None;
+        set_status(window, cx, format!("Quoted in {title}"));
+        cx.notify();
+    }
+
+    pub fn mark_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.selected.is_none() {
+            return;
+        }
+        if let Some(passage) = self.passage() {
+            self.mark(&passage, window, cx);
+        }
+        self.selected = None;
+        cx.notify();
+    }
+
+    /// Marks the words in the book, on each of their pages, unless they are marked already.
+    fn mark(&mut self, passage: &Passage, window: &mut Window, cx: &mut Context<Self>) {
+        for (page, range) in &passage.parts {
+            let (on, start, end) = (*page as u32, range.start as u32, range.end as u32);
+            if self.marks.iter().any(|m| m.page == on && m.start <= start && end <= m.end) {
+                continue;
+            }
+            let mark = BookMark {
+                id: BookMarkId::new(),
+                book: self.id,
+                page: on,
+                start,
+                end,
+                words: self.words_on(*page, range.clone()),
+                label: self.label(*page),
+                created_at: Timestamp::now(),
+            };
+            let kept = cb_ui_kit::core(cx).keep_book_mark(mark.clone());
+            self.keep(kept, "Couldn't keep the mark", window, cx);
+            self.marks.push(mark);
+        }
+    }
+
+    /// Takes away the mark that was clicked. "Undo" stands in its place until something else is clicked.
+    pub fn remove_mark(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(ix) = self.marks.iter().position(|m| self.chosen == Some(m.id)) else { return };
+        let mark = self.marks.remove(ix);
+        let gone = cb_ui_kit::core(cx).delete_book_mark(mark.id);
+        self.keep(gone, "Couldn't remove the mark", window, cx);
+        (self.chosen, self.removed) = (None, Some(mark));
+        window.focus(&self.focus, cx);
+        cx.notify();
+    }
+
+    pub fn undo_remove(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(mark) = self.removed.take() else { return };
+        let back = cb_ui_kit::core(cx).restore_book_mark(mark.id);
+        self.keep(back, "Couldn't bring the mark back", window, cx);
+        self.marks.push(mark);
+        window.focus(&self.focus, cx);
+        cx.notify();
+    }
+
+    pub fn copy_words(&mut self, cx: &mut Context<Self>) {
+        if let Some(passage) = self.passage() {
+            cx.write_to_clipboard(ClipboardItem::new_string(passage.words));
+        }
+    }
+
+    /// Begins a dialogue about the words.
+    fn discuss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(p), Some(row)) = (self.passage(), self.row.as_ref()) else { return };
+        let author = row.author.as_deref().map(|a| format!("{a}, ")).unwrap_or_default();
+        let text = format!("\u{201c}{}\u{201d}\n\n{author}{}, {}", p.words, row.name(), pages(&p.from, &p.to));
+        start_and_open(Seed::Text(text), None, |_, _| {}, window, cx);
+    }
+
+    /// Keeps the words as a quotation in the Common Book, with where they are from.
+    fn keep_as_note(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(p), Some(row)) = (self.passage(), self.row.as_ref()) else { return };
+        let source = NoteSource { author: row.author.clone(), work: row.name(), year: None };
+        let kept = cb_ui_kit::core(cx).capture(Capture {
+            id: EntryId::new(),
+            text: p.words,
+            origin: EntryOrigin::QuickCapture,
+            kind_hint: Some((EntryKind::Quote, Provenance::User)),
+            author: source.author.clone(),
+            work: Some(source.work.clone()),
+            locator: Some(pages(&p.from, &p.to)),
+            user_source: Some(format!("{}, {}", source.line(), pages(&p.from, &p.to))),
+            tags: Vec::new(),
+            private: false,
+            enrich: true,
+            context: None,
+        });
+        cx.spawn_in(window, async move |_, cx| {
+            let said = match kept.await {
+                Ok(_) => "Kept in the Common Book".to_owned(),
+                Err(e) => format!("Couldn't keep it: {}", e.title),
+            };
+            cx.update(|window, cx| set_status(window, cx, said)).ok();
+        })
+        .detach();
+        self.chosen = None;
+        cx.notify();
+    }
+
+    /// Where the bar stands: under the end of the words, from the top left of all the pages.
+    fn bar_at(&mut self) -> Option<(f32, f32)> {
+        let shown = self.marks.iter().find(|m| self.chosen == Some(m.id)).or(self.removed.as_ref());
+        let (page, range) = match shown {
+            Some(m) => (m.page as usize, m.start as usize..m.end as usize),
+            None => {
+                let (a, b) = self.selected.filter(|(a, b)| a != b && !self.selecting)?;
+                let to = a.max(b).0;
+                self.text_of(to);
+                let page = (a.min(b).0..=to).rev().find(|p| self.selected_on(*p).is_some_and(|r| !r.is_empty()))?;
+                (page, self.selected_on(page)?)
+            }
+        };
+        let [_, _, x, y] = *self.text_of(page).boxes(range).last()?;
+        let (x, y) = (self.laid.left(page) + x * self.laid.k, self.laid.tops[page] + y * self.laid.k);
+        // It stays in sight when the page is wider than the window.
+        let from = -f32::from(self.scroll.offset().x) + 8.;
+        let bar = BAR * cb_ui_kit::theme::scale();
+        Some(((x - bar / 2.).min(from + self.laid.room - bar - 24.).max(from), y + 6.))
+    }
+
+    pub(super) fn render_words_bar(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let (x, y) = self.bar_at()?;
+        let button = |id: &'static str, label: &'static str| Button::new(id).label(label).small().ghost();
+        let quote = || {
+            Button::new("quote-in-essay").label("Quote in essay").small().primary().on_click(cx.listener(
+                |this: &mut Self, _, window, cx| this.quote_in_essay(window, cx),
+            ))
+        };
+        let row = div().flex().flex_row().items_center().gap(px(2.));
+        let row = if self.removed.is_some() {
+            row.child(shell::muted("Removed").px(px(8.)))
+                .child(button("undo-mark", "Undo").on_click(cx.listener(|this, _, window, cx| this.undo_remove(window, cx))))
+        } else if self.chosen.is_some() {
+            row.child(quote())
+                .child(button("keep-mark", "Keep in Common Book").on_click(cx.listener(|this, _, window, cx| this.keep_as_note(window, cx))))
+                .child(button("remove-mark", "Remove").on_click(cx.listener(|this, _, window, cx| this.remove_mark(window, cx))))
+        } else {
+            row.child(quote())
+                .child(button("mark-words", "Mark").on_click(cx.listener(|this, _, window, cx| this.mark_selected(window, cx))))
+                .child(button("copy-words", "Copy").on_click(cx.listener(|this, _, _, cx| this.copy_words(cx))))
+                .child(button("discuss-words", "Discuss").on_click(cx.listener(|this, _, window, cx| this.discuss(window, cx))))
+        };
+        let bar = div()
+            .id("words-bar")
+            .role(Role::Toolbar)
+            .aria_label("What to do with the words")
+            .absolute()
+            .left(gpui_kit::px(x))
+            .top(gpui_kit::px(y))
+            .p(px(4.))
+            .rounded(px(8.))
+            .border_1()
+            .border_color(c(colors::BORDER_STRONG))
+            .bg(c(colors::POPOVER))
+            .shadow_md()
+            .cursor_default()
+            .block_mouse_except_scroll()
+            .child(row);
+        Some(bar.into_any_element())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn short_words_go_into_the_sentence_and_long_ones_stand_alone() {
+        let source = "Aristotle, *Metaphysics*, p. 214.";
+        let short = quotation("All men by nature [desire] to know.", source);
+        assert_eq!(short, "“All men by nature \\[desire\\] to know.”[^1]\n\n[^1]: Aristotle, *Metaphysics*, p. 214.");
+        let long = quotation(&format!("1. {}", "to know ".repeat(20)), source);
+        assert!(long.starts_with("> 1\\. to know to know"), "{long}");
+        assert!(long.contains("to know[^1]\n\n[^1]: Aristotle"), "{long}");
+    }
+
+    #[test]
+    fn a_source_says_what_is_known() {
+        let mut book = BookFile {
+            id: cb_types::BookId::new(),
+            path: "C:\\Books\\scan_12.pdf".into(),
+            title: Some("Metaphysics".into()),
+            author: Some("Aristotle".into()),
+            page: 0,
+            place: 0.,
+            zoom: 0.,
+            opened_at: Timestamp::now(),
+        };
+        assert_eq!(source_of(&book, "214", "215"), "Aristotle, *Metaphysics*, pp. 214–215.");
+        (book.title, book.author) = (None, None);
+        assert_eq!(source_of(&book, "xii", "xii"), "*scan\\_12*, p. xii.");
+    }
+}
