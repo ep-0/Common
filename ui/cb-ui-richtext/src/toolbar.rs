@@ -233,6 +233,8 @@ impl RichTextView {
     pub fn show_document(&mut self, doc: cb_richtext::Document, cx: &mut Context<Self>) {
         let top = self.shared.borrow().scroll.map(|s| (s.block, self.editor.doc.blocks.iter().position(|b| b.id == s.block)));
         let old = std::mem::replace(&mut self.editor.doc, doc);
+        // Its version does not change with a document put in whole: what a screen reader is given is made again.
+        self.spoken = None;
         {
             let mut sh = self.shared.borrow_mut();
             sh.numbers.forget();
