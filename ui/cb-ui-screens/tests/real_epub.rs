@@ -11,7 +11,7 @@ use cb_richtext::{Position, Selection};
 use cb_types::TabState;
 use cb_ui_kit::Screen;
 use cb_ui_screens::ReaderScreen;
-use common::{H, essay_with_text, futures_block, open, open_on};
+use common::{H, essay_with_text, futures_block, open_on};
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AppContext as _, Entity};
 
@@ -52,6 +52,13 @@ fn mem() -> String {
 #[cfg(not(windows))]
 fn mem() -> String {
     "not measured".into()
+}
+
+/// A window on FakeCore without its scripted question. The question comes 2 s after FakeCore starts, from FakeCore's
+/// own thread, and the test's scheduler then writes down where it came from with the names of the test's code: that
+/// reads in some 600 MB, which a trial on a long book would take for the book's.
+fn quiet(first: Screen) -> H {
+    common::open_with(first, |script| script.questions.clear())
 }
 
 fn path() -> String {
@@ -151,7 +158,7 @@ fn quote(h: &mut H, editor: &Entity<cb_ui_richtext::RichTextView>, words: &str) 
 #[ignore]
 fn real_book_in_the_reader() {
     eprintln!("MEM at start: {}", mem());
-    let mut h = open(Screen::Essay { doc: None });
+    let mut h = quiet(Screen::Essay { doc: None });
     let (_, editor) = essay_with_text(&mut h);
     eprintln!("MEM before the book: {}", mem());
 
@@ -392,14 +399,14 @@ fn real_book_in_the_reader() {
 #[test]
 #[ignore]
 fn real_book_idle() {
-    let mut h = open(Screen::Essay { doc: None });
+    let mut h = quiet(Screen::Essay { doc: None });
     let _ = essay_with_text(&mut h);
     for i in 0..8 {
         std::thread::sleep(Duration::from_millis(100));
         let (p, f) = split_render(&mut h);
         eprintln!("ESSAY ALONE {i}: parked {p:?} frame {f:?}; {}", mem());
     }
-    let mut h = open(Screen::Book);
+    let mut h = quiet(Screen::Book);
     let ws = h.ws.clone();
     let before = h.cx.update(|cx| ws.read(cx).tabs.len());
     let which = match std::env::var("CB_SMALL") {
@@ -445,7 +452,7 @@ fn real_book_idle() {
 #[test]
 #[ignore]
 fn real_book_big_selection() {
-    let mut h = open(Screen::Essay { doc: None });
+    let mut h = quiet(Screen::Essay { doc: None });
     let (_, editor) = essay_with_text(&mut h);
     let ws = h.ws.clone();
     let before = h.cx.update(|cx| ws.read(cx).tabs.len());
@@ -495,11 +502,13 @@ fn real_book_big_selection() {
 }
 
 /// Where the memory goes when the book is opened: the memory after each task that changed it much, one task at a time,
-/// and after the parts the reader is made of, done alone.
+/// and after the parts the reader is made of, done alone. (With FakeCore's scripted question, 2 s after it starts, the
+/// test's scheduler wrote down where the question came from, with the names of the test's code read in: some 600 MB,
+/// which looked like the book's. `quiet` leaves the question out.)
 #[test]
 #[ignore]
 fn real_book_memory() {
-    let mut h = open(Screen::Book);
+    let mut h = quiet(Screen::Book);
     eprintln!("MEM at start: {}", mem());
     let t = Instant::now();
     let book = cb_epub::open(std::path::Path::new(&path())).expect("the book");
@@ -522,12 +531,11 @@ fn real_book_memory() {
     h.with(&ws, |ws, window, cx| ws.read_pdf(PathBuf::from(path()), window, cx));
     let mut reader: Option<Entity<ReaderScreen>> = None;
     let mut shown = false;
-    let state = |h: &mut H, reader: &Option<Entity<ReaderScreen>>| {
-        let Some(r) = reader else { return "no tab".to_owned() };
-        h.cx.update(|cx| format!("text {}", r.read(cx).epub_is_open()))
-    };
     let mut last = mem_mb();
     for round in 0..80 {
+        if round % 10 == 0 {
+            eprintln!("ROUND {round} at {:?}: {}", opened.elapsed(), mem());
+        }
         loop {
             let step = Instant::now();
             if !h.cx.executor().tick() {
@@ -539,7 +547,7 @@ fn real_book_memory() {
             }
             let now = mem_mb();
             if now.abs_diff(last) > 8 || took > Duration::from_millis(50) {
-                eprintln!("TASK at {:?} (round {round}) took {took:?}: {} MB -> {} MB; {}", opened.elapsed(), last, now, state(&mut h, &reader));
+                eprintln!("TASK at {:?} (round {round}) took {took:?}: {last} MB -> {now} MB", opened.elapsed());
             }
             last = now;
         }
@@ -552,18 +560,94 @@ fn real_book_memory() {
             h.render();
             let now = mem_mb();
             if now.abs_diff(last) > 8 {
-                eprintln!("FRAME at {:?} (round {round}) took {:?}: {} MB -> {} MB", opened.elapsed(), t.elapsed(), last, now);
+                eprintln!("FRAME at {:?} (round {round}) took {:?}: {last} MB -> {now} MB", opened.elapsed(), t.elapsed());
             }
             last = now;
         }
-        h.cx.executor().advance_clock(Duration::from_millis(100));
+        // The clock moved on runs what was waiting for it: in steps small enough to tell what it was.
+        for _ in 0..10 {
+            let t = Instant::now();
+            h.cx.executor().advance_clock(Duration::from_millis(10));
+            let now = mem_mb();
+            if now.abs_diff(last) > 8 || t.elapsed() > Duration::from_millis(50) {
+                eprintln!("CLOCK at {:?} (round {round}) took {:?}: {last} MB -> {now} MB", opened.elapsed(), t.elapsed());
+            }
+            last = now;
+        }
         std::thread::sleep(Duration::from_millis(1));
     }
     eprintln!("MEM at the end: {}", mem());
 }
 
-/// The working set in MB.
+/// The working set in MB (0 where it is not measured).
 fn mem_mb() -> usize {
     let m = mem();
     m.strip_prefix("ws ").and_then(|s| s.split(' ').next()).and_then(|s| s.parse().ok()).unwrap_or_default()
+}
+
+/// Find in a long book, from a place far into it: the first letters typed have thousands of places before the
+/// reader's, and Find stays where one reads, and goes back from there.
+#[test]
+#[ignore]
+fn real_book_find() {
+    let mut h = quiet(Screen::Book);
+    let ws = h.ws.clone();
+    let before = h.cx.update(|cx| ws.read(cx).tabs.len());
+    h.with(&ws, |ws, window, cx| ws.read_pdf(PathBuf::from(path()), window, cx));
+    settle_timed(&mut h, "the book's tab", |cx| ws.read(cx).tabs.len() > before);
+    let reader = h.active::<ReaderScreen>();
+    let r = reader.clone();
+    settle_timed(&mut h, "the text", |cx| r.read(cx).epub_is_open());
+    h.render();
+    let view = h.cx.update(|cx| reader.read(cx).epub_text()).expect("the text");
+    let laws = h.cx.update(|cx| reader.read(cx).epub_contents()).iter().position(|c| c == "Laws").expect("Laws");
+    h.with(&reader, |r, window, cx| r.go_to_part(laws, window, cx));
+    h.render();
+    let chapter = h.cx.update(|cx| reader.read(cx).epub_chapter(cx)).expect("a chapter");
+    // The chosen place: its paragraph, where it begins in it, and its words.
+    let chosen = |h: &mut H| {
+        h.cx.update(|cx| {
+            let v = view.read(cx);
+            let s = v.editor.selection();
+            let ix = v.editor.doc.blocks.iter().position(|b| b.id == s.anchor.block).expect("a paragraph");
+            (ix, s.anchor.offset.min(s.head.offset), v.editor.selected_text())
+        })
+    };
+    h.press("ctrl-f");
+    for typed in ["s", "th"] {
+        h.press("ctrl-a");
+        common::type_text(&mut h, typed);
+        let v = view.clone();
+        let (took, _) = settle_timed(&mut h, "found", |cx| {
+            !v.read(cx).highlights.is_empty() && v.read(cx).editor.selected_text().eq_ignore_ascii_case(typed)
+        });
+        let (ix, at, words) = chosen(&mut h);
+        let lit = h.cx.update(|cx| view.read(cx).highlights.len());
+        let now = h.cx.update(|cx| reader.read(cx).epub_chapter(cx));
+        eprintln!("FIND {typed:?} after {took:?}: {lit} lit, chose {words:?} at {at} of paragraph {ix}; the window at chapter {now:?} (was {chapter})");
+        assert!(now >= Some(chapter), "Find stays where one reads");
+    }
+    // Back from the first place found: the one before it, looked for again.
+    let first = chosen(&mut h);
+    h.press("shift-enter");
+    let v = view.clone();
+    let was = (first.0, first.1);
+    let (took, _) = settle_timed(&mut h, "the place before", |cx| {
+        let v = v.read(cx);
+        let s = v.editor.selection();
+        v.editor.doc.blocks.iter().position(|b| b.id == s.anchor.block).is_some_and(|ix| (ix, s.anchor.offset.min(s.head.offset)) != was)
+    });
+    let back = chosen(&mut h);
+    eprintln!("BACK after {took:?} from {first:?} to {back:?}; window at chapter {:?}", h.cx.update(|cx| reader.read(cx).epub_chapter(cx)));
+    assert!((back.0, back.1) < (first.0, first.1), "the one before");
+    assert!(back.0 + 50 > first.0, "just before, not far back");
+    // Where one reads is kept, not the beginning of the book.
+    for _ in 0..30 {
+        h.cx.executor().advance_clock(Duration::from_millis(100));
+        h.cx.run_until_parked();
+    }
+    let id = h.cx.update(|cx| reader.read(cx).id);
+    let row = futures_block(h.core.book(id));
+    eprintln!("KEPT chapter {} place {}", row.page, row.place);
+    assert!(row.page as usize + 1 >= chapter, "kept near where one reads");
 }
