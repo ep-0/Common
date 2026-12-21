@@ -210,6 +210,41 @@ fn finding_waits_for_the_typing_and_keeps_to_the_last_words() {
 }
 
 #[test]
+fn letters_typed_before_the_words_found_keep_to_the_place_shown() {
+    let mut h = open(Screen::Book);
+    let reader = book(&mut h, &shelf("republic"));
+    let view = h.cx.update(|cx| reader.read(cx).epub_text()).expect("the text");
+    // What is selected, with the paragraph it is in and where in it.
+    let chosen = |h: &mut H| {
+        h.cx.update(|cx| {
+            let v = view.read(cx);
+            let head = v.editor.selection().head;
+            let paragraph = v.editor.doc.block(head.block).expect("a paragraph").inline.text.to_string();
+            (v.editor.selected_text(), paragraph, head.offset)
+        })
+    };
+    h.press("ctrl-f");
+    type_text(&mut h, "fire");
+    h.settle("a fire found", |cx| view.read(cx).editor.selected_text() == "fire");
+    let (_, paragraph, first) = chosen(&mut h);
+    assert!(paragraph.contains("blazing"), "{paragraph}");
+    // The next: "between the fire and", in the same paragraph.
+    h.press("enter");
+    h.render();
+    let (_, paragraph, next) = chosen(&mut h);
+    assert!(paragraph.contains("blazing") && next > first, "{paragraph}");
+    let shown = paragraph.find("the fire and").expect("the words") + "the fire".len();
+    assert_eq!(next, shown);
+    // "the " typed in front: the same place, not the next "the fire" on.
+    h.press("home");
+    type_text(&mut h, "the ");
+    h.settle("the fire found", |cx| view.read(cx).editor.selected_text() == "the fire");
+    let (_, paragraph, at) = chosen(&mut h);
+    assert!(paragraph.contains("blazing"), "it went on to: {paragraph}");
+    assert_eq!(at, shown);
+}
+
+#[test]
 fn words_are_marked_from_the_bar_and_found_again_when_the_book_changed() {
     let mut h = open(Screen::Book);
     let path = shelf("republic");

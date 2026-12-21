@@ -721,13 +721,23 @@ impl ReaderScreen {
     /// count.
     fn search_epub(&mut self, cx: &mut Context<Self>) {
         let Some(e) = &mut self.epub else { return };
-        // The first one from where one is on is shown: from the one shown now, as more letters are typed, else from
-        // the top of the window. Never from the beginning of the book, however many places there are before.
-        let shown = e.finding.as_ref().and_then(|f| f.hits.get(f.at?)).and_then(|hit| e.place_in_folded(hit));
+        let Some(wanted) = e.finding.as_ref().map(|f| f.input.read(cx).value().trim().to_owned()) else { return };
+        // The first one from where one is on is shown: from the one shown now while it is still in the window, as
+        // letters are typed, else from the top of the window. Never from the beginning of the book, however many places
+        // there are before. Letters typed before the words found, or in place of them, may begin a little before them:
+        // so from as far back as the words now wanted could reach and still take them in, within their paragraph.
+        let in_window = |id: &BlockId| e.view.read(cx).shared.borrow().visible.iter().any(|v| v.id == *id);
+        let shown = e.finding.as_ref().and_then(|f| f.hits.get(f.at?)).filter(|(id, _)| in_window(id));
+        let shown = shown.and_then(|hit| Some((e.place_in_folded(hit)?, hit.1.start)));
         let top = e.begins.get(e.top(cx) as usize).copied().unwrap_or_default();
-        let from = shown.map_or(top, |r| r.start);
+        let from = shown.map_or(top, |(r, in_paragraph)| {
+            let mut from = r.end.saturating_sub(wanted.len()).max(r.start - in_paragraph).min(r.start);
+            while !e.folded.is_char_boundary(from) {
+                from -= 1;
+            }
+            from
+        });
         let Some(f) = &mut e.finding else { return };
-        let wanted = f.input.read(cx).value().trim().to_owned();
         // What was being looked for before is not wanted any more.
         f.looking = None;
         if wanted.is_empty() {
