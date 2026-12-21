@@ -40,8 +40,14 @@ impl PageText {
     }
 }
 
-/// Parts of one line further apart than this, in heights of the line, stand in two columns.
+/// Parts of one line are never further apart than this, in heights of the line.
 const WIDEST_GAP: f32 = 1.2;
+/// The widest space between two words of a line, in heights of the line: a gap between two columns is wider.
+const WORD_GAP: f32 = 0.7;
+/// Two parts of one line are together no wider than a whole line of the page and this much, in heights of a line.
+const SLACK: f32 = 1.5;
+/// A part this many times as tall as the page's usual line is a large initial reaching down beside several lines.
+const TALL: f32 = 1.8;
 /// Lines with this many letters or more give the edges of the column of text, and a page needs this many of them.
 const LONG: usize = 25;
 const ENOUGH: usize = 8;
@@ -72,10 +78,11 @@ fn letters(words: &[GivenWord]) -> usize {
 
 /// The lines in the order they are read. Windows gives the lines of a picture by the regions it finds in it, not from
 /// the top down: a line may come as two halves far apart in the list, and a footnote before the end of the text above
-/// it. Parts of one line (at one height) are put together with their words from left to right, unless a gap as wide as
-/// one between two columns stands between them; then the lines are taken from the top down, one column after the
-/// other where there are columns. Numbers printed just beside the column ("980a 21.") come out of their lines and
-/// after the rest, as `reading.rs` does with a page's own text.
+/// it. Parts of one line (at one height, near each other, and together no wider than a whole line of the page) are put
+/// together with their words from left to right; a large initial goes with the first line beside it alone, whether
+/// Windows gave it on its own or as a word of any of those lines. Then the lines are taken from the top down, one
+/// column after the other where there are columns. Numbers printed just beside the column ("980a 21.") come out of
+/// their lines and after the rest, as `reading.rs` does with a page's own text.
 fn in_order(lines: &[Vec<GivenWord>]) -> Vec<Vec<GivenWord>> {
     let lines: Vec<Vec<GivenWord>> = lines
         .iter()
@@ -89,8 +96,48 @@ fn in_order(lines: &[Vec<GivenWord>]) -> Vec<Vec<GivenWord>> {
     highs.sort_by(f32::total_cmp);
     let high = highs[highs.len() / 2].max(0.1);
     let widest = WIDEST_GAP * high;
+    // A large initial read as a word of one of the lines it stands beside (of the last as much as of the first: it
+    // stands on that one's foot) is taken out of that line, to go with the first of them below. Where no line is near
+    // enough for that, it goes back to its own.
+    let mut parts: Vec<Vec<GivenWord>> = Vec::with_capacity(lines.len());
+    let mut own: Vec<Option<usize>> = Vec::with_capacity(lines.len());
+    for line in lines {
+        let (initial, rest): (Vec<GivenWord>, Vec<GivenWord>) = line.into_iter().partition(|(_, b)| b[3] - b[1] >= TALL * high);
+        if initial.is_empty() || rest.is_empty() {
+            parts.push(if rest.is_empty() { initial } else { rest });
+            own.push(None);
+        } else {
+            own.extend([Some(parts.len() + 1), None]);
+            parts.extend([initial, rest]);
+        }
+    }
+    let lines = parts;
     // Parts of one line, whatever came between them.
     let boxes: Vec<[f32; 4]> = lines.iter().map(|l| bounds(l)).collect();
+    let counts: Vec<usize> = lines.iter().map(|l| letters(l)).collect();
+    // A part as tall as several lines is a large initial standing on its own.
+    let tall: Vec<bool> = boxes.iter().map(|b| b[3] - b[1] >= TALL * high).collect();
+    // How wide a whole line of the page is, where there are enough parts with many letters to tell: the widest of them
+    // but a quarter. The last lines of paragraphs are narrower, and so are the halves Windows gave of whole lines, however
+    // many of those it gave.
+    let mut wide: Vec<f32> = boxes.iter().zip(&counts).filter(|&(_, &n)| n >= LONG).map(|(b, _)| b[2] - b[0]).collect();
+    wide.sort_by(f32::total_cmp);
+    let full = (wide.len() >= ENOUGH).then(|| wide[wide.len() * 3 / 4]);
+    let near = |i: usize, j: usize| level(boxes[i], boxes[j]) && apart(boxes[i], boxes[j]) <= widest;
+    // Two parts near each other at one height are one line (two halves Windows gave apart, or a stray word and its line)
+    // when together they are no wider than a whole line. Where how wide that is is not known, when one of them is short
+    // (a number, a word or two), or when not both are long and no more than a space between words stands between them.
+    // Lines of two columns side by side, or a line and a note in the margin beside it, are wider than that or further
+    // apart: they stand side by side (`down`).
+    let one = |i: usize, j: usize| {
+        let (a, b) = (boxes[i], boxes[j]);
+        let fewer = counts[i].min(counts[j]);
+        near(i, j)
+            && match full {
+                Some(w) => a[2].max(b[2]) - a[0].min(b[0]) <= w + SLACK * high,
+                None => fewer <= SHORT || (fewer < LONG && apart(a, b) <= WORD_GAP * high),
+            }
+    };
     let mut group: Vec<usize> = (0..lines.len()).collect();
     fn root(group: &mut [usize], mut i: usize) -> usize {
         while group[i] != i {
@@ -101,10 +148,19 @@ fn in_order(lines: &[Vec<GivenWord>]) -> Vec<Vec<GivenWord>> {
     }
     for i in 0..lines.len() {
         for j in i + 1..lines.len() {
-            if level(boxes[i], boxes[j]) && apart(boxes[i], boxes[j]) <= widest {
+            if tall[i] == tall[j] && one(i, j) {
                 let (a, b) = (root(&mut group, i), root(&mut group, j));
                 group[a] = b;
             }
+        }
+    }
+    // A large initial stands beside the first lines of its paragraph, but belongs to the first of them alone: joined
+    // to each line it stands beside, it would make one line of them all.
+    for i in (0..lines.len()).filter(|&i| tall[i]) {
+        let first = (0..lines.len()).filter(|&j| !tall[j] && near(i, j)).min_by(|&a, &b| boxes[a][1].total_cmp(&boxes[b][1]));
+        if let Some(j) = first.or(own[i]) {
+            let (a, b) = (root(&mut group, i), root(&mut group, j));
+            group[a] = b;
         }
     }
     let mut together: Vec<Vec<GivenWord>> = vec![Vec::new(); lines.len()];
@@ -116,13 +172,13 @@ fn in_order(lines: &[Vec<GivenWord>]) -> Vec<Vec<GivenWord>> {
     for line in &mut whole {
         line.sort_by(|a, b| a.1[0].total_cmp(&b.1[0]));
     }
-    margins(down(whole, widest, 0), high)
+    margins(down(whole, 0), high)
 }
 
-/// Lines from the top down. Where lines stand side by side with a wide gap between them, the page has columns (or
-/// something beside its column): the lines that cross that gap stand between, and the lines between them are read on
-/// the left first, then on the right.
-fn down(mut lines: Vec<Vec<GivenWord>>, widest: f32, depth: usize) -> Vec<Vec<GivenWord>> {
+/// Lines from the top down. Where lines stand side by side (at one height, and not parts of one line, or `in_order`
+/// would have joined them), the page has columns or something beside its column: the lines that cross the gap between
+/// them stand between, and the lines between those are read on the left first, then on the right.
+fn down(mut lines: Vec<Vec<GivenWord>>, depth: usize) -> Vec<Vec<GivenWord>> {
     lines.sort_by(|a, b| bounds(a)[1].total_cmp(&bounds(b)[1]));
     if depth >= 3 {
         return lines;
@@ -131,7 +187,7 @@ fn down(mut lines: Vec<Vec<GivenWord>>, widest: f32, depth: usize) -> Vec<Vec<Gi
     let mut gaps = Vec::new();
     for (i, a) in boxes.iter().enumerate() {
         for b in &boxes[i + 1..] {
-            if level(*a, *b) && apart(*a, *b) > widest {
+            if level(*a, *b) && apart(*a, *b) > 0. {
                 gaps.push(if a[2] <= b[0] { a[2].midpoint(b[0]) } else { b[2].midpoint(a[0]) });
             }
         }
@@ -146,19 +202,19 @@ fn down(mut lines: Vec<Vec<GivenWord>>, widest: f32, depth: usize) -> Vec<Vec<Gi
         } else if b[0] >= x {
             right.push(line);
         } else {
-            out.extend(down(std::mem::take(&mut left), widest, depth + 1));
-            out.extend(down(std::mem::take(&mut right), widest, depth + 1));
+            out.extend(down(std::mem::take(&mut left), depth + 1));
+            out.extend(down(std::mem::take(&mut right), depth + 1));
             out.push(line);
         }
     }
-    out.extend(down(left, widest, depth + 1));
-    out.extend(down(right, widest, depth + 1));
+    out.extend(down(left, depth + 1));
+    out.extend(down(right, depth + 1));
     out
 }
 
 /// Takes the numbers printed in the margin out of the lines (a short run of words with a figure in it, wholly outside
-/// the column's edge), and puts them after the rest, from the top down: there they say where the text stands, and do
-/// not come between its words.
+/// the column's edge, the rest of the line keeping to that edge), and puts them after the rest, from the top down:
+/// there they say where the text stands, and do not come between its words. A page of two columns is left as it is.
 fn margins(lines: Vec<Vec<GivenWord>>, high: f32) -> Vec<Vec<GivenWord>> {
     let long: Vec<[f32; 4]> = lines.iter().filter(|l| letters(l) >= LONG).map(|l| bounds(l)).collect();
     if long.len() < ENOUGH {
@@ -169,10 +225,18 @@ fn margins(lines: Vec<Vec<GivenWord>>, high: f32) -> Vec<Vec<GivenWord>> {
         at[at.len() / 2]
     };
     let (left, right) = (middle(long.iter().map(|b| b[0]).collect()), middle(long.iter().map(|b| b[2]).collect()));
+    // A long line wholly to one side of these edges is of another column: the edges are one column's, and what stands
+    // outside them may be the other's text ("3 Results", "E = mc2"), not a number in its margin.
+    if long.iter().any(|b| b[2] <= left || b[0] >= right) {
+        return lines;
+    }
     // An edge counts where most long lines keep to it: in ragged lines a word past the usual end is still the line's.
     let even = |side: usize, edge: f32| long.iter().filter(|b| (b[side] - edge).abs() <= 0.5 * high).count() * 2 >= long.len();
     let (left, right) = (even(0, left).then_some(left), even(2, right).then_some(right));
     let past = 0.15 * high;
+    // The rest of a line a number is taken from keeps to the edge, give or take as much as `even` allows: the last word
+    // of a line that runs past the edge is the line's, figure or none.
+    let keeps = 0.5 * high;
     let outside = |w: &GivenWord| left.is_some_and(|l| w.1[2] < l - past) || right.is_some_and(|r| w.1[0] > r + past);
     let number = |run: &[GivenWord]| letters(run) <= SHORT && run.iter().any(|(w, _)| w.chars().any(|c| c.is_ascii_digit()));
     let all = lines.len();
@@ -184,10 +248,15 @@ fn margins(lines: Vec<Vec<GivenWord>>, high: f32) -> Vec<Vec<GivenWord>> {
         }
         let ahead = line.iter().take_while(|w| left.is_some_and(|l| w.1[2] < l - past)).count();
         let behind = line.iter().rev().take_while(|w| right.is_some_and(|r| w.1[0] > r + past)).count();
-        if behind > 0 && behind < line.len() && number(&line[line.len() - behind..]) {
-            beside.push(line.split_off(line.len() - behind));
+        let n = line.len();
+        if behind > 0
+            && behind < n
+            && number(&line[n - behind..])
+            && right.is_some_and(|r| line[n - behind - 1].1[2] <= r + keeps)
+        {
+            beside.push(line.split_off(n - behind));
         }
-        if ahead > 0 && ahead < line.len() && number(&line[..ahead]) {
+        if ahead > 0 && ahead < line.len() && number(&line[..ahead]) && left.is_some_and(|l| line[ahead].1[0] >= l - keeps) {
             let rest = line.split_off(ahead);
             beside.push(std::mem::replace(&mut line, rest));
         }
@@ -338,5 +407,133 @@ mod tests {
         let mut lines: Vec<Vec<GivenWord>> = (0..10).map(|i| line(text, 50., 60. + 14. * i as f32)).collect();
         lines[4] = line("abcdefghij klmnopqrst uvwxyz in 1907", 50., 116.);
         assert!(PageText::of_lines(&lines).text.contains("uvwxyz in 1907\n"));
+    }
+
+    #[test]
+    fn a_short_line_with_a_figure_stays_in_its_column() {
+        // Two columns, the right one a line longer, so that the edges most long lines of the page keep to are its; in the
+        // left one a heading with a figure in it, which is no number in a margin.
+        let mut lines = Vec::new();
+        for i in 0..11 {
+            let y = 60. + 14. * i as f32;
+            let words = if i == 5 { "3 Results".to_owned() } else { format!("left {i:02} abcdefghij klmnopqrstuvwxyz") };
+            lines.push(line(&words, 50., y));
+            lines.push(line(&format!("right {i:02} abcdefghij klmnopqrstuvwxy"), 300., y));
+        }
+        let page = PageText::of_lines(&lines);
+        let rows: Vec<&str> = page.text.lines().collect();
+        assert_eq!(rows.len(), 22, "{rows:?}");
+        assert_eq!(rows[5], "3 Results", "{rows:?}");
+        assert_eq!(rows[6], "left 06 abcdefghij klmnopqrstuvwxyz", "{rows:?}");
+        assert_eq!(rows[11], "right 00 abcdefghij klmnopqrstuvwxy", "{rows:?}");
+    }
+
+    #[test]
+    fn lines_side_by_side_are_not_made_one() {
+        // Two columns with a gutter narrower than a gap Windows may leave between two parts of a line.
+        let mut lines = Vec::new();
+        for i in 0..10 {
+            let y = 60. + 14. * i as f32;
+            lines.push(line(&format!("left {i:02} abcdefghij klmnopqrstuvwxyz"), 50., y));
+            lines.push(line(&format!("right {i:02} abcdefghij klmnopqrstuvwxy"), 262., y));
+        }
+        let page = PageText::of_lines(&lines);
+        let rows: Vec<&str> = page.text.lines().collect();
+        assert_eq!(rows.len(), 20, "{rows:?}");
+        assert!(rows[..10].iter().all(|r| r.starts_with("left ")), "{rows:?}");
+        assert!(rows[10..].iter().all(|r| r.starts_with("right ")), "{rows:?}");
+        // A note in the margin just beside a column: its lines are not read into the column's.
+        let text = "abcdefghij klmnopqrst uvwxyzabcd";
+        let mut lines: Vec<Vec<GivenWord>> = (0..10).map(|i| line(text, 50., 60. + 14. * i as f32)).collect();
+        let end = bounds(&lines[0])[2];
+        lines.push(line("Of wisdom", end + 4., 88.));
+        lines.push(line("and art", end + 4., 102.));
+        let page = PageText::of_lines(&lines);
+        let rows: Vec<&str> = page.text.lines().collect();
+        assert!(rows[..10].iter().all(|r| *r == text), "{rows:?}");
+        assert_eq!(&rows[10..], ["Of wisdom", "and art"]);
+    }
+
+    #[test]
+    fn a_large_initial_goes_with_its_first_line_alone() {
+        // A "W" three lines tall beside the first three lines of a paragraph: given as a line of its own, as a word of the
+        // first line, and as a word of the last, on whose foot it stands.
+        let cap: GivenWord = ("W".to_owned(), [50., 60., 70., 98.]);
+        let rest = [
+            line("hen in the course of", 74., 60.),
+            line("human events it", 74., 74.),
+            line("becomes needful", 74., 88.),
+            line("for one people to dissolve", 50., 102.),
+        ];
+        let read = "W hen in the course of\nhuman events it\nbecomes needful\nfor one people to dissolve";
+        let mut alone = vec![vec![cap.clone()]];
+        alone.extend(rest.iter().cloned());
+        assert_eq!(PageText::of_lines(&alone).text, read);
+        let mut within = rest.to_vec();
+        within[0].insert(0, cap.clone());
+        assert_eq!(PageText::of_lines(&within).text, read);
+        let mut last = rest.to_vec();
+        last[2].insert(0, cap);
+        assert_eq!(PageText::of_lines(&last).text, read);
+    }
+
+    #[test]
+    fn halves_of_long_lines_are_put_together_however_many() {
+        // Thirty long lines, twelve of which Windows gave as two halves of many letters each: more halves than whole
+        // lines, so that most parts with many letters are half as wide as a line.
+        let (left, right) = ("abcdefghij klmnopqrst uvwxyzabc", "defghijklm nopqrstuvw xyzabcdef");
+        let whole = format!("{left} {right}");
+        let mut lines = Vec::new();
+        for i in 0..30 {
+            let y = 60. + 14. * i as f32;
+            if (6..12).contains(&i) || (18..24).contains(&i) {
+                lines.push(line(left, 50., y));
+                lines.push(line(right, 236., y));
+            } else {
+                lines.push(line(&whole, 50., y));
+            }
+        }
+        let page = PageText::of_lines(&lines);
+        let rows: Vec<&str> = page.text.lines().collect();
+        assert_eq!(rows.len(), 30, "{rows:?}");
+        assert!(rows.iter().all(|r| *r == whole), "{rows:?}");
+    }
+
+    #[test]
+    fn short_lines_of_two_columns_are_not_made_one() {
+        // An index in two columns, with no line long enough to tell how wide a line is, and a gutter as wide as a line is
+        // high: wider than a space between words.
+        let mut lines = Vec::new();
+        for i in 0..6 {
+            let y = 60. + 14. * i as f32;
+            lines.push(line(&format!("Anaxagoras {i}, 4{i}"), 50., y));
+            lines.push(line(&format!("Parmenides {i}, 7{i}"), 152., y));
+        }
+        let page = PageText::of_lines(&lines);
+        let rows: Vec<&str> = page.text.lines().collect();
+        assert_eq!(rows.len(), 12, "{rows:?}");
+        assert!(rows[..6].iter().all(|r| r.starts_with("Anaxagoras ")), "{rows:?}");
+        assert!(rows[6..].iter().all(|r| r.starts_with("Parmenides ")), "{rows:?}");
+    }
+
+    #[test]
+    fn halves_of_lines_are_put_together_on_a_page_of_whole_lines() {
+        // As Windows gave page 67, below whole lines enough to tell how wide a line is: the left halves of the last two
+        // lines, the footnote and the folio, then the right halves.
+        let whole = "abcdefghijklmno pqrstuvwxyzabcd efghijklmnopqr";
+        let mut lines: Vec<Vec<GivenWord>> = (0..9).map(|i| line(whole, 50., 60. + 14. * i as f32)).collect();
+        lines.push(line("it does. Hence the latter are", 50., 186.));
+        lines.push(line("gent and more able to learn", 50., 200.));
+        lines.push(line("1 a note", 50., 230.));
+        lines.push(line("67", 180., 250.));
+        lines.push(line("both more intelli-", 218., 187.));
+        lines.push(line("than those which", 206., 201.));
+        let page = PageText::of_lines(&lines);
+        let rows: Vec<&str> = page.text.lines().collect();
+        assert!(rows[..9].iter().all(|r| *r == whole), "{rows:?}");
+        assert_eq!(
+            &rows[9..],
+            ["it does. Hence the latter are both more intelli-", "gent and more able to learn than those which", "1 a note", "67"]
+        );
     }
 }

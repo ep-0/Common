@@ -150,6 +150,35 @@ pub(crate) fn quotation_cited(words: &str, footnote: &str) -> String {
     format!("{quoted}{footnote}")
 }
 
+/// What of each page goes into words selected over pages, from what is selected on each page, its text and the texts of
+/// the pages near it. Where the words run on to the next page, what stands below the text (the notes, the page's number)
+/// is left out, and so is what stands above it on the next (its running head and number). Words chosen in the notes are
+/// a note: on the first page the notes stay, and on the next it goes on in its notes, where the words reach them.
+fn running_on(selected: &[(usize, Range<usize>, &cb_pdf::PageText, Vec<&cb_pdf::PageText>)]) -> Vec<(usize, Range<usize>)> {
+    let (Some(top), Some(bottom)) = (selected.first(), selected.last()) else { return Vec::new() };
+    let (first, last) = (top.0, bottom.0);
+    let in_notes = top.2.notes().is_some_and(|notes| top.1.start >= notes.start);
+    selected
+        .iter()
+        .map(|(page, range, text, near)| {
+            let (page, mut range) = (*page, range.clone());
+            let notes = text.notes().filter(|_| in_notes);
+            if page < last {
+                let end = notes.as_ref().map_or_else(|| text.body_end(), |notes| notes.end);
+                range.end = range.end.min(end).max(range.start);
+            }
+            if page > first {
+                let start = match &notes {
+                    Some(notes) if range.end > notes.start => notes.start,
+                    _ => text.body_start_among(near),
+                };
+                range.start = range.start.max(start).min(range.end);
+            }
+            (page, range)
+        })
+        .collect()
+}
+
 impl ReaderScreen {
     /// The page at a point of the window, and the point on that page as it is printed.
     fn on_paper(&self, at: Point<Pixels>) -> Option<(usize, f32, f32)> {
@@ -265,19 +294,11 @@ impl ReaderScreen {
         for page in first..last + 1 {
             self.text_of(page);
         }
-        // Where the words run on to the next page, what stands below the text (notes, the page's number) is left out,
-        // and so is what stands above it on the next (its running head and number).
-        let there = (first..last + 1).filter_map(|page| {
-            let (mut range, text) = (self.selected_on(page)?, self.texts.get(&page)?);
-            if page < last {
-                range.end = range.end.min(text.body_end()).max(range.start);
-            }
-            if page > first {
-                range.start = range.start.max(text.body_start()).min(range.end);
-            }
-            Some((page, range))
-        });
-        let parts: Vec<_> = there.filter(|(page, range)| !self.words_on(*page, range.clone()).is_empty()).collect();
+        let selected: Vec<_> = (first..last + 1)
+            .filter_map(|page| Some((page, self.selected_on(page)?, &**self.texts.get(&page)?, self.near(page))))
+            .collect();
+        let there = running_on(&selected);
+        let parts: Vec<_> = there.into_iter().filter(|(page, range)| !self.words_on(*page, range.clone()).is_empty()).collect();
         let mut words = String::new();
         let mut before: Option<usize> = None;
         for (page, range) in &parts {
@@ -533,6 +554,57 @@ mod tests {
     fn a_book_cited_as_a_work_gives_its_footnote() {
         let text = quotation_cited("All men by nature", "[^aristotle-metaphysics_b]\n\n[^aristotle-metaphysics_b]: Aristotle, *Metaphysics*, 214.");
         assert_eq!(text, "“All men by nature”[^aristotle-metaphysics_b]\n\n[^aristotle-metaphysics_b]: Aristotle, *Metaphysics*, 214.");
+    }
+
+    /// A line of words as Windows reads them in a picture of type `size` points high, from `x` at `y`: each word's box
+    /// reaches up to the tops of capitals, figures and tall letters and down to the tails of g, j, p, q and y, and each
+    /// letter is half as wide as the type is high.
+    fn read(words: &str, x: f32, y: f32, size: f32) -> Vec<cb_pdf::GivenWord> {
+        let mut at = x;
+        let mut line = Vec::new();
+        for w in words.split(' ') {
+            let tall = w.chars().any(|c| c.is_uppercase() || c.is_ascii_digit() || "bdfhijklt".contains(c));
+            let tails = w.chars().any(|c| "gjpqy".contains(c));
+            let wide = 0.5 * size * w.chars().count() as f32;
+            let (top, bottom) = (if tall { y } else { y + 0.3 * size }, if tails { y + size } else { y + 0.75 * size });
+            line.push((w.to_owned(), [at, top, at + wide, bottom]));
+            at += wide + 0.3 * size;
+        }
+        line
+    }
+
+    #[test]
+    fn words_over_a_page_break_keep_to_the_text_or_to_the_note_they_are_in() {
+        let text = [
+            read("the delight they take in their senses; for apart", 50., 40., 10.),
+            read("from their usefulness they are loved for their", 50., 54., 10.),
+        ];
+        // The first page's last line has no letter with a tail, so it is lower than the rest; a note below runs on.
+        let mut first = text.to_vec();
+        first.extend([
+            read("own sake, and above all others the sense of sight.", 50., 68., 10.),
+            read("it does. Hence the latter are", 50., 82., 10.),
+            read("1 i. e., the heavenly bodies, which go round", 50., 110., 7.),
+            read("for ever in their circles, as is said", 50., 119., 7.),
+            read("24", 150., 132., 7.),
+        ]);
+        // The next page has its running head, with its number set apart, and the note going on below its text.
+        let mut head = read("25", 50., 20., 10.);
+        head.extend(read("ARISTOTLE ON HIS PREDECESSORS.", 110., 20., 10.));
+        let mut second = vec![head];
+        second.extend(text.iter().cloned());
+        second.push(read("below in the present book.", 50., 82., 7.));
+        let (first, second) = (cb_pdf::PageText::of_lines(&first), cb_pdf::PageText::of_lines(&second));
+        let at = |page: &cb_pdf::PageText, words: &str| page.text.find(words).expect("the words");
+        let selected = |from: usize, to: usize| vec![(0, from..first.text.len(), &first, vec![&second]), (1, 0..to, &second, vec![&first])];
+        // Words of the text, from its last line: the notes, the page's number and the head are left out.
+        let (from, to) = (at(&first, "it does"), at(&second, "for apart") + "for apart".len());
+        let parts = running_on(&selected(from, to));
+        assert_eq!(parts, [(0, from..at(&first, "latter are") + "latter are".len()), (1, at(&second, "the delight")..to)]);
+        // Words of the note: it goes on in the notes of the next page, and the page's number is left out.
+        let from = at(&first, "i. e.");
+        let parts = running_on(&selected(from, second.text.len()));
+        assert_eq!(parts, [(0, from..at(&first, "as is said") + "as is said".len()), (1, at(&second, "below")..second.text.len())]);
     }
 
     #[test]

@@ -23,6 +23,9 @@ const SHARP: f32 = 300. / 72.;
 const LONGEST: f32 = 8000.;
 /// Pixels to a point for a first look at a page, as on the screen.
 const GLANCE: f32 = 1.;
+/// How many pages at each end of a book may be its covers, outside and in. A dark page anywhere else may be a plate: a
+/// picture with its words under it.
+const COVERS: usize = 2;
 
 /// The folder of a book not opened for this long is taken away, and so are all but this many of the newest.
 const UNUSED: Duration = Duration::from_secs(90 * 24 * 60 * 60);
@@ -167,7 +170,8 @@ impl ReaderScreen {
             if kept.is_dir() {
                 used_now(&kept);
             }
-            // A page with words was kept: some page of the book is a picture. (A blank page is kept as "words" alone.)
+            // A page with words was kept: some page of the book is a picture. (A page read with none is kept as "words"
+            // alone.)
             let words = |f: std::fs::DirEntry| {
                 f.path().extension().is_some_and(|e| e == "txt") && f.metadata().is_ok_and(|m| m.len() > "words\n".len() as u64)
             };
@@ -200,10 +204,9 @@ fn read_page(book: &Book, page: usize, (wide, high): (f32, f32), kept: Option<&P
         return Ok(Seen::Own);
     }
     // A blank leaf or a cover is not read: there are no words in it, and drawing it large enough to read costs much.
-    if book.draw_to_read(page, GLANCE).is_some_and(|glance| bare(&glance)) {
-        if let Some(kept) = kept {
-            keep(kept, page, &[]);
-        }
+    // Nothing is kept for it: it is looked at again the next time the book is opened, so a page of text taken for one is
+    // not kept as having no words.
+    if book.draw_to_read(page, GLANCE).is_some_and(|glance| passed_over(&glance, page, book.pages())) {
         let text = Arc::new(PageText::default());
         book.give_text(page, text.clone());
         return Ok(Seen::Read(text));
@@ -260,24 +263,61 @@ fn without_note_marks(lines: &mut [Vec<GivenWord>], known: impl Fn(&str) -> bool
     }
 }
 
+/// Whether the picture of this page of a book of so many pages is passed over, not read: a blank leaf anywhere, and a
+/// cover only among the first and last pages. A dark page in the middle of a book may be a plate, a picture with words
+/// under it, so there only a page with next to no ink is passed over.
+fn passed_over(drawn: &cb_pdf::Drawn, page: usize, pages: usize) -> bool {
+    let at_an_end = page < COVERS || page + COVERS >= pages;
+    if at_an_end { bare(drawn) } else { blank(drawn) }
+}
+
 /// Whether a picture of a page has no words to read in it: next to no ink on it (a blank leaf), or nearly all of it near
-/// one dark colour (a cover of cloth). Ink is what stands well apart from the page's own shade, the one most of its
-/// pixels are near.
+/// one dark colour with a little lettering on it (a cover of cloth). Paper is lighter than such a cloth, even browned or
+/// on a grey film, and a page of text has more ink on it than a cover's title: a page that is passed over is never read,
+/// while a cover that is read costs only the time it takes, once.
 fn bare(drawn: &cb_pdf::Drawn) -> bool {
-    let all = (drawn.width as usize * drawn.height as usize).max(1);
-    let mut shades = [0usize; 256];
-    for p in drawn.bgra.chunks_exact(4) {
-        let light = (u32::from(p[0]) * 114 + u32::from(p[1]) * 587 + u32::from(p[2]) * 299) / 1000;
-        shades[light.min(255) as usize] += 1;
+    let shades = Shades::of(drawn);
+    shades.blank() || (shades.ground < 100 && shades.apart(48) * 50 < shades.all)
+}
+
+/// Whether a picture of a page has next to no ink on it: a blank leaf.
+fn blank(drawn: &cb_pdf::Drawn) -> bool {
+    Shades::of(drawn).blank()
+}
+
+/// How many pixels of a picture of a page are of each shade, from black to white.
+struct Shades {
+    count: [usize; 256],
+    all: usize,
+    /// The page's own shade, the one most of its pixels are near.
+    ground: usize,
+}
+
+impl Shades {
+    fn of(drawn: &cb_pdf::Drawn) -> Shades {
+        let all = (drawn.width as usize * drawn.height as usize).max(1);
+        let mut count = [0usize; 256];
+        for p in drawn.bgra.chunks_exact(4) {
+            let light = (u32::from(p[0]) * 114 + u32::from(p[1]) * 587 + u32::from(p[2]) * 299) / 1000;
+            count[light.min(255) as usize] += 1;
+        }
+        let mut seen = 0;
+        let ground = (0..256).find(|s| {
+            seen += count[*s];
+            seen * 2 >= all
+        });
+        Shades { count, all, ground: ground.unwrap_or(255) }
     }
-    let mut seen = 0;
-    let ground = (0..256).find(|s| {
-        seen += shades[*s];
-        seen * 2 >= all
-    });
-    let ground = ground.unwrap_or(255);
-    let apart = |far: usize| shades.iter().enumerate().filter(|(s, _)| s.abs_diff(ground) > far).map(|(_, n)| n).sum::<usize>();
-    apart(64) * 1000 < all || (ground < 160 && apart(48) * 10 < all)
+
+    /// How many pixels stand further than this apart from the page's own shade.
+    fn apart(&self, far: usize) -> usize {
+        self.count.iter().enumerate().filter(|(s, _)| s.abs_diff(self.ground) > far).map(|(_, n)| n).sum()
+    }
+
+    /// Next to no ink: what stands well apart from the page's own shade.
+    fn blank(&self) -> bool {
+        self.apart(64) * 1000 < self.all
+    }
 }
 
 /// The folder for a book's pages: named for the file's size, the time it was last changed, and a hash of where it is
@@ -458,12 +498,51 @@ mod tests {
         assert!((0..3).all(|p| !bare(&pictures.draw_to_read(p, GLANCE).expect("drawn"))), "pictures of pages");
         let scanned = Book::from_bytes(cb_pdf::made::scanned()).expect("it opens");
         assert!(!bare(&scanned.draw_to_read(0, GLANCE).expect("drawn")), "a scanned page");
-        // A blank leaf is kept as read, with no words.
+        // A blank leaf and a cover are taken as read, with no words, while the book is open; but nothing is kept, so they
+        // are looked at again the next time.
         let folder = std::env::temp_dir().join(format!("cb-read-blank-{}", std::process::id()));
-        let read = read_page(&book, 1, (420., 595.), Some(&folder));
-        assert!(matches!(read, Ok(Seen::Read(text)) if text.text.is_empty()));
-        assert_eq!(kept_page(&folder.join("1.txt")), Some(Vec::new()));
+        for page in [0, 1] {
+            let read = read_page(&book, page, (420., 595.), Some(&folder));
+            assert!(matches!(read, Ok(Seen::Read(text)) if text.text.is_empty()), "page {page}");
+            assert!(!folder.join(format!("{page}.txt")).exists(), "page {page}");
+        }
         let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    /// A page of text as it is drawn at a glance, on paper of this shade (blue, green, red): lines of dark letters on
+    /// less than a tenth of it.
+    fn printed(paper: [u8; 3]) -> cb_pdf::Drawn {
+        let (width, height) = (420u32, 595u32);
+        let mut bgra = Vec::with_capacity((width * height * 4) as usize);
+        for y in 0..height {
+            for x in 0..width {
+                let ink = (60..540).contains(&y) && y % 18 < 3 && (50..370).contains(&x) && x % 6 < 4;
+                let [b, g, r] = if ink { [30, 35, 40] } else { paper };
+                bgra.extend_from_slice(&[b, g, r, 255]);
+            }
+        }
+        cb_pdf::Drawn { width, height, bgra }
+    }
+
+    #[test]
+    fn a_page_of_text_on_brown_paper_or_grey_film_is_read_wherever_it_is() {
+        for (paper, what) in [([110, 140, 165], "browned paper"), ([140, 140, 140], "a grey film")] {
+            let page = printed(paper);
+            assert!(!bare(&page) && !blank(&page), "{what}");
+            // First or last in the book too, and in a book of a few pages, all of which are at an end.
+            for (at, of) in [(0, 190), (1, 190), (2, 5), (40, 190), (189, 190), (0, 3), (2, 3)] {
+                assert!(!passed_over(&page, at, of), "{what}: page {at} of {of}");
+            }
+        }
+        // A cover is passed over among the first and last pages only, a blank leaf anywhere, a page of text nowhere.
+        let covers = Book::from_bytes(cb_pdf::made::covers()).expect("it opens");
+        let glance = |page: usize| covers.draw_to_read(page, GLANCE).expect("drawn");
+        for (at, of) in [(0, 190), (1, 190), (188, 190), (189, 190), (0, 3), (2, 3)] {
+            assert!(passed_over(&glance(0), at, of), "the cover as page {at} of {of}");
+        }
+        assert!(!passed_over(&glance(0), 40, 190), "a page as dark as the cover, in the middle");
+        assert!(passed_over(&glance(1), 40, 190), "the blank leaf");
+        assert!(!passed_over(&glance(2), 0, 190), "the page of text, first in the book");
     }
 
     #[test]
