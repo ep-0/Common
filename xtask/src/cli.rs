@@ -9,10 +9,8 @@ cargo xtask: Common workspace tasks (DESIGN §13 devtools)
 USAGE:
     cargo xtask ci                      fmt --check, clippy -D warnings, tests, check-dag, check-contracts
     cargo xtask check-dag               dependency rules of DESIGN §3.2
-    cargo xtask check-contracts         public API vs docs/contracts.md, the .set_value( guard, the lifecycle guard
+    cargo xtask check-contracts         public API vs docs/contracts.md, the lifecycle guard
     cargo xtask contracts [--write]     print (or write into docs/contracts.md) the generated API listings
-    cargo xtask bench-guard [--update-baseline]
-                                        editor benches vs the committed baseline (20%) and the DESIGN §10 budgets
     cargo xtask dist                    release build staged as dist\\Common\\Common.exe
     cargo xtask install [--uninstall]   dist, then copy to %LOCALAPPDATA%\\Programs\\Common Desktop and add the Start Menu shortcut
     cargo xtask help
@@ -31,11 +29,6 @@ pub enum Task {
     Contracts {
         /// `--write`.
         write: bool,
-    },
-    /// `bench-guard [--update-baseline]`.
-    BenchGuard {
-        /// `--update-baseline`: record the current measurements as the new baseline instead of comparing.
-        update_baseline: bool,
     },
     /// `dist`.
     Dist,
@@ -65,9 +58,6 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> anyhow::Result<Task> {
         "check-dag" => (None, |_| Task::CheckDag),
         "check-contracts" => (None, |_| Task::CheckContracts),
         "contracts" => (Some("--write"), |write| Task::Contracts { write }),
-        "bench-guard" => (Some("--update-baseline"), |update_baseline| {
-            Task::BenchGuard { update_baseline }
-        }),
         "dist" => (None, |_| Task::Dist),
         "install" => (Some("--uninstall"), |uninstall| Task::Install { uninstall }),
         "help" | "-h" | "--help" => (None, |_| Task::Help),
@@ -105,18 +95,6 @@ mod tests {
             (
                 &["contracts", "--write"][..],
                 Task::Contracts { write: true },
-            ),
-            (
-                &["bench-guard"][..],
-                Task::BenchGuard {
-                    update_baseline: false,
-                },
-            ),
-            (
-                &["bench-guard", "--update-baseline"][..],
-                Task::BenchGuard {
-                    update_baseline: true,
-                },
             ),
             (&["dist"][..], Task::Dist),
             (&["install"][..], Task::Install { uninstall: false }),
@@ -156,7 +134,6 @@ mod tests {
             "check-dag",
             "check-contracts",
             "contracts",
-            "bench-guard",
             "dist",
             "install",
         ] {

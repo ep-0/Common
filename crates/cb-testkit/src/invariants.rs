@@ -5,7 +5,7 @@ use std::fmt::Write as _;
 
 use serde_json::Value;
 
-use crate::ollama::{EvictionKind, FakeModel, RecordedRequest};
+use crate::ollama::{EvictionKind, RecordedRequest};
 use crate::wire::{self, KeepAlive, LoadOpts};
 
 /// The marker every JSON-task system prompt ends with (§8.4).
@@ -269,77 +269,6 @@ pub fn assert_no_unapproved_foreign_eviction(
     );
 }
 
-/// Additive (beyond §4.17): asserts §7.2's rule that cb-llm sends only `think` values a model lists in `/api/show`
-/// `thinking.values`. Every recorded `/api/chat` and `/api/generate` request that carries a non-null `think` for a
-/// model of `models` with a non-empty `thinking_values` must use one of those values exactly (`true` and `"true"`
-/// differ). Unload requests (nothing to generate, `keep_alive: 0`) are skipped: Ollama answers them before reading
-/// `think`. Requests for models not in `models`, or with no listed values, are not checked.
-///
-/// Ollama 0.40.22 does not refuse an unlisted value: `ResolveThinking` silently falls back to the model's default
-/// level (and `think:false` becomes the lowest level when `false` is not listed), so FakeOllama accepts it too. This
-/// check is what catches it. Every violation is listed, with its request index, in one panic message.
-#[track_caller]
-pub fn assert_think_values(reqs: &[RecordedRequest], models: &[FakeModel]) {
-    let violations = think_violations(reqs, models);
-    if !violations.is_empty() {
-        let mut msg = format!("{} unlisted `think` value(s):", violations.len());
-        for v in &violations {
-            let _ = write!(msg, "\n  - {v}");
-        }
-        panic!("{msg}");
-    }
-}
-
-/// The panic-free core of [`assert_think_values`].
-pub(crate) fn think_violations(reqs: &[RecordedRequest], models: &[FakeModel]) -> Vec<String> {
-    let mut out = Vec::new();
-    for (i, r) in reqs.iter().enumerate() {
-        let generates = match r.path.as_str() {
-            "/api/chat" => r
-                .body
-                .get("messages")
-                .and_then(Value::as_array)
-                .is_some_and(|m| !m.is_empty()),
-            "/api/generate" => r
-                .body
-                .get("prompt")
-                .and_then(Value::as_str)
-                .is_some_and(|p| !p.is_empty()),
-            _ => continue,
-        };
-        let unload = r
-            .body
-            .get("keep_alive")
-            .and_then(|k| wire::parse_keep_alive(k).ok().flatten())
-            .is_some_and(KeepAlive::is_unload);
-        if unload && !generates {
-            continue;
-        }
-        let Some(think) = r.body.get("think").filter(|t| !t.is_null()) else {
-            continue;
-        };
-        let Some(model) = r.body.get("model").and_then(Value::as_str) else {
-            continue;
-        };
-        let Some(listed) = models
-            .iter()
-            .find(|m| m.name == model)
-            .map(|m| &m.thinking_values)
-            .filter(|v| !v.is_empty())
-        else {
-            continue;
-        };
-        if !listed.contains(think) {
-            out.push(format!(
-                "request #{i} ({}): `{model}`: think {think} is not among its thinking.values {}",
-                r.path,
-                Value::Array(listed.clone())
-            ));
-        }
-    }
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use serde_json::json;
@@ -512,57 +441,6 @@ mod tests {
         assert!(v[0].starts_with("request #0") && v[0].contains("more than 24 h"));
         assert!(v[1].starts_with("request #1") && v[1].contains("more than 24 h"));
         assert!(v[2].starts_with("request #2") && v[2].contains("does not parse"));
-    }
-
-    fn model(name: &str, values: Vec<Value>) -> FakeModel {
-        FakeModel {
-            name: name.to_owned(),
-            size: 1,
-            capabilities: vec!["completion".into(), "thinking".into()],
-            thinking_values: values,
-        }
-    }
-
-    #[test]
-    fn think_values_must_be_listed() {
-        let models = [
-            model("qwen3.5:9b", vec![json!(false), json!(true)]),
-            model("qwen4:35b", vec![json!("low"), json!("high")]),
-            model("unlisted", vec![]),
-        ];
-        let with_think = |m: &str, t: Value| {
-            let mut c = chat(m, 8192);
-            c["think"] = t;
-            c
-        };
-        let reqs = vec![
-            rec("/api/chat", chat("qwen3.5:9b", 8192)),
-            rec("/api/chat", with_think("qwen3.5:9b", json!(true))),
-            rec("/api/chat", with_think("qwen3.5:9b", json!("high"))),
-            rec("/api/chat", with_think("qwen4:35b", json!(false))),
-            rec("/api/chat", with_think("qwen4:35b", json!("high"))),
-            rec("/api/chat", with_think("unlisted", json!("max"))),
-            rec("/api/chat", with_think("unknown:1b", json!("max"))),
-            rec(
-                "/api/generate",
-                json!({"model": "qwen3.5:9b", "prompt": "p", "think": "true", "keep_alive": "10m"}),
-            ),
-            // An unload is answered before `think` is read.
-            rec(
-                "/api/generate",
-                json!({"model": "qwen3.5:9b", "think": "high", "keep_alive": 0}),
-            ),
-            rec("/api/embed", embed("qwen3.5:9b")),
-        ];
-        let v = think_violations(&reqs, &models);
-        assert_eq!(v.len(), 3, "{v:?}");
-        assert!(v[0].starts_with("request #2") && v[0].contains("think \"high\""));
-        assert!(v[1].starts_with("request #3") && v[1].contains("[\"low\",\"high\"]"));
-        assert!(v[2].starts_with("request #7") && v[2].contains("think \"true\""));
-        assert_think_values(&reqs[..2], &models);
-        let caught = std::panic::catch_unwind(|| assert_think_values(&reqs, &models));
-        let msg = *caught.unwrap_err().downcast::<String>().unwrap();
-        assert!(msg.starts_with("3 unlisted `think` value(s)"), "{msg}");
     }
 
     #[test]

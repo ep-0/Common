@@ -13,11 +13,11 @@ pub(crate) const REPEAT_LAST_N: i32 = 64;
 
 /// The sampling preset for `task` on a model of `family`, with or without thinking (the §8.3 table).
 ///
-/// `presence_penalty` is 0 for every extraction and rewrite task (analyze, rephrase, gloss, verify, annotate, ledger,
-/// harvest, critic, §8.2 rule 7); a dialogue turn uses about 1.0 (eval-tuned) and "think deeper" 1.5.
+/// `presence_penalty` is 0 for every extraction and rewrite task (analyze, rephrase, gloss, verify, annotate, harvest,
+/// critic, §8.2 rule 7); a dialogue turn uses about 1.0 (eval-tuned) and "think deeper" 1.5.
 /// `repeat_last_n` is always 64. Only per-request options are set here; load-time options come from the model
-/// profile. Where `num_predict` depends on the input (rephrase: `min(64 + 3 x words, 700)`; annotate:
-/// `40 + 60 x N`), the prompt builder adjusts the returned preset.
+/// profile. Where `num_predict` depends on the input (rephrase: `min(64 + 3 x words, 700)`; annotate, the task of the
+/// bears prompt: `40 + 40 x N`), the prompt builder adjusts the returned preset.
 ///
 /// Families:
 /// - `Qwen35` and `Qwen36`: the table as written (Qwen's non-thinking values: top_p 0.8, top_k 20, min_p 0,
@@ -48,7 +48,6 @@ pub fn sampling(task: TaskKind, family: ModelFamily, think: bool) -> Sampling {
     let dialogue = matches!(task, TaskKind::DialogueTurn | TaskKind::DialoguePrefill);
     let mut s = match task {
         TaskKind::Analyze => base(0.2, 450),
-        TaskKind::AnalyzeKind | TaskKind::AnalyzeTags | TaskKind::AnalyzeQueries => base(0.2, 200),
         TaskKind::Rephrase => base(0.6, REPHRASE_MAX_PREDICT),
         TaskKind::Gloss => base(0.3, 160),
         TaskKind::Verify | TaskKind::Calibrate => Sampling {
@@ -57,13 +56,10 @@ pub fn sampling(task: TaskKind, family: ModelFamily, think: bool) -> Sampling {
             seed: Some(VERIFY_SEED),
             ..base(0.0, if task == TaskKind::Verify { 200 } else { 128 })
         },
-        // 40 + 60 x N for the default top 8; the builder sets the real N.
+        // The builder (`bears`) sets the number that fits the notes it shows.
         TaskKind::Annotate => base(0.1, 40 + 60 * 8),
-        TaskKind::Ledger => base(0.2, 700),
         TaskKind::Harvest => base(0.3, 1500),
         TaskKind::Critic => base(0.4, 1500),
-        TaskKind::SeedBrief => base(0.2, 600),
-        TaskKind::ClusterLabel => base(0.2, 24),
         TaskKind::DialogueTurn | TaskKind::DialoguePrefill => {
             // As much as the context budget keeps free for a reply.
             let mut s = base(0.7, 1200);
@@ -107,19 +103,14 @@ pub fn sampling(task: TaskKind, family: ModelFamily, think: bool) -> Sampling {
 mod tests {
     use super::*;
 
-    const EXTRACTION: [TaskKind; 12] = [
+    const EXTRACTION: [TaskKind; 7] = [
         TaskKind::Analyze,
-        TaskKind::AnalyzeKind,
-        TaskKind::AnalyzeTags,
-        TaskKind::AnalyzeQueries,
         TaskKind::Rephrase,
         TaskKind::Gloss,
         TaskKind::Verify,
         TaskKind::Annotate,
-        TaskKind::Ledger,
         TaskKind::Harvest,
         TaskKind::Critic,
-        TaskKind::SeedBrief,
     ];
     const FAMILIES: [ModelFamily; 4] = [
         ModelFamily::Qwen35,
@@ -135,16 +126,12 @@ mod tests {
     #[test]
     fn table_values_for_qwen35() {
         let f = ModelFamily::Qwen35;
-        let rows: [(TaskKind, f32, f32, u32, i32); 11] = [
+        let rows: [(TaskKind, f32, f32, u32, i32); 7] = [
             (TaskKind::Analyze, 0.2, 0.8, 20, 450),
-            (TaskKind::AnalyzeKind, 0.2, 0.8, 20, 200),
-            (TaskKind::AnalyzeTags, 0.2, 0.8, 20, 200),
-            (TaskKind::AnalyzeQueries, 0.2, 0.8, 20, 200),
             (TaskKind::Rephrase, 0.6, 0.8, 20, 700),
             (TaskKind::Gloss, 0.3, 0.8, 20, 160),
             (TaskKind::Verify, 0.0, 1.0, 1, 200),
             (TaskKind::Annotate, 0.1, 0.8, 20, 520),
-            (TaskKind::Ledger, 0.2, 0.8, 20, 700),
             (TaskKind::Harvest, 0.3, 0.8, 20, 1500),
             (TaskKind::Critic, 0.4, 0.8, 20, 1500),
         ];
@@ -228,14 +215,6 @@ mod tests {
         assert_eq!(
             sampling(TaskKind::Embed, ModelFamily::Qwen35, false).num_predict,
             0
-        );
-        assert_eq!(
-            sampling(TaskKind::ClusterLabel, ModelFamily::Qwen35, false).num_predict,
-            24
-        );
-        assert_eq!(
-            sampling(TaskKind::SeedBrief, ModelFamily::Qwen35, false).num_predict,
-            600
         );
         assert_eq!(
             sampling(TaskKind::Calibrate, ModelFamily::Qwen35, false).seed,

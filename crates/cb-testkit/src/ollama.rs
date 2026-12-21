@@ -71,8 +71,7 @@ use state::State;
 /// ([`EvictionKind::LruOrVram`], when it actually leaves).
 ///
 /// **Thinking.** `think: true` (or a level) for a model whose capabilities lack `thinking` answers 400, like Ollama.
-/// A value missing from the model's `thinking_values` is accepted silently, as Ollama does; use
-/// [`crate::assert_think_values`] to catch it.
+/// A value missing from the model's `thinking_values` is accepted silently, as Ollama does.
 ///
 /// **Request bodies** over 64 MiB answer 413 and are not recorded.
 ///
@@ -94,7 +93,7 @@ use state::State;
 /// abandoned before their reply completed; cuts made by the fake itself are not counted.
 ///
 /// **Pulls.** `/api/pull` streams Ollama's status lines with per-layer progress for a model of the registry
-/// ([`FakeOllama::set_registry`]; by default qwen3.5:9b, qwen3.5:4b, qwen3-embedding:0.6b and qwen3.6:35b-a3b), after
+/// (qwen3.5:9b, qwen3.5:4b, qwen3-embedding:0.6b and qwen3.6:35b-a3b), after
 /// which the model is installed; an installed model re-verifies at once; any other name streams
 /// `{"error":"pull model manifest: file does not exist"}` under HTTP 200. A pull the client cancels resumes from the
 /// bytes already sent.
@@ -206,11 +205,6 @@ impl FakeOllama {
     pub fn remove_loaded(&self, name: &str) {
         self.shared.lock().remove_loaded(name);
         self.shared.idle.notify_waiters();
-    }
-
-    /// Additive: the models `/api/pull` can download (replaces the default registry).
-    pub fn set_registry(&self, models: Vec<FakeModel>) {
-        self.shared.lock().registry = models;
     }
 }
 

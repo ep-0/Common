@@ -336,8 +336,7 @@ fn install_close_handler(
 }
 
 /// Daily log file `common.YYYY-MM-DD.log` in `dirs.logs` (7 kept). `CB_LOG` overrides the filter (default
-/// `info`). Writes are synchronous so nothing is lost when gpui exits the process. TODO(prototype): the lossy
-/// non-blocking appender of the design.
+/// `info`). Writes are synchronous so nothing is lost when gpui exits the process.
 fn init_tracing(dirs: &AppDirs) {
     use tracing_subscriber::EnvFilter;
     let appender = tracing_appender::rolling::RollingFileAppender::builder()

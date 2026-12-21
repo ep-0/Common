@@ -3,9 +3,6 @@
 //! talking (open, Socratic, …) is a small menu in the box, next to the moves the partner offers.
 //! A reply is shown once it is complete. Until then a line in its place says what the AI is doing; the dialogue itself is
 //! read when the reply begins and when it is over.
-//!
-//! TODO(prototype): Alt+1..4 for moves, phase strip, challenge/use-book controls, context panel and meter, seed card,
-//! thinking rows.
 
 mod begin;
 mod change;

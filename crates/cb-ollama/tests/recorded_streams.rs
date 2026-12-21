@@ -6,7 +6,7 @@ mod common;
 
 use cb_ollama::{
     ChatDelta, ChatRequest, DoneReason, KeepAlive, LoadOptions, NdjsonDecoder, OllamaClient,
-    OllamaError, PullAggregator, RawMetrics, Think, WireMessage,
+    OllamaError, RawMetrics, Think, WireMessage,
 };
 use common::{RawReply, RawServer, collect, recorded, texts};
 use futures::StreamExt as _;
@@ -271,26 +271,21 @@ async fn pull_progress_from_the_recorded_stream() {
         let server = RawServer::start(RawReply::ndjson(recorded("pull.ndjson"), chunk)).await;
         let client = OllamaClient::new(&server.base_url()).unwrap();
         let mut stream = client.pull("qwen3-embedding:0.6b", CancellationToken::new());
-        let mut agg = PullAggregator::new();
-        let mut statuses = Vec::new();
-        let mut last = None;
+        let mut lines = Vec::new();
         while let Some(item) = stream.next().await {
-            let p = item.unwrap();
-            statuses.push(p.status.clone());
-            last = Some(agg.push(&p));
+            lines.push(item.unwrap());
         }
-        let last = last.unwrap();
+        assert_eq!(lines.len(), 11);
+        assert_eq!(lines[0].status, "pulling manifest");
         assert_eq!(
-            statuses.first().map(String::as_str),
-            Some("pulling manifest")
+            (lines[4].completed, lines[4].total),
+            (Some(639_150_592), Some(639_150_592))
         );
-        assert_eq!(statuses.len(), 11);
-        assert!(last.done);
         assert_eq!(
-            (last.completed, last.total),
-            (639_150_592 + 1400, 639_150_592 + 1400)
+            (lines[6].completed, lines[6].total),
+            (Some(1400), Some(1400))
         );
-        assert_eq!(last.eta_s, Some(0));
+        assert_eq!(lines[10].status, "success");
 
         let reqs = server.requests();
         assert_eq!(reqs[0].0, "/api/pull");

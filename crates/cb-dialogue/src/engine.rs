@@ -1,8 +1,8 @@
 //! `DialogueEngine`: dialogues, streaming turns, controls, harvest and critique.
 //!
 //! Prototype implementation (reduced rigor): one reply streams at a time per dialogue; prompts are assembled
-//! append-only from the stored system message and each turn's `sent_content`; old turns are dropped (not folded into
-//! a `<record>`) when the context runs out. TODO(prototype): ledger folds, fold-ahead, book changes mid-dialogue.
+//! append-only from the stored system message and each turn's `sent_content`; old turns are dropped when
+//! the context runs out. TODO(prototype): book changes mid-dialogue.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -1164,7 +1164,6 @@ impl DialogueEngine {
         tracker.expect(Some(times.expected(KEEP, &model, guess as u32)));
         tracker.call(Steps::PLAIN, false);
         loop {
-            // TODO(prototype): pass the rendered ledger record once folds exist.
             let req = cb_prompts::harvest::build(turns, "");
             let ctx = req.ctx.clone();
             let models = self.models_beside(&req.messages);

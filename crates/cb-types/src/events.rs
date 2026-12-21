@@ -10,10 +10,10 @@ use crate::docs::RecoveryItem;
 use crate::entry::{EntrySummary, NearDuplicate, QueryLogEntry, Refinement, RelatedEntry};
 use crate::ids::{DialogueId, DocId, EntryId, JobId, TurnId};
 use crate::llm::GenMetrics;
-use crate::resource::{QuoteAttribution, RankedResource};
+use crate::resource::RankedResource;
 use crate::settings::Settings;
 use crate::working::Working;
-use crate::status::{PullProgressView, Stage, StageState, SystemStatus, UserNotice, UserQuestion};
+use crate::status::{Stage, StageState, SystemStatus, UserNotice, UserQuestion};
 
 /// Everything the UI event pump receives (one consumer, `CoreApi::subscribe`).
 #[derive(Clone, Debug, PartialEq)]
@@ -30,11 +30,6 @@ pub enum CoreEvent {
         stage: Stage,
         state: StageState,
     },
-    /// Coalesced, at most 30 Hz.
-    RefinementStreaming {
-        entry: EntryId,
-        text_so_far: String,
-    },
     RefinementReady {
         entry: EntryId,
         refinement: Refinement,
@@ -43,10 +38,6 @@ pub enum CoreEvent {
         entry: EntryId,
         resources: Vec<RankedResource>,
         is_final: bool,
-    },
-    Attribution {
-        entry: EntryId,
-        attribution: QuoteAttribution,
     },
     Related {
         entry: EntryId,
@@ -72,11 +63,6 @@ pub enum CoreEvent {
     Working {
         job: JobId,
         now: Working,
-    },
-    Pull {
-        job: JobId,
-        model: String,
-        progress: PullProgressView,
     },
     Notice(UserNotice),
     Question(UserQuestion),

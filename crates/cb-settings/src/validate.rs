@@ -86,13 +86,6 @@ pub(crate) fn problems(s: &Settings) -> Vec<Problem> {
         );
     }
 
-    out.range_i(
-        "/enrichment/max_llm_calls_per_entry",
-        s.enrichment.max_llm_calls_per_entry,
-        1,
-        64,
-    );
-
     let e = &s.editor;
     if !is_label(&e.font_family, 128, true) {
         out.add("/editor/font_family", "must be a font name");
@@ -512,10 +505,6 @@ mod tests {
             (
                 "/network/polite_email",
                 Box::new(|s| s.network.polite_email = Some("a@b".into())),
-            ),
-            (
-                "/enrichment/max_llm_calls_per_entry",
-                Box::new(|s| s.enrichment.max_llm_calls_per_entry = 0),
             ),
             (
                 "/editor/font_family",

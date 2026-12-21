@@ -93,11 +93,10 @@ fn harvest_schema_valid_turn_numbers_always_deserialize() {
     }
 }
 
-/// §8.2 rule 3: properties are generated in the order they appear in the `format` JSON. The schema `Value` is
-/// serialized with sorted keys (serde_json without `preserve_order`), so the critic writes its comment before the
-/// quote that locates it, and analyze decides `kind` and `title` after the queries.
+/// §8.2 rule 3: properties are generated in the order they appear in the `format` JSON. The schema `Value` keeps the
+/// declared order (serde_json with `preserve_order`), so the critic writes the quote that locates its comment first,
+/// and analyze decides `kind` and `title` before the queries.
 #[test]
-#[ignore = "review finding: schema property order on the wire is alphabetical, not generation order"]
 fn schemas_reach_the_wire_in_generation_order() {
     let ctx = ValidationCtx::default();
     let critic = serde_json::to_string(&critic::Out::schema(&ctx)).expect("serialize");

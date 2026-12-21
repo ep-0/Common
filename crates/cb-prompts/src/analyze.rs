@@ -1,13 +1,10 @@
 //! The analyze prompt (`analyze`, v1, family "catalog", §8.4): kind, quote extraction, title, entities, tags,
 //! domains and query generation for one original version of an entry.
 //!
-//! Combined is one call with the full schema ([`build`], output [`Out`]). Split is three short calls that share the
-//! byte-identical cataloguing prefix ([`crate::catalog`]) and differ only in a final `TASK: kind` / `TASK: tags` /
-//! `TASK: queries` user message ([`build_split`]); each uses the matching sub-schema of the same property
-//! definitions, answered by [`KindPart`], [`TagsPart`] and [`QueriesPart`] and joined with [`Out::from_parts`].
+//! It is one call with the full schema ([`build`], output [`Out`]) after the cataloguing prefix ([`crate::catalog`]).
 //!
-//! The kind hint (`<hint>looks like: ...</hint>`) rides in the final user message (Combined: a message of its own,
-//! sent only when there is a hint; Split: before `TASK: kind`), so the cataloguing prefix stays byte-identical.
+//! The kind hint (`<hint>looks like: ...</hint>`) rides in a final user message of its own, sent only when there is a
+//! hint, so the cataloguing prefix stays byte-identical.
 //!
 //! Validation never fails an analyze output: every rule of §8.4 is a deterministic repair recorded as a non-fatal
 //! issue (quote text replaced by the exact words of the entry, ungrounded authors and entities removed, tags and
@@ -39,13 +36,6 @@ use crate::util::{
 pub(crate) const PROMPT_ID: &str = "analyze";
 pub(crate) const VERSION: u32 = 1;
 pub(crate) const FAMILY: &str = "catalog";
-
-/// The final user message of each Split call (after the optional hint on the kind call).
-pub(crate) const TASK_KIND: &str =
-    "TASK: kind. Fill in only language, kind, quote, title and entities.";
-pub(crate) const TASK_TAGS: &str = "TASK: tags. Fill in only tags and domains.";
-pub(crate) const TASK_QUERIES: &str =
-    "TASK: queries. Fill in only keyword_queries and semantic_query.";
 
 pub(crate) const LANGUAGES: [&str; 10] = [
     "en", "de", "fr", "es", "it", "pt", "nl", "la", "el", "other",
@@ -113,7 +103,7 @@ pub struct Input<'a> {
     pub user_source: Option<&'a str>,
 }
 
-/// The Combined request: one call with the full schema. `blocked_tags` (tags the user removed) go into
+/// The request: one call with the full schema. `blocked_tags` (tags the user removed) go into
 /// `ctx.blocked_tags` and are never re-added; `ctx.original` is the note. A kind the author set travels in
 /// `ctx.allowed_ids` as `user_kind={kind}` (analyze cites no IDs, and `ValidationCtx` has no kind field), so the
 /// validator keeps a quotation for an entry the author marked as a quote or excerpt whatever kind the model picks.
@@ -127,42 +117,6 @@ pub fn build(i: &Input<'_>, blocked_tags: Vec<String>) -> PromptRequest {
         messages.push(ChatMessage::user(hint));
     }
     request(TaskKind::Analyze, messages, i, blocked_tags)
-}
-
-/// The Split requests, in order: kind + quote + title + entities ([`KindPart`]), tags + domains ([`TagsPart`]),
-/// queries ([`QueriesPart`]). All three start with the same byte-identical cataloguing prefix as [`build`].
-#[must_use]
-pub fn build_split(i: &Input<'_>, blocked_tags: Vec<String>) -> [PromptRequest; 3] {
-    let prefix = catalog::prefix(i.note, i.tag_vocab);
-    let with_task = |task: String| {
-        let mut messages = prefix.clone();
-        messages.push(ChatMessage::user(task));
-        messages
-    };
-    let kind_task = match hint_line(i.kind_hint) {
-        Some(hint) => format!("{hint}\n{TASK_KIND}"),
-        None => TASK_KIND.to_owned(),
-    };
-    [
-        request(
-            TaskKind::AnalyzeKind,
-            with_task(kind_task),
-            i,
-            blocked_tags.clone(),
-        ),
-        request(
-            TaskKind::AnalyzeTags,
-            with_task(TASK_TAGS.to_owned()),
-            i,
-            blocked_tags.clone(),
-        ),
-        request(
-            TaskKind::AnalyzeQueries,
-            with_task(TASK_QUERIES.to_owned()),
-            i,
-            blocked_tags,
-        ),
-    ]
 }
 
 fn request(
@@ -332,22 +286,6 @@ impl StructuredOutput for Out {
 }
 
 impl Out {
-    /// Joins the three Split outputs into one analyze output (validated parts stay validated).
-    #[must_use]
-    pub fn from_parts(kind: KindPart, tags: TagsPart, queries: QueriesPart) -> Out {
-        Out {
-            language: kind.language,
-            kind: kind.kind,
-            quote: kind.quote,
-            title: kind.title,
-            entities: kind.entities,
-            tags: tags.tags,
-            domains: tags.domains,
-            keyword_queries: queries.keyword_queries,
-            semantic_query: queries.semantic_query,
-        }
-    }
-
     /// Converts a validated output into the stored [`Analysis`] for original `version`. `user_source` (user-stated)
     /// overrides the model's author and work; an author without a basis is kept only as `author_hint`.
     ///
@@ -366,9 +304,7 @@ impl Out {
     /// (ungrounded model authors were removed by the validator rather than kept as hints; a contract change would
     /// carry them).
     ///
-    /// `degraded` is true when the output has no domain: the fallback output, or a Split join whose tags call
-    /// failed (`TagsPart::default()`, so the analysis has neither tags nor domains). A validated Combined output or
-    /// validated [`TagsPart`] always has a domain.
+    /// `degraded` is true when the output has no domain: the fallback output. A validated output always has a domain.
     #[must_use]
     pub fn into_analysis(
         self,
@@ -448,81 +384,6 @@ impl Out {
     }
 }
 
-/// Split call 1 output: language, kind, quote, title and entities (the same property definitions as [`Out`]).
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct KindPart {
-    pub language: String,
-    pub kind: String,
-    pub quote: QuoteOut,
-    pub title: String,
-    pub entities: Vec<EntityOut>,
-}
-
-impl Validate for KindPart {
-    fn validate(&mut self, ctx: &ValidationCtx) -> Vec<ValidationIssue> {
-        let original = ctx.original.as_deref().unwrap_or("");
-        let mut issues = Vec::new();
-        validate_language(&mut self.language, &mut issues);
-        validate_kind(&mut self.kind, original, &mut issues);
-        let is_quote = self.kind == "quote" || user_marked_quote(ctx);
-        validate_quote(&mut self.quote, &self.kind, is_quote, original, &mut issues);
-        validate_title(&mut self.title, original, &mut issues);
-        validate_entities(&mut self.entities, original, &mut issues);
-        issues
-    }
-}
-
-impl StructuredOutput for KindPart {
-    fn schema(_ctx: &ValidationCtx) -> Value {
-        schema_for(&KIND_FIELDS)
-    }
-}
-
-/// Split call 2 output: tags and domains.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct TagsPart {
-    pub tags: Vec<String>,
-    pub domains: Vec<String>,
-}
-
-impl Validate for TagsPart {
-    fn validate(&mut self, ctx: &ValidationCtx) -> Vec<ValidationIssue> {
-        let mut issues = Vec::new();
-        validate_tags(&mut self.tags, &ctx.blocked_tags, &mut issues);
-        validate_domains(&mut self.domains, &mut issues);
-        issues
-    }
-}
-
-impl StructuredOutput for TagsPart {
-    fn schema(_ctx: &ValidationCtx) -> Value {
-        schema_for(&TAGS_FIELDS)
-    }
-}
-
-/// Split call 3 output: keyword queries and the semantic query.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct QueriesPart {
-    pub keyword_queries: Vec<String>,
-    pub semantic_query: String,
-}
-
-impl Validate for QueriesPart {
-    /// Queries are cleaned and deduplicated; an empty list (nothing to read about) is kept.
-    fn validate(&mut self, _ctx: &ValidationCtx) -> Vec<ValidationIssue> {
-        let mut issues = Vec::new();
-        validate_queries(&mut self.keyword_queries, &mut issues);
-        validate_semantic_query(&mut self.semantic_query, &mut issues);
-        issues
-    }
-}
-
-impl StructuredOutput for QueriesPart {
-    fn schema(_ctx: &ValidationCtx) -> Value {
-        schema_for(&QUERIES_FIELDS)
-    }
-}
-
 // -------------------------------------------------------------------------------------------------------------------
 // Schema
 // -------------------------------------------------------------------------------------------------------------------
@@ -538,9 +399,6 @@ const FULL_FIELDS: [&str; 9] = [
     "keyword_queries",
     "semantic_query",
 ];
-const KIND_FIELDS: [&str; 5] = ["language", "kind", "quote", "title", "entities"];
-const TAGS_FIELDS: [&str; 2] = ["tags", "domains"];
-const QUERIES_FIELDS: [&str; 2] = ["keyword_queries", "semantic_query"];
 
 fn schema_for(fields: &[&'static str]) -> Value {
     schema::object(fields.iter().map(|&f| (f, property(f))).collect())
@@ -564,7 +422,7 @@ pub(crate) fn entity_schema() -> Value {
     ])
 }
 
-/// The one definition of each analyze property, shared by the full schema, the Split sub-schemas and the note prompt.
+/// The one definition of each analyze property, shared by the full schema and the note prompt.
 pub(crate) fn property(name: &str) -> Value {
     match name {
         "language" => schema::string_enum(&LANGUAGES),
@@ -583,7 +441,7 @@ pub(crate) fn property(name: &str) -> Value {
 }
 
 // -------------------------------------------------------------------------------------------------------------------
-// Field validators (shared by Out and the Split parts)
+// Field validators
 // -------------------------------------------------------------------------------------------------------------------
 
 fn validate_language(language: &mut String, issues: &mut Vec<ValidationIssue>) {

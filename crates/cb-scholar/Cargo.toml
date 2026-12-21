@@ -11,7 +11,6 @@ workspace = true
 
 [dependencies]
 cb-types = { workspace = true }
-cb-settings = { workspace = true }
 cb-text = { workspace = true }
 reqwest = { workspace = true }
 tokio = { workspace = true }
@@ -28,9 +27,8 @@ strsim = { workspace = true }
 unicode-normalization = { workspace = true }
 scraper = { workspace = true }
 html2text = { workspace = true }
-flate2 = { workspace = true }
 
 [dev-dependencies]
+cb-settings = { workspace = true }
 cb-testkit = { workspace = true }
 tokio = { workspace = true, features = ["test-util"] }
-tempfile = { workspace = true }

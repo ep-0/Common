@@ -96,19 +96,12 @@ pub enum Priority {
 #[serde(rename_all = "snake_case")]
 pub enum TaskKind {
     Analyze,
-    AnalyzeKind,
-    AnalyzeTags,
-    /// Split strategy.
-    AnalyzeQueries,
     Rephrase,
     Gloss,
     Verify,
     Annotate,
     Harvest,
-    Ledger,
     Critic,
-    SeedBrief,
-    ClusterLabel,
     DialogueTurn,
     DialoguePrefill,
     Prewarm,
@@ -153,7 +146,7 @@ pub struct PromptRequest {
     pub ctx: ValidationCtx,
 }
 
-/// One row of the local `llm_audit` ring (last 500 calls).
+/// What the scheduler reports of each attempt at a model call. The tests read it; the app does not keep it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct LlmAuditRecord {
     pub at: Timestamp,
@@ -202,7 +195,7 @@ mod tests {
     fn audit_record_round_trips() {
         let rec = LlmAuditRecord {
             at: ts("2026-12-15T10:00:00Z"),
-            task: TaskKind::AnalyzeQueries,
+            task: TaskKind::Analyze,
             prompt_id: Some("analyze".into()),
             prompt_version: Some(1),
             model: "qwen3.5:9b".into(),
@@ -220,7 +213,7 @@ mod tests {
             owner: Some(JobOwner::Entry(EntryId::new())),
         };
         let json = round_trip(&rec);
-        assert_eq!(json["task"], "analyze_queries");
+        assert_eq!(json["task"], "analyze");
         assert_eq!(json["lane"], "gpu");
         round_trip(&JobOwner::System);
         round_trip(&JobOwner::Transient(JobId::new()));

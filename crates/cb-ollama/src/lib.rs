@@ -1,12 +1,11 @@
 //! The Ollama HTTP client at wire level: request types whose load options are mandatory by construction, NDJSON
-//! streaming, `/api/pull` aggregation and embeddings (DESIGN §4.5). Independent of cb-types.
+//! streaming, `/api/pull` progress and embeddings (DESIGN §4.5). Independent of cb-types.
 //!
 //! Module layout (the whole crate belongs to the `ollama` unit, §13):
 //! - `client`: [`OllamaClient`], one shared `reqwest::Client` and base URL for every endpoint;
 //! - `wire`: request types ([`ChatRequest`], [`EmbedRequest`], [`LoadOptions`], [`SamplingOptions`], ...);
 //! - `response`: decoded replies ([`ChatDelta`], [`RawMetrics`], [`ModelInfo`], [`RunningModel`], [`ShowInfo`], ...);
 //! - `ndjson`: [`NdjsonDecoder`], the chunk-boundary-safe line decoder every streaming endpoint uses;
-//! - `pull`: [`PullAggregator`], which folds `/api/pull` progress into one [`PullSummary`];
 //! - `error`: [`OllamaError`];
 //! - `decode` (private): Ollama's JSON replies and error messages mapped onto the response types and errors;
 //! - `stream` (private): the reader task behind every NDJSON stream (cancellation closes the connection at once).
@@ -17,7 +16,6 @@ mod client;
 mod decode;
 mod error;
 mod ndjson;
-mod pull;
 mod response;
 mod stream;
 mod wire;
@@ -25,7 +23,6 @@ mod wire;
 pub use client::OllamaClient;
 pub use error::OllamaError;
 pub use ndjson::NdjsonDecoder;
-pub use pull::{PullAggregator, PullSummary};
 pub use response::{
     ChatDelta, ChatStream, DoneReason, Expiry, ModelInfo, PullProgress, RawMetrics, RunningModel,
     ShowInfo,

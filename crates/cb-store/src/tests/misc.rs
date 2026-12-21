@@ -1,10 +1,10 @@
-//! The smaller repositories: app_meta, source cache and budget, catalog, search, vectors, stages, query log, audit
+//! The smaller repositories: app_meta, source cache and budget, search, vectors, stages, query log, audit
 //! idempotency keys, and resources.
 
 use std::time::Duration;
 
 use cb_types::{
-    EntryId, EntryKind, GutenbergRow, QueryLogEntry, QueryTrigger, RefineStyle, RefinementKind,
+    EntryId, EntryKind, QueryLogEntry, QueryTrigger, RefineStyle, RefinementKind,
     RefinementStatus, RunId, SearchHitKind, SourceId, Stage, StageState, SuggestionState,
     WaitReason,
 };
@@ -132,66 +132,6 @@ async fn source_cache_ttl_gc_and_budget() {
     })
     .await;
     assert_eq!(calls, 3);
-}
-
-#[tokio::test]
-async fn catalog_replace_all_and_search() {
-    let (s, _dir) = store();
-    let row = |id, title: &str, authors: &str, subjects: &str| GutenbergRow {
-        id,
-        title: title.into(),
-        authors: authors.into(),
-        subjects: subjects.into(),
-        language: "en".into(),
-        issued: "1999-01-01".into(),
-    };
-    let n = s
-        .catalog()
-        .replace_all(vec![
-            row(1, "Meditations", "Marcus Aurelius", "Stoics; Ethics"),
-            row(2, "Essays", "Michel de Montaigne", "French essays"),
-            row(3, "On the Shortness of Life", "Seneca", "Stoics; Time"),
-        ])
-        .await
-        .expect("replace");
-    assert_eq!(n, 3);
-    assert_eq!(s.catalog().count().await.expect("count"), 3);
-    let hits = s
-        .catalog()
-        .search("stoics".into(), 0)
-        .await
-        .expect("search");
-    let mut ids: Vec<u32> = hits.iter().map(|r| r.id).collect();
-    ids.sort_unstable();
-    assert_eq!(ids, vec![1, 3]);
-    assert_eq!(
-        s.catalog()
-            .search("montaigne".into(), 1)
-            .await
-            .expect("search")[0],
-        row(2, "Essays", "Michel de Montaigne", "French essays")
-    );
-    // Replacing drops what is no longer in the catalog, index included.
-    s.catalog()
-        .replace_all(vec![row(9, "Walden", "Thoreau", "Nature")])
-        .await
-        .expect("replace");
-    assert_eq!(s.catalog().count().await.expect("count"), 1);
-    assert!(
-        s.catalog()
-            .search("stoics".into(), 0)
-            .await
-            .expect("search")
-            .is_empty()
-    );
-    assert_eq!(
-        s.catalog()
-            .search("walden".into(), 0)
-            .await
-            .expect("search")
-            .len(),
-        1
-    );
 }
 
 #[tokio::test]

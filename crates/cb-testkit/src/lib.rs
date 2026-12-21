@@ -14,9 +14,7 @@ mod scholar;
 mod wire;
 
 pub use fixtures::fixture;
-pub use invariants::{
-    assert_no_unapproved_foreign_eviction, assert_ollama_invariants, assert_think_values,
-};
+pub use invariants::{assert_no_unapproved_foreign_eviction, assert_ollama_invariants};
 pub use ollama::{
     EvictionKind, FakeFootprint, FakeLoaded, FakeModel, FakeOllama, OllamaScript, RecordedRequest,
     ScriptedReply,

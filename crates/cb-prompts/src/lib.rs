@@ -1,9 +1,8 @@
 //! Every prompt, JSON schema, output validator, sampling preset and dialogue `ModeSpec` (DESIGN §4.8, §8.4, §8.9).
 //!
-//! Each prompt module (`analyze`, `rephrase`, `gloss`, `verify`, `annotate`, `bears`, `harvest`, `ledger`, `critic`,
-//! `seed_brief`) exposes a `build` function that returns a fully rendered [`cb_types::PromptRequest`] (messages,
-//! sampling preset, `think`, and the [`cb_types::ValidationCtx`] its validator needs), plus the wire type the model
-//! answers with. Wire types implement [`cb_types::Validate`] and [`cb_types::StructuredOutput`]: the schema is sent
+//! Each prompt module (`analyze`, `note`, `rephrase`, `gloss`, `verify`, `bears`, `harvest`, `critic`) exposes a
+//! `build` function that returns a fully rendered [`cb_types::PromptRequest`] (messages, sampling preset, `think`,
+//! and the [`cb_types::ValidationCtx`] its validator needs), plus the wire type the model answers with. Wire types implement [`cb_types::Validate`] and [`cb_types::StructuredOutput`]: the schema is sent
 //! as `format`, and the validator turns empty strings into `Option`, free strings into enums and model-copied text
 //! into exact substrings of the input before anything leaves this crate.
 //!
@@ -15,18 +14,15 @@
 //! The crate is pure: no I/O, no model calls. cb-llm executes the requests; cb-enrich and cb-dialogue drive them.
 
 pub mod analyze;
-pub mod annotate;
 pub mod bears;
 pub mod catalog;
 pub mod critic;
 pub mod dialogue;
 pub mod gloss;
 pub mod harvest;
-pub mod ledger;
 pub mod note;
 pub mod out;
 pub mod rephrase;
-pub mod seed_brief;
 pub mod verify;
 
 mod presets;
@@ -35,8 +31,3 @@ mod util;
 
 pub use out::{CommentOut, EntityOut, InsightOut, QuoteOut};
 pub use presets::sampling;
-
-/// Version of the prompt set as a whole. Each prompt also carries its own version in
-/// [`cb_types::PromptRequest::version`], which is what `ModelProvenance::prompt_version` and the stage idempotency
-/// keys record (§8.1); model-output schemas evolve through those versions, never through migrations (§5).
-pub const PROMPT_SET_VERSION: u32 = 1;

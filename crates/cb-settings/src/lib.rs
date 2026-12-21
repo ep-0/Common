@@ -185,7 +185,7 @@ mod tests {
     }
 
     /// v1.2 `ModelSettings`: no calibration or probe fields (they live in `app_meta` as `MachineFacts`),
-    /// `force_single_gpu_lane` off, `AnalyzeStrategy::Auto`, and `allow_evict_foreign` "ask".
+    /// `force_single_gpu_lane` off, and `allow_evict_foreign` "ask".
     #[test]
     fn model_settings_have_the_v1_2_shape() {
         let s = recommended(&dirs_under(r"C:\cb-test"));
@@ -199,10 +199,8 @@ mod tests {
             assert!(!models.contains_key(gone), "{gone} must not be a setting");
         }
         assert_eq!(models["force_single_gpu_lane"], false);
-        assert_eq!(models["analyze_strategy"], "auto");
         assert_eq!(models["allow_evict_foreign"], serde_json::Value::Null);
         assert_eq!(models["gpu_reservation_secs"], 120);
-        assert_eq!(s.models.analyze_strategy, AnalyzeStrategy::Auto);
     }
 
     #[test]

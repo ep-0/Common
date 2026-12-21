@@ -2,7 +2,7 @@
 //! against. Any change to a prompt's bytes shows up here (and must come with a version bump, §8.1).
 
 use cb_prompts::dialogue::{self, GuideParts, OPENER_USER_TEXT, Opener};
-use cb_prompts::{analyze, annotate, bears, critic, gloss, harvest, ledger, note, rephrase, seed_brief, verify};
+use cb_prompts::{analyze, bears, critic, gloss, harvest, note, rephrase, verify};
 use cb_types::{
     Challenge, CritiqueIssue, DialogueMode, EntryKind, Provenance, RefineStyle, StructuredOutput,
     TurnRole,
@@ -47,30 +47,6 @@ fn analyze_combined_user_kind_and_quote() {
     };
     let p = analyze::build(&input, Vec::new());
     assert_golden("analyze_combined_user_quote", &render_request(&p, None));
-}
-
-#[test]
-fn analyze_split() {
-    let vocab = vocab();
-    let input = analyze::Input {
-        note: NOTE,
-        kind_hint: Some((EntryKind::Question, Provenance::Heuristic)),
-        tag_vocab: &vocab,
-        user_source: None,
-    };
-    let [kind, tags, queries] = analyze::build_split(&input, Vec::new());
-    let mut out = render_request(&kind, Some(&analyze::KindPart::schema(&kind.ctx)));
-    out.push_str("\n##########\n");
-    out.push_str(&render_request(
-        &tags,
-        Some(&analyze::TagsPart::schema(&tags.ctx)),
-    ));
-    out.push_str("\n##########\n");
-    out.push_str(&render_request(
-        &queries,
-        Some(&analyze::QueriesPart::schema(&queries.ctx)),
-    ));
-    assert_golden("analyze_split", &out);
 }
 
 #[test]
@@ -141,29 +117,6 @@ fn verify() {
 }
 
 #[test]
-fn annotate() {
-    let items = [
-        annotate::Item {
-            id: "r1".into(),
-            title: "Habits: A Repeat Performance",
-            byline: "Wood, Neal (2007), Current Directions in Psychological Science".into(),
-            snippet: "Habits are learned dispositions to repeat past responses, triggered by context cues.",
-        },
-        annotate::Item {
-            id: "r2".into(),
-            title: "Identity-based motivation",
-            byline: "Oyserman (2015), Oxford Bibliographies".into(),
-            snippet: "People act in identity-congruent ways.",
-        },
-    ];
-    let p = annotate::build(NOTE, &items);
-    assert_golden(
-        "annotate",
-        &render_request(&p, Some(&annotate::Out::schema(&p.ctx))),
-    );
-}
-
-#[test]
 fn bears() {
     let notes = [
         "Trust is built in drops and lost in buckets. \u{2014} Kevin Plank",
@@ -203,28 +156,6 @@ fn harvest() {
 }
 
 #[test]
-fn ledger() {
-    let previous = ledger::Ledger {
-        user_positions: vec!["Author (turn 1): habits are votes for an identity".into()],
-        current_focus: "what counts as a vote".into(),
-        ..ledger::Ledger::default()
-    };
-    let folded = [
-        (
-            5,
-            TurnRole::User,
-            "A vote is any small act I choose deliberately.",
-        ),
-        (6, TurnRole::Assistant, "Is an unchosen habit a vote too?"),
-    ];
-    let p = ledger::build(&previous, &folded);
-    let mut out = render_request(&p, Some(&ledger::Ledger::schema(&p.ctx)));
-    out.push_str("\n##########\n");
-    out.push_str(&previous.render());
-    assert_golden("ledger", &out);
-}
-
-#[test]
 fn critic() {
     let passage = "Habits shape us. Everyone knows this, so it needs no argument.";
     let plain = critic::build(passage, None);
@@ -233,13 +164,6 @@ fn critic() {
     out.push_str("\n##########\n");
     out.push_str(&render_request(&focused, None));
     assert_golden("critic", &out);
-}
-
-#[test]
-fn seed_brief() {
-    let p =
-        seed_brief::build("An essay on habit.\n\nIt argues that habits are votes for an identity.");
-    assert_golden("seed_brief", &render_request(&p, None));
 }
 
 #[test]

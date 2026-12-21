@@ -1,5 +1,6 @@
 //! The rephrase prompt (`rephrase`, v1, §8.4): a meaning-preserving rewrite for thoughts, questions, observations,
-//! references and insights; never quotes or excerpts. Runs only after analyze and streams the `rewrite` field.
+//! references and insights; never quotes or excerpts. A new note is reworded by `note`, together with its
+//! cataloguing; this one is for its second attempt and for Reword. Change the rules for rewording in both.
 //!
 //! Messages: the byte-stable SYSTEM text, then one user message (`<must_keep>`, `<style>`, `<note>`). A retry (the
 //! faithfulness gate or the verifier rejected the first attempt, §8.5) adds a second user message listing the

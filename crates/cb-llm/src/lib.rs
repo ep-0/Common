@@ -10,7 +10,6 @@ pub mod gate;
 mod error;
 mod estimator;
 mod job;
-mod partial_json;
 mod profiles;
 mod repair;
 mod request;
@@ -22,7 +21,6 @@ pub use cb_types::CoResidencyReport;
 pub use error::LlmError;
 pub use estimator::TokenEstimator;
 pub use job::{DoneReasonT, EmbedKind, GenEvent, GenOutcome, GenRequest, JobHandle, Validated};
-pub use partial_json::PartialJsonString;
 pub use profiles::{LanePolicy, ModelProfiles, effective_profiles};
 pub use repair::local_json_repair;
 pub use request::build_chat;
@@ -77,18 +75,10 @@ mod contract_tests {
         // Type-checked only: the closures are never called.
         let _ = |s: &Scheduler, p: PromptRequest, owner: JobOwner| {
             assert_send(&s.structured::<Out>(
-                p.clone(),
+                p,
                 Priority::Background,
                 vec![ModelRole::Fast],
                 owner,
-            ));
-            assert_send(&s.structured_streaming::<Out>(
-                p,
-                Priority::Interactive,
-                vec![ModelRole::Primary],
-                owner,
-                "rewrite",
-                Box::new(|_| {}),
             ));
             assert_send(&s.embed(Vec::new(), EmbedKind::Document, Priority::Background));
             assert_send(&s.calibrate_primary(25.0));

@@ -4,7 +4,7 @@
 //! Module ownership after scaffold (§13): `scholar-core` owns this file, `hub`, `pacer`, `ratelimit`, `breaker`,
 //! `budget`, `plan`, `cache`, `provenance`, `querylog`, `sources/mod.rs` (the `registry()` list),
 //! `sources/{openalex,wikipedia,wikiquote,wikidata}.rs`, `parse/mod.rs` and `parse/{openalex,wikimedia}.rs`;
-//! `scholar-sources` owns the other `sources/*.rs` and `parse/*.rs` files and `gutenberg.rs`.
+//! `scholar-sources` owns the other `sources/*.rs` and `parse/*.rs` files.
 
 use std::collections::BTreeSet;
 use std::time::Duration;
@@ -19,7 +19,6 @@ mod breaker;
 mod budget;
 mod cache;
 pub mod guard;
-pub mod gutenberg;
 /// The further-reading link policy (lives in cb-types so the UI can re-check links without depending on cb-scholar).
 pub use cb_types::links;
 mod hub;
@@ -35,7 +34,7 @@ pub use breaker::Breaker;
 pub use cache::SourceCache;
 pub use hub::{ScholarHub, SourceEvent};
 pub use pacer::{Pacer, PacerPermit};
-pub use plan::{RetrievalPlan, plan_instant, plan_retrieval};
+pub use plan::{RetrievalPlan, plan_retrieval};
 pub use provenance::ProvenanceInput;
 pub use querylog::QueryLogSink;
 pub use ratelimit::RateGate;
@@ -120,9 +119,10 @@ pub enum SourceError {
     Private,
 }
 
-/// The offline Gutenberg catalog lives in cb-store (`gutenberg_books` + `gutenberg_fts`); cb-core implements this over
-/// `Store::catalog()`, so cb-scholar never depends on cb-store. The FTS query is built with cb_text-style quoting by the
-/// impl.
+/// The offline Gutenberg catalog, searched without cb-scholar depending on the store. Nothing in the app supplies one at
+/// present (cb-core passes `None`), so this source is never asked; only tests implement it. Its tables in the database
+/// (`gutenberg_books`, `gutenberg_fts`) stay empty; what filled and searched them is in git at 516cf9c. The impl quotes
+/// the terms for the full-text search.
 pub trait GutenbergIndex: Send + Sync {
     /// Full-text search over title and author; at most `limit` rows.
     fn search(&self, terms: String, limit: u32) -> BoxFuture<'static, Vec<GutenbergRow>>;
@@ -221,8 +221,6 @@ pub struct ScholarConfig {
     pub openalex_reserve_frac: f64,
     /// 0.005: below this many USD remaining, OpenAlex is skipped until midnight UTC.
     pub openalex_floor_usd: f64,
-    /// Opt-in raw-keyword Wikipedia lookup before analysis.
-    pub instant_wikipedia: bool,
 }
 
 impl ScholarConfig {
@@ -251,7 +249,6 @@ impl ScholarConfig {
             max_requests_per_entry: net.max_requests_per_entry,
             openalex_reserve_frac: net.openalex_reserve_frac,
             openalex_floor_usd: Self::OPENALEX_FLOOR_USD,
-            instant_wikipedia: net.instant_wikipedia,
         }
     }
 }

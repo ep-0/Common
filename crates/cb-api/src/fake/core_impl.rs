@@ -13,7 +13,7 @@ use cb_types::{
     DialogueId, DialogueMode, DialogueQuery, DialogueSummary, DialogueView, DocId, DraftCapture, EntryDetail,
     EntryId, EntryPatch, EntryQuery, EntrySummary, ExportFormat, Facets, FolderContents, Folio, HarvestResult,
     HeadlinePref, HostState, InsertFormat, InsertPayload, InsertTarget, InsightCandidate, JobId,
-    LessonPlace, LessonRef, LessonSay, LessonsCheck, LessonsFrom, LibraryNodeView, MachineFacts, ModelRole, ModelStatus, OpenedDoc, Page, PullProgressView,
+    LessonPlace, LessonRef, LessonSay, LessonsCheck, LessonsFrom, LibraryNodeView, ModelRole, ModelStatus, OpenedDoc, Page, PullProgressView,
     QuestionId, RankedResource, RecentDoc, RecoveryChoice, RecoveryItem, RefineStyle, Resource, ResourceId,
     SaveReason, SavedDoc, SearchHit, SecretsPatch, SecretsStatus, SessionState, Settings, SettingsEdit, Shelf,
     ShutdownReport, SnapshotMeta, SpellConfig, StageSet, StartDialogue, Suggestion,
@@ -970,14 +970,6 @@ impl CoreApi for FakeCore {
         self.call(|st, _| st.calibrate())
     }
 
-    fn benchmark(&self, model: String) -> Pending<CalibrationResult> {
-        self.call(move |st, _| st.benchmark(&model))
-    }
-
-    fn machine_facts(&self) -> Pending<MachineFacts> {
-        self.call(|st, _| Ok(st.machine.clone()))
-    }
-
     fn prewarm(&self, role: ModelRole) {
         let _ = role;
     }
@@ -1020,10 +1012,6 @@ impl CoreApi for FakeCore {
             st.secrets.apply(p);
             Ok(st.secrets.status())
         })
-    }
-
-    fn download_gutenberg_catalog(&self) -> StreamHandle<PullProgressView> {
-        self.stream(|st, tx, fx| st.download_catalog(tx, fx))
     }
 
     fn retry_ollama(&self) -> Pending<()> {
@@ -1095,7 +1083,7 @@ impl CoreApi for FakeCore {
 
 /// Where FakeCore tells the editor's Speller to keep learned words: a per-process folder under `%TEMP%`, never the
 /// library (cb-spell creates the file and its folder when a word is learned; §5.2 keeps the real one at
-/// `<data>\dict\user.dic`).
+/// `<config>\user.dic`).
 fn fake_user_dict() -> PathBuf {
     std::env::temp_dir()
         .join(format!("common-fake-{}", std::process::id()))

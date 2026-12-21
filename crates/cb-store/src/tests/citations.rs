@@ -69,7 +69,7 @@ async fn keys_are_assigned_on_every_insert_path_and_never_change() {
     assert_eq!(b.cite_key, "socrates-apology-38-2");
     assert_eq!(c.cite_key, "socrates-apology-38-3");
     let i = en
-        .create_insight(InsightCapture {
+        .create_insights(vec![InsightCapture {
             dialogue: cb_types::DialogueId::new(),
             turns: vec![],
             kind: InsightKind::Claim,
@@ -79,9 +79,10 @@ async fn keys_are_assigned_on_every_insert_path_and_never_change() {
             tags: vec![],
             seed: None,
             private: false,
-        })
+        }])
         .await
-        .expect("insight");
+        .expect("insight")
+        .remove(0);
     assert!(!i.cite_key.is_empty());
     for e in [&a, &b, &c, &i] {
         assert_eq!(resolves_to(&s, &e.cite_key).await, Some(e.id));

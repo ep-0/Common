@@ -185,8 +185,7 @@ pub struct QuoteAttribution {
     pub checked_at: Timestamp,
 }
 
-/// One row of the offline Project Gutenberg catalog (here so cb-store and cb-scholar share it without depending on
-/// each other).
+/// One row of the offline Project Gutenberg catalog, as `cb_scholar::GutenbergIndex` returns it.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct GutenbergRow {
     pub id: u32,

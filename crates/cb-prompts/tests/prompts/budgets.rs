@@ -1,11 +1,8 @@
-//! The byte-identical cataloguing prefix across Combined and Split, the sampling presets each builder uses per
-//! family, and the size budgets of every system prompt.
+//! The byte-identical cataloguing prefix, the sampling presets each builder uses per family, and the size budgets of
+//! every system prompt.
 
 use cb_prompts::dialogue::{self, COMMON_RULES};
-use cb_prompts::{
-    analyze, annotate, catalog, critic, gloss, harvest, ledger, rephrase, sampling, seed_brief,
-    verify,
-};
+use cb_prompts::{analyze, catalog, critic, gloss, harvest, rephrase, sampling, verify};
 use cb_types::{
     ChatRole, DialogueMode, EntryKind, ModelFamily, PromptRequest, Provenance, RefineStyle,
     TaskKind, TurnRole,
@@ -32,7 +29,7 @@ fn input<'a>(
 }
 
 #[test]
-fn catalog_prefix_is_byte_identical_across_combined_and_split() {
+fn catalog_prefix_is_byte_identical_whatever_the_hint() {
     let vocab: Vec<String> = vec!["habits".into(), "identity".into()];
     let note = "maybe habits are votes for who I want to be";
     for hint in [
@@ -41,17 +38,11 @@ fn catalog_prefix_is_byte_identical_across_combined_and_split() {
         Some((EntryKind::Quote, Provenance::User)),
     ] {
         let i = input(note, &vocab, hint);
-        let combined = analyze::build(&i, Vec::new());
-        let split = analyze::build_split(&i, vec!["x".into()]);
+        let request = analyze::build(&i, Vec::new());
         let prefix = catalog::prefix(note, &vocab);
         assert_eq!(prefix.len(), 6);
-        assert_eq!(combined.messages[..6], prefix[..]);
-        for p in &split {
-            assert_eq!(p.messages[..6], prefix[..], "{:?}", p.task);
-            assert_eq!(p.messages.len(), 7, "one task message after the prefix");
-            assert_eq!(p.messages[6].role, ChatRole::User);
-        }
-        assert_eq!(combined.messages.len(), if hint.is_some() { 7 } else { 6 });
+        assert_eq!(request.messages[..6], prefix[..]);
+        assert_eq!(request.messages.len(), if hint.is_some() { 7 } else { 6 });
         // The note and the tag vocabulary are the only variable bytes: the first five messages never change.
         let other = catalog::prefix("a different note", &[]);
         assert_eq!(other[..5], prefix[..5]);
@@ -74,18 +65,13 @@ fn approx(a: f32, b: f32) -> bool {
 fn builders_use_the_preset_of_their_task() {
     let vocab: Vec<String> = Vec::new();
     let note = "habits are votes";
-    let mut requests: Vec<PromptRequest> =
-        vec![analyze::build(&input(note, &vocab, None), Vec::new())];
-    requests.extend(analyze::build_split(&input(note, &vocab, None), Vec::new()));
-    requests.push(gloss::build("We are what we repeatedly do.", None));
-    requests.push(verify::build("a", "b"));
-    requests.push(harvest::build(&[(1, TurnRole::User, "hi")], ""));
-    requests.push(ledger::build(
-        &ledger::Ledger::default(),
-        &[(1, TurnRole::User, "hi")],
-    ));
-    requests.push(critic::build("A passage.", None));
-    requests.push(seed_brief::build("A long text."));
+    let requests: Vec<PromptRequest> = vec![
+        analyze::build(&input(note, &vocab, None), Vec::new()),
+        gloss::build("We are what we repeatedly do.", None),
+        verify::build("a", "b"),
+        harvest::build(&[(1, TurnRole::User, "hi")], ""),
+        critic::build("A passage.", None),
+    ];
     for p in &requests {
         assert_eq!(
             p.sampling,
@@ -110,13 +96,6 @@ fn builders_use_the_preset_of_their_task() {
     });
     assert_eq!(rephrase.sampling.num_predict, 64 + 3 * 3);
     assert!(approx(rephrase.sampling.temperature, 0.6));
-    let items = [annotate::Item {
-        id: "r1".into(),
-        title: "t",
-        byline: String::new(),
-        snippet: "s",
-    }];
-    assert_eq!(annotate::build(note, &items).sampling.num_predict, 40 + 60);
 }
 
 #[test]
@@ -162,7 +141,6 @@ fn sampling_presets_per_family() {
             TaskKind::Rephrase,
             TaskKind::Gloss,
             TaskKind::Annotate,
-            TaskKind::Ledger,
             TaskKind::Harvest,
             TaskKind::Critic,
         ] {
@@ -207,10 +185,6 @@ fn system_prompts_stay_within_budget() {
             verify::build("x", "y").messages[0].content.clone(),
         ),
         (
-            "annotate",
-            annotate::build("x", &[]).messages[0].content.clone(),
-        ),
-        (
             "bears",
             cb_prompts::bears::build::<&str>("x", &[]).messages[0].content.clone(),
         ),
@@ -219,32 +193,18 @@ fn system_prompts_stay_within_budget() {
             harvest::build(&[], "").messages[0].content.clone(),
         ),
         (
-            "ledger",
-            ledger::build(&ledger::Ledger::default(), &[]).messages[0]
-                .content
-                .clone(),
-        ),
-        (
             "critic",
             critic::build("x", None).messages[0].content.clone(),
-        ),
-        (
-            "seed_brief",
-            seed_brief::build("x").messages[0].content.clone(),
         ),
     ];
     for (name, system) in &systems {
         let n = system.chars().count();
         assert!(n <= MAX_SYSTEM_CHARS, "{name}: {n} characters");
         assert!(!system.trim().is_empty());
-        if *name == "seed_brief" {
-            assert!(!system.contains("Answer with JSON"), "plain-text output");
-        } else {
-            assert!(
-                system.contains("Answer with JSON"),
-                "{name}: JSON tasks carry the marker"
-            );
-        }
+        assert!(
+            system.contains("Answer with JSON"),
+            "{name}: JSON tasks carry the marker"
+        );
     }
     let prefix: usize = catalog::prefix("", &[])
         .iter()

@@ -9,16 +9,12 @@
 //! arXiv summary), and plain-text abstracts are full of `x<y` and `0<p<1`. So only real tags are treated as markup
 //! ([`markup_text`]); any other `<` is literal text, and the arXiv summary (already decoded by the XML reader) is never
 //! decoded again.
-//!
-//! JSON records are read one at a time and leniently ([`records`], [`lenient_vec`], [`lenient_count`]): a `null`
-//! list, an out-of-range count or one odd record drops a field or that record, never the whole page.
 
 use std::sync::LazyLock;
 
 use cb_types::{Resource, ResourceId, ResourceKind, SourceHit, SourceId};
 use regex::Regex;
 use serde::Deserialize;
-use serde::de::{DeserializeOwned, Deserializer};
 use serde_json::Value;
 
 use super::{SNIPPET_CHARS, clean_text, collapse_ws, cut_snippet, decode_entities, json_error};
@@ -72,63 +68,6 @@ pub(super) fn markup_text(raw: &str) -> String {
     } else {
         collapse_ws(&decode_entities(raw))
     }
-}
-
-// ------------------------------------------------------------------------------------------------------------------
-// Lenient JSON
-
-/// The records of a result list, each read on its own: a record that does not fit `T` is skipped (logged at debug),
-/// so one odd record cannot fail a whole page. A missing or `null` list is empty; a list that is not an array is a
-/// parse error (the response has another shape).
-#[allow(dead_code)] // TODO(prototype): wire the lenient readers into the opt-in parsers.
-fn records<T: DeserializeOwned>(source: &str, list: Option<Value>) -> Result<Vec<T>, SourceError> {
-    match list {
-        None | Some(Value::Null) => Ok(Vec::new()),
-        Some(Value::Array(items)) => Ok(items
-            .into_iter()
-            .filter_map(|item| match serde_json::from_value(item) {
-                Ok(record) => Some(record),
-                Err(e) => {
-                    tracing::debug!(source, error = %e, "a scholarly record of an unexpected shape was skipped");
-                    None
-                }
-            })
-            .collect()),
-        Some(_) => Err(SourceError::Parse(format!(
-            "{source}: the result list is not an array"
-        ))),
-    }
-}
-
-/// A list read leniently (`#[serde(default, deserialize_with = "lenient_vec")]`): `null` is empty, an element that
-/// does not fit `T` is dropped, and a lone value is a one-element list. serde's `default` alone covers only a missing
-/// field, so an explicit `null` would fail the record.
-#[allow(dead_code)] // TODO(prototype): wire the lenient readers into the opt-in parsers.
-pub(super) fn lenient_vec<'de, D, T>(d: D) -> Result<Vec<T>, D::Error>
-where
-    D: Deserializer<'de>,
-    T: DeserializeOwned,
-{
-    Ok(match Value::deserialize(d)? {
-        Value::Null => Vec::new(),
-        Value::Array(items) => items
-            .into_iter()
-            .filter_map(|v| serde_json::from_value(v).ok())
-            .collect(),
-        one => serde_json::from_value(one).ok().into_iter().collect(),
-    })
-}
-
-/// A count read leniently (`#[serde(default, deserialize_with = "lenient_count")]`): a non-negative integer
-/// (saturated at `u32::MAX`) or a string of one; anything else (`null`, `-1`, `"n/a"`) is unknown.
-#[allow(dead_code)] // TODO(prototype): wire the lenient readers into the opt-in parsers.
-pub(super) fn lenient_count<'de, D: Deserializer<'de>>(d: D) -> Result<Option<u32>, D::Error> {
-    let saturate = |c: u64| u32::try_from(c).unwrap_or(u32::MAX);
-    Ok(match Value::deserialize(d)? {
-        Value::Number(n) => n.as_u64().map(saturate),
-        Value::String(s) => s.trim().parse::<u64>().ok().map(saturate),
-        _ => None,
-    })
 }
 
 // ------------------------------------------------------------------------------------------------------------------

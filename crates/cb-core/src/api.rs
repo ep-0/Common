@@ -23,7 +23,7 @@ use cb_types::{
     DialogueId, DialogueMode, DialogueQuery, DialogueSummary, DialogueView, DocId, DraftCapture, EntryDetail,
     EntryId, EntryKind, EntryPatch, EntryQuery, EntrySummary, EventSink, ExportFormat, Facets, FolderContents, Folio, HarvestResult,
     HeadlinePref, InsertFormat, InsertPayload, InsertTarget, InsightCandidate, JobId,
-    LessonPlace, LessonRef, LessonSay, LessonsCheck, LessonsFrom, LibraryNodeView, LoadedInfo, MachineFacts, ModelRole, ModelStatus, OpenedDoc, Page, Priority,
+    LessonPlace, LessonRef, LessonSay, LessonsCheck, LessonsFrom, LibraryNodeView, LoadedInfo, ModelRole, ModelStatus, OpenedDoc, Page, Priority,
     PullProgressView, QuestionId, RankedResource, RecentDoc, RecoveryChoice, RecoveryItem,
     RefineStyle, Resource, ResourceId, SaveReason, SavedDoc, SearchHit, SearchHitKind, Secrets,
     SecretsPatch, SecretsStatus, SessionState, Settings, SettingsEdit, Shelf, ShutdownReport, SnapshotMeta,
@@ -134,11 +134,12 @@ impl Core {
         self.events.emit(e);
     }
 
-    /// Finds related notes for those that have none yet. Once the small model that matches by meaning is there, it
-    /// first reads the notes it has not seen, and then every note is matched anew. Takes a while; nothing waits for it.
+    /// Finds related notes for those that have none yet. With the small model that matches by meaning, it first reads the
+    /// notes it has not seen; if it read any, or one was caught since the others were matched, every note is matched anew:
+    /// the new one may be nearer to an old one than those it was matched with. Takes a while; nothing waits for it.
     pub(crate) async fn match_notes(&self) {
         let _one_at_a_time = self.matching.lock().await;
-        let mut read = 0;
+        let (mut read, mut all) = (0, false);
         if let Some(model) = self.settings().models.embedding.map(|e| e.name)
             && self.client.tags().await.is_ok_and(|all| all.iter().any(|m| m.name == model))
         {
@@ -146,11 +147,11 @@ impl Core {
                 tracing::warn!(%e, "could not check the size of the vectors");
             }
             match self.semantic.backfill(Box::new(|_, _| {})).await {
-                Ok(n) => read = n,
+                Ok(n) => (read, all) = (n, n > 0 || self.store.stages().links_are_behind().await.unwrap_or(false)),
                 Err(e) => tracing::warn!(%e, "could not read all notes for matching them by meaning"),
             }
         }
-        match self.enricher.relate(read > 0).await {
+        match self.enricher.relate(all).await {
             Ok(n) if n > 0 => tracing::info!(n, read, "looked for related notes"),
             Ok(_) => {}
             Err(e) => tracing::warn!(%e, "could not look for related notes"),
@@ -365,17 +366,6 @@ impl CoreImpl {
             res.resolve(r);
         });
         pending
-    }
-
-    /// A stream that yields one error item: for features the prototype lacks.
-    fn unavailable_stream(what: &str) -> StreamHandle<PullProgressView> {
-        let (tx, rx) = async_channel::bounded(1);
-        let _ = tx.try_send(pull_view(
-            NOT_IN_PROTOTYPE.into(),
-            true,
-            Some(what.to_owned()),
-        ));
-        StreamHandle::new(rx, Arc::new(|| {}))
     }
 }
 
@@ -1708,18 +1698,6 @@ impl CoreApi for CoreImpl {
         })
     }
 
-    fn benchmark(&self, _model: String) -> Pending<CalibrationResult> {
-        Pending::ready(Err(unavailable("benchmarking other models")))
-    }
-
-    fn machine_facts(&self) -> Pending<MachineFacts> {
-        // TODO(prototype): persist calibration and co-residency results.
-        Pending::ready(Ok(MachineFacts {
-            calibration: None,
-            co_residency: None,
-        }))
-    }
-
     fn prewarm(&self, role: ModelRole) {
         if !self.0.stopped.load(Ordering::Acquire) {
             let _g = self.0.rt.enter();
@@ -1776,11 +1754,6 @@ impl CoreApi for CoreImpl {
             c.hub.set_config(scholar_cfg(&c.settings(), s.clone()));
             Ok(secrets_status(&s))
         })
-    }
-
-    fn download_gutenberg_catalog(&self) -> StreamHandle<PullProgressView> {
-        // TODO(prototype): the local Gutenberg catalog.
-        Self::unavailable_stream("the Project Gutenberg catalog download")
     }
 
     fn retry_ollama(&self) -> Pending<()> {

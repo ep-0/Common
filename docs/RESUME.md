@@ -1,25 +1,34 @@
-# Common — where the build stopped (2026-12-16)
+# Common: what was done, and when
 
-Everything below is committed to git: the work up to the scroll bars on 2026-12-20 as `57ea690` (on top of `3cca9bf`), and
-ideas 20 to 36 the same day as `3d0ff8e`, ideas 37 to 45 merged in from branch `ideas-37-45`. Where a paragraph says "uncommitted", that was true when it was written.
-All workflow progress is journaled: resuming re-uses every finished agent and only re-runs unfinished ones.
+A dated log, newest first. **What the project is, how it is built and what to watch for is in [`PROJECT.md`](PROJECT.md): read
+that first.** Where a paragraph says "uncommitted", that was true when it was written; everything here is in git now (the work up to
+the scroll bars as `57ea690`, ideas 20 to 36 as `3d0ff8e`, ideas 37 to 45 merged as `516cf9c`).
 
 **What to build next: [`TODO.md`](TODO.md)** (2026-12-18).
 
+**Clean-up (2026-12-21):** [`PROJECT.md`](PROJECT.md) was written for whoever goes on with this. The folder `target\paused` that
+older entries name is gone: the app from before ideas 37 to 45 is `dist\previous\Common-before-37.exe`, the two books for the
+trials are in `testdata\real-books` (not in git), and the scripts worth keeping are in `tools\scripts`. Plans and samples that
+no longer said anything true, and code nothing used (about 10,000 lines with its tests, `tools/cb-eval` among it), were removed; git has them
+(`516cf9c` is the last commit with all of it). `docs/contracts.md` was written again from the code. All 2,366 tests pass (31
+ignored); there are fewer than before because the tests of removed code went with it. Readers of the change found one thing it
+had altered, now put right: old notes were matched with newer ones at a start only because rewordings were counted as unread;
+`Core::match_notes` now asks whether a note was caught since (`cb-core/tests/related.rs`). `dist\Common.exe` is still the build
+from before the clean-up. Not removed, but faults of the app they came upon, are in `PROJECT.md` §11.
+
 **Ideas 37 to 45 (2026-12-20): done and installed** in `dist\Common.exe` (21:00); the one before is
-`target\paused\Common-before-37.exe`. Chosen: 37 where I stopped, 38 the same essay on both sides, 41 from the quotation back to
+`dist\previous\Common-before-37.exe`. Chosen: 37 where I stopped, 38 the same essay on both sides, 41 from the quotation back to
 the book, 42 Stephanus and Bekker numbers, 43 scanned books (Windows' own text recognition), 44 EPUB beside the essay, 45
 dropped files and books in the bibliography (`TODO.md`, "Proposed later on 2026-12-20"). Built on branch `ideas-37-45` and merged into
 `master` the same night, at the person's word. Database step 12 (`where_stopped`) is new.
 - Four builders; two reviews (6 essay-side, 18 book-side faults); a trial on two real books, Plato's complete Dialogues
-  (Standard Ebooks EPUB) and Taylor's 1907 Metaphysics I (Internet Archive scan), kept in `target\paused\real-books`. Every fix
+  (Standard Ebooks EPUB) and Taylor's 1907 Metaphysics I (Internet Archive scan), kept in `testdata\real-books`. Every fix
   was checked by a reader of its own, and the faults those found were fixed too: EPUB Find's starting place, EPUB footnotes
   naming the work (groups of works, the contents' own nesting, one-work books), and seven in quotations from scans (text told
   from notes by line spacing, running heads, columns, drop caps, short marks found back, covers, co-authors). Words divided at
   a line's end without a hyphen are mended with the essays' dictionary too ("intelli / gent" over a page break).
 - All 2,482 tests passed at 20:35 (35 ignored); the four crates changed after it, 484 tests, at 20:50. The real-book trials
-  are `#[ignore]` tests that take the book's path from an environment variable; `target\paused\lanes-tools\trials.ps1` runs them
-  all (logs `real-*.log` beside it). They pass, and the footnotes read "Republic, bk. VII", "Laws, bk. VII".
+  are `#[ignore]` tests that take the book's path from an environment variable; `tools\scripts\trials.ps1` runs them all. They pass, and the footnotes read "Republic, bk. VII", "Laws, bk. VII".
 - Memory with the Dialogues open (debug): private 45 MB before, 97 MB after opening, 87 MB at the end; the book's parsed text
   alone is about 32 MB of it. Not measured again in release.
 - Left, none of it found to do harm: the book's word list is gathered once when a book opens, so a picture-only scan's is
@@ -36,8 +45,8 @@ in `crates/cb-types/src/brand.rs` (that file says what else to change next time)
 settings and keys from the `CommonBook` AppData folders (`cb_core::adopt_previous`, `cb_store::copy_database`); the old
 folders are only read, and the move does not finish if the old app was used meanwhile. Essays stay in `Documents\Common Book` where that folder exists; new installs use
 `Documents\Common`. `CB_HOME=<folder>` runs the app on a copy of someone's data. The program to
-open is `dist\Common.exe`; the old one is in `dist\old version` (notes written there after the move do not reach Common).
-`cargo xtask check-contracts` fails: the listing in `docs/contracts.md` has not been regenerated since the first snapshot. The repository folder keeps its name, and
+open is `dist\Common.exe`.
+The repository folder keeps its name, and
 older documents below still say "Common Book" for the product.
 
 **Ideas 20 to 36 (2026-12-20): done** (`TODO.md`, "Proposed on 2026-12-20"; 28 to 34 were turned down). Built in four groups,
@@ -125,7 +134,7 @@ from an idea and the ways back `cb-ui-screens/src/from_lesson.rs`. Lessons that 
 Gödel, Escher, Bach quote nothing (the book is in copyright) and were written and checked without its text; least sure are what
 the end of Chapter VIII says of consistency proofs, the order of teams, signals and symbols (XI), explicit Henkin sentences
 (XVI), the names of the Church-Turing versions (XVII) and the forecasts (XIX). Full test run: 2,168 passed. Not tried: the dialogues with a real model (does it invent quotations, or
-give the points away?). Do not delete `target\paused`.
+give the points away?).
 
 **The big batch (2026-12-19): done.** Groups 2 to 5 of `docs/TODO.md` are built, merged and in this folder, uncommitted since
 `3cca9bf`. Full test run: 1,933 passed, 8 failed; after the fixes all 544 tests of the affected crates pass. The release
@@ -141,7 +150,7 @@ Ctrl+Alt+J from another program. It is `dist\Common.exe`.
   (`CaptureOverlay::fit`), and its own window with it; `CB_SCREEN=capture-window` opens that window.
 - Never tried with a real model: how fast and how good the new one-request notes are. Not tried by
   hand either: the model downloads, and a Word file with footnotes opened in Word.
-- Run the whole test suite with `-j 7`, and with `-j 4` while a game is running: otherwise the compiler runs out of memory
+- Run the whole test suite with `-j 5`, and never while a game is running: otherwise the compiler runs out of memory
   and fails with strange errors ("invalid metadata files", "internal compiler error", os error 1455).
 
 **Calmer look and six requests (2026-12-18):**
@@ -156,92 +165,7 @@ Ctrl+Alt+J from another program. It is `dist\Common.exe`.
 - Readings: `cb_rank::Topics` decides whether a hit is about the note at all; a note written offline waits and is searched
   later (`find_reading`, `resume_offline`).
 
-## Prototype status (2026-12-16, reduced rigor)
-A working prototype exists: the `ui/` staging workspace is merged into the root workspace (`ui/cb-richtext` moved to
-`crates/cb-richtext`; `ui/*` and `app/common` are members; GUI pins gpui-kit =1.0.0, gpui_platform =0.3.0,
-icu_segmenter =2.4.0 are in the root `[workspace.dependencies]`; root `Cargo.lock` kept every old pin and added the
-UI packages). serde_json now has `preserve_order` workspace-wide (gpui turns it on anyway), so the cb-prompts goldens
-were re-blessed with the key order the app really sends.
-
-**Run it** (PowerShell):
-- Build: `$env:CARGO_TARGET_DIR="C:\Users\evanp\Common Book\target\p1"; cargo build -p common --release --locked -j 8`
-- Start: `& "C:\Users\evanp\Common Book\target\p1\release\common.exe"` (`CB_SCREEN=book|essay|dialogue|settings`
-  picks the first screen; `CB_LOG=debug` for more logging).
-- Log: `%LOCALAPPDATA%\Common\data\logs\common.YYYY-MM-DD.log`. Data: `%LOCALAPPDATA%\Common\data`,
-  settings `%APPDATA%\Common\config`, library `Documents\Common` (or the older `Documents\Common Book`).
-- Debug/dev: `cargo run -p common` (console attached); UI-only on FakeCore: `cargo run -p cb-ui-screens --example prototype`.
-  Pictures of a screen without opening a window: set `CB_SHOT=<file.png>` for that example, with `CB_SCREEN`
-  (`book+` shows it in use), `CB_LOOK=light` and `CB_TEXT=1.3` as needed.
-- Tests: `cargo test --workspace --locked --no-fail-fast -j 8` (green).
-- Further reading (2026-12-16): "sources" now mean further reading on the idea, not evidence for the note: the catalog prompt names topics/philosophers/works (metaphysics first) and may return no queries for trivial notes (empty plan); SEP/IEP planned first, authority weighted up and single papers down in cb-rank; essay passages get a model analysis (pseudo-analysis fallback); UI labels "Further reading" / "Reading" with a quiet "Nothing to read further here."
-- Source links (2026-12-16): one link policy in `cb_types::links` (re-exported as `cb_scholar::links`): `resolve_links` gives each source at most one primary link (SEP/IEP/Wikipedia entry, Open Library page, Gutenberg text, `https://doi.org/<doi>` for papers; never OpenAlex entity URLs) and one optional free copy, only on a commented host allowlist (PDFs only as a free copy on open repositories), with URL hardening (https, no userinfo/IP/port/punycode, no executable/archive paths, no redirect params, utm_* stripped). `RankedResource.links` carries the result (raw `url`/`oa_url` untouched in the DB); the UI shows title -> primary, muted destination domain, "Free to read" or a self-built "Find in library" search (Open Library / PhilPapers), and re-checks with `links::recheck` before `open_url`. The "Open" button is gone.
-
-**Works**: `app/common/src/main.rs` follows DESIGN §6.4 (register main thread, KillSwitch, AppDirs, recovery
-registry, panic hook, settings + secrets, tracing to a daily log file, `cb_core::start` on its own runtime with the real
-Ollama host, gpui-kit + Studio theme + fonts, 1440x900 Workspace window, app icon embedded). Close = Tier 0
-(`CoreApi::shutdown(1500 ms)` while the window exists, then quit); `on_app_quit` = Tier 1 `emergency_stop`. Smoke run of
-the release exe: core up in ~60 ms, found the running Ollama 0.40.14 (External), window opened; WM_CLOSE gave
-`mode=external killed=false unloaded=[]`, exit code 0, no stray process, Ollama processes untouched. Screens (on the
-real core): Welcome, Essay (WYSIWYG editor + toolbar + Related/Sources/Discuss inspector, autosave), Common Book
-(list/detail/filters/version history), Capture (Ctrl+J), Dialogue (streaming), Settings → Models, command palette.
-
-**Stubbed (TODO(prototype))**: single-instance check and file hand-off; the §9.6 database recovery window (a start
-failure shows a message box and exits); the "Closing..." overlay and the Save/Don't save prompt; session restore;
-lossy non-blocking log appender (logging is synchronous); calibration/co-residency persistence, model-call audit log,
-dialogue book context, export bibliography, `check_external_change`, `retry(job)`, benchmark, Gutenberg catalog;
-enrich call cap, Verify/Provenance/Annotate stages, split Analyze, Wikipedia quick lookups; Book sidebar sub-rows
-(`WorkspaceEvent::BookView`) not wired; Dialogue polls instead of events; find/replace, Insert menu, toolbar icons;
-`restore_version` (G1), recommended dialogue mode (G13), dialogues-about-this-essay (G7); cb-eval is a stub.
-
-**Known bugs / gaps**: settings changes do not move the library; a missing configured library folder is created
-instead of reported; the recovery registry flushes every unsaved doc; Escape in the find/link bar may only clear the
-text; copying inside a list item can copy the whole item; restoring an older original adds a new version; 5 cb-llm and
-6 cb-prompts reviewer tests are #[ignore]d; the UI was not visually re-checked on the real core in this pass (it was
-on FakeCore). `docs/design/ui-prototype.md` still describes the staging workspace.
-- Delete notes (2026-12-16): Book ⋯ → Delete or the Delete key (list focused) soft-deletes via `delete_entry(SoftDelete)`, selects the next row, and shows "Moved to trash · Undo" (Undo = `DeleteMode::Restore`, which also clears `archived`). Store queries already exclude `deleted_at` rows.
-- Open sources (2026-12-16): source rows (Book detail Sources, essay inspector Sources; shared `essay::source_row`) have a clickable title + Open button → `cx.open_url`; link = url, else oa_url, else `https://doi.org/<doi>`; only http(s) (`essay::source_link`).
-- Safe searching (2026-12-16): the analyze/annotate prompts forbid harmful practical queries (hard topics get only academic queries; when in doubt none), and `cb_scholar::guard` (`is_query_safe`, `is_result_safe`) deterministically drops unsafe queries in the plan builder, `plan_instant` and `ScholarHub` fan-out (logged at info as a hash only) and filters unsafe results in the hub and the enricher before ranking.
-
-## Rigor change (2026-12-16)
-Git tag `full-rigor-checkpoint` (commit dda7688) is the last state built with full adversarial review.
-After it, a reduced-rigor "prototype sprint" runs (no per-unit reviews), resumable with:
-Workflow `{scriptPath: "C:\Users\evanp\.claude\projects\C--Users-evanp-Common-Book\21d39221-288c-4b6b-8419-a34c3999580c\workflows\scripts\prototype-sprint-wf_c8e7b527-abf.js", resumeFromRunId: "wf_c8e7b527-abf"}`.
-It supersedes steps 1–3 below. To go back to full rigor later, review everything changed since the tag (`git diff full-rigor-checkpoint`).
-
-## Done
-- Research, model benchmark (qwen3.5:9b primary at num_ctx 16384; qwen3.5:4b fast; qwen3.6:35b-a3b opt-in Deep with `draft_num_predict: 0`): `docs/research/`.
-- Architecture: `docs/DESIGN.md` (v1.2; v1.3 fold-in partly written by the UI planner, see below).
-- UI: nine user-approved Studio mockups (`docs/mockups/project/Studio-*.dc.html`, canvas https://claude.ai/artifact/Uha42GzWksrpXNVfiS6yH2), spec `docs/design/studio-ui.md`, tokens/theme JSON, API gaps `docs/design/studio-api-gaps.md`.
-  Decisions: Studio dark; declutter; originals only via ⋯ → Version history; WYSIWYG + toolbar + paragraph styles; Title = `#`, H1–H3 = `##`–`####`; Ctrl+K link, Ctrl+P palette.
-- WYSIWYG editor design (reviewed, revision 2): `docs/design/richtext-editor.md`; tested prototype copied to `docs/research/probes/richtext-probe`.
-- Side research: fonts (`docs/research/fonts`), Ollama 0.40.14→0.40.22 delta, live scholarly API samples (`docs/research/api-samples`, note the Wikiquote/OpenAlex/IEP mismatches), dependency audit (docx-rs pulls zip 8.6.0 with 8 RustSec advisories — resolve before release), app icon (`docs/design/brand`).
-- Non-UI workspace (root `Cargo.toml`, `crates/*`, `xtask`, `tools/cb-eval`): scaffold + frozen interfaces (`docs/contracts.md`); implemented, reviewed and fixed: cb-types, cb-text, cb-settings, cb-testkit, cb-spell, cb-api (+FakeCore), xtask, cb-faithful, cb-rank, cb-docs, cb-ollama, cb-store, cb-scholar (core part). Implemented + reviewed, fix pending: cb-ollama-host, cb-prompts, cb-scholar (sources). Implemented, review pending: cb-llm.
-- UI plan: `docs/design/ui-plan.md` and `docs/design/contract-delta-v1.3.md` written by the planner (NOT yet reviewed).
-
-- REDUCED-RIGOR prototype pass (2026-12-16): HIGH findings fixed in cb-ollama-host, cb-prompts, cb-scholar (sources, plus the
-  half-applied fix agent's work completed); cb-semantic and cb-dialogue implemented lean (TODO(prototype) markers for folds,
-  boosts, book changes); cb-eval is a compiling stub (`run_cli` returns an error); 5 unfixed cb-llm review reproducers
-  (`tests/review_gate.rs`, `tests/review_sched.rs`) are #[ignore]d. `cargo build/test --workspace --locked` are green.
-
-- REDUCED-RIGOR pass 2 (2026-12-16): cb-enrich (lean sequential stage pipeline: Embed/Link, Analyze, Refine with
-  faithfulness gate + one Minimal retry, Retrieve via ScholarHub default sources, Rank; Verify/Provenance/Annotate and the
-  call cap are TODO(prototype)) and cb-core (real CoreApi over store/enrich/dialogue/semantic/docs/settings; Ollama via
-  cb-ollama-host: spawn only if not running and allowed, quit unloads only our models and stops only our server;
-  KillSwitch, ArcSwap RecoveryRegistry, panic hook, crash marker, capture-journal replay). Unneeded methods return
-  "Not available in this prototype". `crates/cb-core/examples/smoke.rs` ran against the real Ollama (External 0.40.14,
-  tags only, nothing loaded/unloaded). New tests: `crates/cb-core/tests/boot.rs` (incl. capture -> refine via FakeOllama).
-
-## Not done (in order)
-1. Core build, remaining: fix ollama-host, prompts, scholar-sources; review+fix llm; implement/review/fix semantic, dialogue, eval, enrich, core; final workspace verify.
-   Resume: Workflow `{scriptPath: "C:\Users\evanp\.claude\projects\C--Users-evanp-Common-Book\21d39221-288c-4b6b-8419-a34c3999580c\workflows\scripts\common-book-core-build-wf_b1802c4d-633.js", resumeFromRunId: "wf_b1802c4d-633"}`
-2. UI wave A (plan review → staging `ui/` workspace scaffold → rich-text engine, toolbar, theme/fonts, shell units, each reviewed and fixed).
-   Resume: Workflow `{scriptPath: "C:\Users\evanp\.claude\projects\C--Users-evanp-Common-Book\21d39221-288c-4b6b-8419-a34c3999580c\workflows\scripts\ui-wave-a-wf_64ebe645-09e.js", resumeFromRunId: "wf_64ebe645-09e"}`
-   (The `ui/` staging workspace has not been created yet.)
-3. Apply `contract-delta-v1.3.md`, merge `ui/` into the root workspace (move `ui/cb-richtext` → `crates/cb-richtext`), UI wave B (screens, app binary), whole-workspace adversarial review, end-to-end run (Ollama started only if needed; only what the app started is stopped/unloaded).
-4. Optional short tasks that were paused (journal `wf_322f7ae8-a71`, script `...\workflows\scripts\side-quests-wf_322f7ae8-a71.js`): CF_HTML codec, paste converter choice, Markdown edge-case corpus (partial files in `docs/research/richtext-corpus`), capture corpus (partial in `docs/research/capture-corpus`), icon check.
-
-## Notes
-- Build from PowerShell (Git Bash's `link` shadows MSVC), Rust 1.100.1 (pinned), target pools `target\p0..p3` (core) and `target\ui0..ui1` (UI).
-- Scratchpad files (screenshots, shot.ps1) may be cleared by Windows; durable copies of probes are under `docs/research/probes`.
-- The Ollama tray app was started once by an early `ollama list` during research; close it from the tray if you do not want it running.
-- `.cargo/config.toml` has a placeholder `CB_PROJECT_URL` to replace before release.
+**Before that (2026-12-15 and 16):** research, a benchmark of the models, the design (`DESIGN.md`), the approved Studio mockups
+(`mockups/project/Studio-*.dc.html`), the crates without a window, and a first working prototype. The tag
+`full-rigor-checkpoint` (`dda7688`) is the last state in which every part had been reviewed by someone who tried to break it;
+what came after was built faster, with fewer reviews (`git diff full-rigor-checkpoint` shows all of it).

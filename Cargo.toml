@@ -1,7 +1,7 @@
 [workspace]
 resolver = "3"
 # crates/* never depend on gpui; the GUI lives in ui/* (Studio UI) and app/common (the binary).
-members = ["crates/*", "tools/cb-eval", "xtask", "ui/*", "app/common"]
+members = ["crates/*", "xtask", "ui/*", "app/common"]
 
 [workspace.package]
 version = "0.1.0"
@@ -73,7 +73,6 @@ pulldown-cmark = { version = "0.13.6", default-features = false, features = ["ht
 comrak = { version = "1.4", default-features = false }
 unicode-segmentation = "1.14"
 unicode-normalization = "0.1.26"
-nucleo-matcher = "0.3.1"
 similar = "2.7"                               # shared with gpui-component
 strsim = "0.11.1"
 regex = "1.13"

@@ -75,7 +75,7 @@ pub(super) fn is_dialogue(task: TaskKind) -> bool {
 /// Options the public `GenRequest` cannot carry.
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct JobOpts {
-    /// The caller (the repair ladder) writes the `llm_audit` records itself.
+    /// The caller (the repair ladder) reports its attempts to `audit` itself.
     pub audited_by_caller: bool,
     pub prompt_id: Option<&'static str>,
     pub prompt_version: Option<u32>,

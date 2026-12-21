@@ -10,7 +10,7 @@
 <script>
 // Local preview harness for STATIC .dc.html mockups (no {{holes}}):
 // extracts <helmet> head nodes and the <x-dc> markup and renders them as a plain page.
-const f = new URLSearchParams(location.search).get('f') || 'Main.dc.html';
+const f = new URLSearchParams(location.search).get('f') || 'Studio-Write.dc.html';
 fetch('project/' + f, { cache: 'no-store' }).then(r => r.text()).then(src => {
   const doc = new DOMParser().parseFromString(src, 'text/html');
   const xdc = doc.querySelector('x-dc');

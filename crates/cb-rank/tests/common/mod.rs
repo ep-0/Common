@@ -2,10 +2,7 @@
 
 #![allow(dead_code)]
 
-use cb_types::{
-    RankedResource, Resource, ResourceId, ResourceKind, ScoreFeatures, SourceHit, SourceId,
-    SuggestionState,
-};
+use cb_types::{Resource, ResourceId, ResourceKind, SourceHit, SourceId};
 
 /// A resource from one source's result list (`rank` is 1-based).
 pub fn res(source: SourceId, kind: ResourceKind, title: &str) -> Resource {
@@ -89,28 +86,6 @@ impl ResourceExt for Resource {
             h.native_id = id.to_owned();
         }
         self
-    }
-}
-
-/// A ranked resource with only a score (features zeroed), for MMR tests.
-pub fn ranked(source: SourceId, title: &str, score: f32) -> RankedResource {
-    let resource = res(source, ResourceKind::Paper, title);
-    RankedResource {
-        links: cb_types::links::resolve_links(&resource),
-        resource,
-        score,
-        features: ScoreFeatures {
-            semantic: None,
-            lexical: 0.0,
-            rrf: 0.0,
-            llm: None,
-            authority: 0.0,
-            impact: 0.0,
-            access: 0.0,
-        },
-        relation: None,
-        why: None,
-        state: SuggestionState::Suggested,
     }
 }
 

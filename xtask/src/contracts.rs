@@ -1,7 +1,6 @@
 //! `cargo xtask check-contracts` and `cargo xtask contracts [--write]` (DESIGN §3.2, §13 `devtools`):
 //!
 //! - the public API of `cb-types`, `cb-api` and every crate's `lib.rs` exports, diffed against `docs/contracts.md`;
-//! - the `.set_value(` guard: in `cb-ui-editor`, only [`SET_VALUE_ALLOWED_FILE`] may call it (it clears undo history);
 //! - the lifecycle guard: `.unload(` / `.load(` on `OllamaClient` in non-test code outside [`LIFECYCLE_GATE_FILE`]
 //!   fails (§7.4: one gate decides every unload and every possibly-loading request).
 //!
@@ -45,9 +44,6 @@ use crate::scan;
 pub const CONTRACTS_FILE: &str = "docs/contracts.md";
 /// The only file allowed to call `OllamaClient::unload` / `::load`, relative to the workspace root.
 pub const LIFECYCLE_GATE_FILE: &str = "crates/cb-llm/src/gate.rs";
-/// The only `cb-ui-editor` file allowed to call `.set_value(`, relative to the workspace root (document load and
-/// external reload).
-pub const SET_VALUE_ALLOWED_FILE: &str = "ui/cb-ui-editor/src/essay/load.rs";
 
 /// The client type whose `load` / `unload` the lifecycle guard watches.
 const CLIENT: &str = "OllamaClient";
@@ -677,40 +673,6 @@ pub(crate) fn read_sources(
         .collect())
 }
 
-/// The `.set_value(` guard over `ui/cb-ui-editor/src` (no findings while that crate does not exist).
-///
-/// # Errors
-///
-/// A source file cannot be read.
-pub fn set_value_guard(root: &Path) -> anyhow::Result<Vec<Finding>> {
-    let dir = root.join("ui").join("cb-ui-editor").join("src");
-    let mut findings = Vec::new();
-    for (rel, trees) in read_sources(root, &[dir])? {
-        if rel == SET_VALUE_ALLOWED_FILE {
-            continue;
-        }
-        scan::walk(&trees, &mut |seq, i| {
-            let call = (seq[i].is(".") || seq[i].is("::"))
-                && seq.get(i + 1).is_some_and(|t| t.is_ident("set_value"))
-                && seq
-                    .get(i + 2)
-                    .and_then(|t| t.group_of(Delim::Paren))
-                    .is_some();
-            if call {
-                findings.push(Finding {
-                    path: PathBuf::from(&rel),
-                    line: seq[i + 1].line(),
-                    message: format!(
-                        "`.set_value(` clears the editor's undo history; only {SET_VALUE_ALLOWED_FILE} may call it \
-                         (DESIGN §3.2)"
-                    ),
-                });
-            }
-        });
-    }
-    Ok(findings)
-}
-
 /// The type text after `name :` up to the end of the declaration (`,`, `;`, `=`, `|`, a body, or the sequence end).
 fn type_after(seq: &[Tree], start: usize) -> &[Tree] {
     let mut depth = 0usize;
@@ -1338,7 +1300,7 @@ fn print_diff(d: &ApiDiff, documented: bool) {
     }
 }
 
-/// `cargo xtask check-contracts`: the API diff and both guards; prints every difference and finding and returns
+/// `cargo xtask check-contracts`: the API diff and the lifecycle guard; prints every difference and finding and returns
 /// whether there were none.
 ///
 /// # Errors
@@ -1351,8 +1313,7 @@ pub fn check(root: &Path) -> anyhow::Result<bool> {
         std::fs::read_to_string(&path).with_context(|| format!("reading {}", path.display()))?;
     let documented = parse_contracts(&markdown);
     let diffs = diff(&documented, &actual);
-    let mut findings = set_value_guard(root)?;
-    findings.extend(lifecycle_guard(root)?);
+    let findings = lifecycle_guard(root)?;
 
     if !diffs.is_empty() {
         eprintln!(
@@ -1379,7 +1340,7 @@ pub fn check(root: &Path) -> anyhow::Result<bool> {
     let ok = diffs.is_empty() && findings.is_empty();
     if ok {
         println!(
-            "check-contracts: ok ({} crates match {CONTRACTS_FILE}; no forbidden set_value, load or unload calls)",
+            "check-contracts: ok ({} crates match {CONTRACTS_FILE}; no forbidden load or unload calls)",
             actual.len()
         );
     }
@@ -1659,29 +1620,6 @@ mod tests {
         );
         let l = extract(&t.0).unwrap();
         assert_eq!(l, listing("cb-demo", &["pub fn demo();"]));
-    }
-
-    #[test]
-    fn set_value_guard_allows_only_the_load_file() {
-        let t = TempTree::new(
-            "contracts",
-            &[
-                (
-                    "ui/cb-ui-editor/src/essay/load.rs",
-                    "fn load(s: &mut S) { s.set_value(text, window, cx); }",
-                ),
-                (
-                    "ui/cb-ui-editor/src/essay/mod.rs",
-                    "fn edit(s: &mut S) {\n    s.insert(x);\n    s.set_value(t, w, cx);\n}\n// s.set_value(in a comment)\nconst X: &str = \".set_value(\";\n#[cfg(test)]\nmod tests { fn t() { s.set_value(a) } }\n",
-                ),
-            ],
-        );
-        let f = set_value_guard(&t.0).unwrap();
-        assert_eq!(f.len(), 1, "{f:?}");
-        assert_eq!(f[0].path, PathBuf::from("ui/cb-ui-editor/src/essay/mod.rs"));
-        assert_eq!(f[0].line, 3);
-        let none = TempTree::new("contracts", &[("crates/a/src/lib.rs", "")]);
-        assert!(set_value_guard(&none.0).unwrap().is_empty());
     }
 
     #[test]

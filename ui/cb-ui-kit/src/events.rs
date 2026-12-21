@@ -3,7 +3,6 @@
 //! `init` starts it. Views subscribe with `cb_ui_kit::events::subscribe(cx, |this, ev, cx| ..)` (or
 //! `cx.subscribe(&cb_ui_kit::events::hub(cx), ..)`) and receive every `CoreEvent` on the main thread.
 //! A settings change also switches the look (`theme::apply`).
-//! TODO(prototype): coalescing per view.
 
 use cb_types::{CoreEvent, SystemStatus};
 use gpui_kit::{App, AppContext as _, Context, Entity, EventEmitter, Global, Subscription};

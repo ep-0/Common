@@ -73,7 +73,7 @@ pub enum Purpose {
     Interactive,
     /// Calibrate, benchmark, Deep, the R7 switch: asks when `allow_evict_foreign` is unset.
     UserInitiated,
-    /// Enrichment, ledger, embeddings, prewarm: never asks; defers.
+    /// Enrichment, embeddings, prewarm: never asks; defers.
     Background,
     /// `release_models`: never asks and never touches a foreign model.
     Quit,

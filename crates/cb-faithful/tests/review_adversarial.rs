@@ -3,7 +3,6 @@
 
 use cb_faithful::{
     FaithOptions, align_verbatim, check, fuzzy_contains, hedges, negations, protected_terms,
-    unified_diff, word_diff,
 };
 use cb_types::RefineStyle;
 
@@ -329,8 +328,6 @@ fn review_no_panics_on_hostile_text() {
             assert!(range.start <= range.end && sim.is_finite());
         }
         let _ = fuzzy_contains(&a, &b, 0.85);
-        let _ = unified_diff(&a, &b);
-        let _ = word_diff(&a, &b);
     }
 }
 

@@ -1,7 +1,5 @@
 //! Studio screens (studio-ui.md §4). One view entity per screen; `register` installs the factory
 //! the cb-ui-kit `Workspace` uses to create them.
-//!
-//! Owner: agent C (docs/design/ui-prototype.md).
 
 pub mod anywhere;
 pub mod backups;
@@ -328,7 +326,7 @@ pub(crate) fn kind_name(kind: EntryKind) -> &'static str {
     }
 }
 
-/// "2m ago", "3h ago", "Yesterday", "Sun", "Dec 10" (UTC; TODO(prototype): local time zone, G9).
+/// "2m ago", "3h ago", "Yesterday" (24 to 48 hours ago), "Sun", "Dec 10". The weekday and the date are those of UTC.
 pub fn relative_date(ts: Timestamp, now: Timestamp) -> String {
     let secs = (now.as_second() - ts.as_second()).max(0);
     match secs {

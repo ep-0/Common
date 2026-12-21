@@ -3,8 +3,8 @@
 mod common;
 
 use cb_rank::{
-    Candidate, RankInput, RankWeights, dedupe, dedupe_key, lexical_similarity, mmr, normalize_doi,
-    score, title_key,
+    Candidate, RankInput, RankWeights, dedupe, dedupe_key, lexical_similarity, normalize_doi, score,
+    title_key,
 };
 use cb_types::{Resource, ResourceKind, SourceId};
 use common::res;
@@ -62,8 +62,5 @@ proptest! {
         );
         prop_assert_eq!(out.len(), n);
         prop_assert!(out.iter().all(|r| (0.0..=1.0).contains(&r.score)));
-        // mmr keeps the whole list (the diversified top 8 first), as `review_mmr_keeps_the_tail` requires.
-        let picked = mmr(out, None, 0.7, 8, 3);
-        prop_assert_eq!(picked.len(), n);
     }
 }

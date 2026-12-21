@@ -1,4 +1,4 @@
-//! UI-agnostic rich-text document model (future crate `cb-richtext`; no gpui dependency).
+//! UI-agnostic rich-text document model (no gpui dependency).
 //!
 //! The document is a flat list of leaf blocks. Containers (block quotes, list items) are not
 //! tree nodes: every leaf carries its container path, like a paragraph in Word carries its list
@@ -344,7 +344,7 @@ impl Document {
         Block { id: self.fresh_id(), kind, path, inline, src: None, dirty: true, rev: self.fresh_rev() }
     }
 
-    /// O(n) here; the real crate keeps a `HashMap<BlockId, usize>` rebuilt after structural steps.
+    /// Looks through the blocks one after another.
     pub fn index_of(&self, id: BlockId) -> Option<usize> {
         self.blocks.iter().position(|b| b.id == id)
     }

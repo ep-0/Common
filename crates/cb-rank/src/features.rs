@@ -6,7 +6,7 @@ use std::sync::LazyLock;
 use cb_text::tokens::{content_words, stopwords, words};
 use cb_types::{Resource, ResourceKind, SourceId};
 
-use crate::dedupe::{fold_term, title_key};
+use crate::dedupe::fold_term;
 
 /// BM25 term-frequency saturation.
 const BM25_K1: f32 = 1.2;
@@ -193,29 +193,6 @@ pub(crate) fn guess_lang_of(text: &str, least: usize) -> &'static str {
     best.0
 }
 
-/// Content-word set of a title for title Jaccard (the words of its title key when it has no content words).
-pub(crate) fn title_terms(title: &str) -> HashSet<String> {
-    let set: HashSet<String> = terms_of(title, guess_lang(title)).into_iter().collect();
-    if set.is_empty() {
-        title_key(title)
-            .split(' ')
-            .filter(|w| !w.is_empty())
-            .map(str::to_owned)
-            .collect()
-    } else {
-        set
-    }
-}
-
-/// Jaccard similarity of two term sets; 0 when both are empty.
-pub(crate) fn jaccard(a: &HashSet<String>, b: &HashSet<String>) -> f32 {
-    let union = a.union(b).count();
-    if union == 0 {
-        return 0.0;
-    }
-    a.intersection(b).count() as f32 / union as f32
-}
-
 /// Cosine similarity in [-1, 1]; `None` when the vectors differ in length, are empty, have zero norm or hold
 /// non-finite values.
 pub(crate) fn cosine(a: &[f32], b: &[f32]) -> Option<f32> {
@@ -296,18 +273,6 @@ mod tests {
         assert!((c - 1.0).abs() < 1e-6);
         let c = cosine(&[1.0, 0.0], &[-1.0, 0.0]).unwrap();
         assert!((c + 1.0).abs() < 1e-6);
-    }
-
-    #[test]
-    fn jaccard_of_titles() {
-        let a = title_terms("The Problem of Evil");
-        let b = title_terms("The Problem of Induction");
-        assert!((jaccard(&a, &b) - 1.0 / 3.0).abs() < 1e-6, "{a:?} {b:?}");
-        assert!((jaccard(&a, &a) - 1.0).abs() < 1e-6);
-        assert_eq!(jaccard(&HashSet::new(), &HashSet::new()), 0.0);
-        // A title made only of stopwords still has terms.
-        assert!(!title_terms("Being and Time").is_empty());
-        assert!(!title_terms("It").is_empty());
     }
 
     #[test]

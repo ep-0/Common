@@ -5,9 +5,8 @@ use rusqlite::{OptionalExtension, params};
 use crate::db::{Db, now, ts};
 use crate::{Store, StoreError};
 
-/// Small key/value facts that are not settings: active embedding (model, dims), last backup time, one-time notice flags,
-/// and MachineFacts (`machine.calibration`, `machine.co_residency`, JSON; written only by cb-core). Obtained from
-/// [`Store::meta`].
+/// Small key/value facts that are not settings: active embedding (model, dims), last backup time, one-time notice flags.
+/// Obtained from [`Store::meta`].
 #[derive(Clone, Copy, Debug)]
 pub struct AppMeta<'a> {
     pub(crate) store: &'a Store,

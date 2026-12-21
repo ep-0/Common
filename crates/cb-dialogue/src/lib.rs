@@ -1,4 +1,4 @@
-//! The dialogue engine: the app-owned phase machine, move planner, append-only prompt assembly, ledger folds, harvest
+//! The dialogue engine: the app-owned phase machine, move planner, append-only prompt assembly, harvest
 //! and critique (DESIGN §4.14, §8.9).
 //!
 //! The pure parts are free functions: [`plan_move`], [`advance_phase`] and [`lint_reply`] drive the phase machine

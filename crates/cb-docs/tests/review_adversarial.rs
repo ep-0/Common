@@ -1,11 +1,11 @@
-//! Adversarial review tests (review of unit `docs`). The first five demonstrated findings and were `#[ignore]`d until
-//! the fix pass fixed them (three were adjusted there; each says why). The others are robustness checks.
+//! Adversarial review tests (review of unit `docs`). The first three demonstrated findings and were `#[ignore]`d until
+//! the fix pass fixed them (the first was adjusted there and says why). The others are robustness checks.
 
 use std::fs;
 
 use cb_docs::cite::BibItem;
 use cb_docs::export::{docx, html, markdown_with_bib, print_html};
-use cb_docs::{Library, content_hash, encode, external_change};
+use cb_docs::{Library, encode};
 use cb_types::CiteStyle;
 use docx_rs::{DocumentChild, ParagraphChild, RunChild};
 
@@ -90,58 +90,6 @@ fn cr_cr_lf_survives_an_unedited_round_trip() {
         );
         assert_eq!(encode(&read.text, read.format), saved);
     }
-}
-
-/// Save As writes a new file with the default format, so a CRLF + BOM document loses both (§2.1 "UTF-8 with BOM
-/// preserved; CRLF/LF preserved"); write_atomic has no way to receive the document's format.
-///
-/// Fix pass: the frozen `write_atomic(p, text)` cannot know the format of a file that does not exist yet, so the test
-/// now uses the additive `write_atomic_as(p, text, format)` that cb-core calls with the format kept from open time.
-#[test]
-fn save_as_keeps_the_documents_format() {
-    let (_dir, lib) = library();
-    let src = lib.root().join("windows.md");
-    fs::write(&src, b"\xEF\xBB\xBFline one\r\nline two\r\n").expect("write");
-    let read = lib.read(&src).expect("read");
-    let copy = lib.root().join("copy.md");
-    let hash = lib
-        .write_atomic_as(&copy, &read.text, read.format)
-        .expect("save as");
-    let bytes = fs::read(&copy).expect("bytes");
-    assert_eq!(
-        bytes,
-        encode(&read.text, read.format),
-        "Save As must keep the document's BOM and line endings"
-    );
-    assert_eq!(bytes, b"\xEF\xBB\xBFline one\r\nline two\r\n");
-    assert_eq!(hash, content_hash(&bytes), "the hash of the bytes written");
-}
-
-/// cb-core can only compute `last_saved_hash` from the format it read at open time, but write_atomic re-detects the
-/// format from disk. After an outside tool changes the line endings and the user picks "Keep mine", the save silently
-/// switches to the outside format and the next external_change() reports a change that is not there.
-///
-/// Fix pass: saves go through the additive `write_atomic_as` with the format from open time, which also returns the
-/// hash of the bytes written.
-#[test]
-fn keep_mine_after_an_outside_line_ending_change_is_not_a_false_external_change() {
-    let (_dir, lib) = library();
-    let p = lib.root().join("essay.md");
-    fs::write(&p, b"first\r\nsecond\r\n").expect("write");
-    let opened = lib.read(&p).expect("read");
-    // An outside tool (git autocrlf, another editor) rewrites the same text with LF.
-    fs::write(&p, b"first\nsecond\n").expect("outside edit");
-    // The user chooses "Keep mine": cb-core saves the editor text in the document's format and keeps the hash.
-    let text = "first\nsecond\nthird\n";
-    let written = lib.write_atomic_as(&p, text, opened.format).expect("save");
-    let last_saved_hash = content_hash(&encode(text, opened.format));
-    assert_eq!(written, last_saved_hash);
-    assert_eq!(
-        external_change(&p, last_saved_hash).expect("check"),
-        None,
-        "our own save is reported as an external change (disk bytes: {:?})",
-        String::from_utf8_lossy(&fs::read(&p).expect("bytes"))
-    );
 }
 
 /// GFM footnote labels are case-insensitive. comrak (HTML export) links `[^Note]` to `[^note]:`, but the DOCX export

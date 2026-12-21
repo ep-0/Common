@@ -1,9 +1,8 @@
-//! Markdown helpers (§4.2, §13 `text`): `md::entry_links`, `md::counts` against a reference on 10 documents,
-//! `md::list_continuation` table, plus outline, paragraphs, citation keys and markup stripping.
+//! Markdown helpers (§4.2, §13 `text`): `md::entry_links`, `md::counts` against a reference on 10 documents, plus
+//! outline, paragraphs, citation keys and markup stripping.
 
 use cb_text::md::{
-    Counts, Heading, ListContinuation, cite_keys, counts, entry_links, list_continuation, outline,
-    paragraph_at, paragraphs, strip_markup,
+    Counts, Heading, cite_keys, counts, entry_links, outline, paragraphs, strip_markup,
 };
 use cb_types::EntryId;
 use proptest::prelude::*;
@@ -388,97 +387,6 @@ fn paragraphs_are_blank_line_bounded() {
     assert_eq!(paragraphs("x"), vec![0..1]);
 }
 
-#[test]
-fn paragraph_at_table() {
-    let text = "First line\nsecond line\n\n  \nThird\r\n\r\nFourth é";
-    let p = |o: usize| &text[paragraph_at(text, o)];
-    assert_eq!(p(0), "First line\nsecond line");
-    assert_eq!(p(10), "First line\nsecond line", "on the line break");
-    assert_eq!(p(15), "First line\nsecond line");
-    assert_eq!(p(text.find("Third").expect("present") + 2), "Third");
-    assert_eq!(
-        p(text.find("Third").expect("present") + 5),
-        "Third",
-        "on the \\r"
-    );
-    assert_eq!(p(text.len()), "Fourth é");
-    assert_eq!(p(text.len() + 10), "Fourth é", "clamped");
-    assert_eq!(p(text.len() - 1), "Fourth é", "inside a multibyte char");
-    let blank = text.find("\n  \n").expect("present") + 2;
-    assert_eq!(paragraph_at(text, blank), blank..blank);
-    assert_eq!(paragraph_at("", 0), 0..0);
-    assert_eq!(paragraph_at("a\n", 2), 2..2);
-}
-
-// -------------------------------------------------------------------------------------------------------------------
-// list_continuation
-// -------------------------------------------------------------------------------------------------------------------
-
-#[test]
-fn list_continuation_table() {
-    use ListContinuation::{Continue, EndList};
-    let cont = |s: &str| Some(Continue(s.to_owned()));
-    #[rustfmt::skip]
-    let cases: &[(&str, Option<ListContinuation>)] = &[
-        // Bullets.
-        ("- item", cont("- ")),
-        ("* item", cont("* ")),
-        ("+ item", cont("+ ")),
-        ("  - nested", cont("  - ")),
-        ("\t- tabbed", cont("\t- ")),
-        ("-   wide", cont("-   ")),
-        ("-      very wide", cont("- ")),
-        ("- item\n", cont("- ")),
-        ("- item\r\n", cont("- ")),
-        // Numbers are incremented.
-        ("1. one", cont("2. ")),
-        ("3) three", cont("4) ")),
-        ("9. nine", cont("10. ")),
-        ("09. padded", cont("10. ")),
-        ("007. bond", cont("008. ")),
-        ("99. x", cont("100. ")),
-        ("   12. indented", cont("   13. ")),
-        // Task boxes continue unchecked.
-        ("- [ ] task", cont("- [ ] ")),
-        ("- [x] done", cont("- [ ] ")),
-        ("* [X] Done", cont("* [ ] ")),
-        ("1. [x] first", cont("2. [ ] ")),
-        ("- [ ]task", cont("- ")),
-        // Block quotes carry over.
-        ("> - quoted", cont("> - ")),
-        ("> 1. quoted", cont("> 2. ")),
-        ("> > * deep", cont("> > * ")),
-        // Empty items end the list.
-        ("- ", Some(EndList { marker: 0..2 })),
-        ("-   ", Some(EndList { marker: 0..4 })),
-        ("  - ", Some(EndList { marker: 0..4 })),
-        ("3. ", Some(EndList { marker: 0..3 })),
-        ("10) ", Some(EndList { marker: 0..4 })),
-        ("- [ ] ", Some(EndList { marker: 0..6 })),
-        ("- [x]", Some(EndList { marker: 0..5 })),
-        ("> - ", Some(EndList { marker: 2..4 })),
-        ("- \r\n", Some(EndList { marker: 0..2 })),
-        // Not list items.
-        ("", None),
-        ("plain text", None),
-        ("-", None),
-        ("1.", None),
-        ("-item", None),
-        ("1.5 million", None),
-        ("---", None),
-        ("* * *", None),
-        ("- - -", None),
-        ("**bold**", None),
-        ("> quote only", None),
-        ("#tag", None),
-        ("1234567890. too many digits", None),
-        ("a. letters are not numbers", None),
-    ];
-    for (line, want) in cases {
-        assert_eq!(&list_continuation(line), want, "{line:?}");
-    }
-}
-
 // -------------------------------------------------------------------------------------------------------------------
 // Properties
 // -------------------------------------------------------------------------------------------------------------------
@@ -510,25 +418,6 @@ proptest! {
     #![proptest_config(ProptestConfig::with_cases(512))]
 
     #[test]
-    fn paragraphs_agree_with_paragraph_at(text in markdownish()) {
-        let paras = paragraphs(&text);
-        let mut last_end = 0;
-        for p in &paras {
-            prop_assert!(p.start < p.end && p.end <= text.len());
-            prop_assert!(p.start >= last_end);
-            last_end = p.end;
-            prop_assert_eq!(paragraph_at(&text, p.start), p.clone());
-            prop_assert_eq!(paragraph_at(&text, p.end - 1), p.clone());
-        }
-        for offset in 0..=text.len() + 1 {
-            let r = paragraph_at(&text, offset);
-            prop_assert!(r.start <= r.end && r.end <= text.len());
-            prop_assert!(text.is_char_boundary(r.start) && text.is_char_boundary(r.end));
-            prop_assert!(r.is_empty() || paras.contains(&r));
-        }
-    }
-
-    #[test]
     fn markdown_helpers_never_panic_and_ranges_are_valid(text in markdownish()) {
         for h in outline(&text) {
             prop_assert!(h.offset <= text.len() && text.is_char_boundary(h.offset));
@@ -545,10 +434,5 @@ proptest! {
         prop_assert!(!plain.contains('\0'));
         let c = counts(&text);
         prop_assert!(c.paragraphs <= c.words);
-        for line in text.lines() {
-            if let Some(ListContinuation::EndList { marker }) = list_continuation(line) {
-                prop_assert!(marker.end <= line.len() && line.is_char_boundary(marker.start));
-            }
-        }
     }
 }

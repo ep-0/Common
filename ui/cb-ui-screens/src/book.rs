@@ -1,8 +1,6 @@
 //! Common Book screen (studio-ui.md §4.2): views, search field, a calm note list grouped by date
 //! (kind icon + one line + relative date) and, once a note is picked, its panel (headline, tags,
 //! Insert in essay, Discuss, Related, Further reading; ⋯ → Version history…).
-//!
-//! TODO(prototype): sort menu, facets, near-duplicates, attribution caution.
 
 use std::collections::HashMap;
 use std::rc::Rc;

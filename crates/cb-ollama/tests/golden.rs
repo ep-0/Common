@@ -327,11 +327,9 @@ fn format_is_sent_exactly_as_given() {
 }
 
 /// §8.2 rule 3: fields are generated in schema order, so the declared order must reach Ollama. A `serde_json::Value`
-/// keeps insertion order only with serde_json's `preserve_order` feature, which the workspace does not enable yet
-/// (contract-change request of the `ollama` unit); without it every object's keys are sorted before cb-ollama sees
-/// them.
+/// keeps insertion order only with serde_json's `preserve_order` feature, which the workspace enables; without it every
+/// object's keys would be sorted before cb-ollama sees them.
 #[test]
-#[ignore = "needs serde_json's `preserve_order` feature in [workspace.dependencies] (cb-ollama contract-change request)"]
 fn declared_property_order_reaches_the_wire() {
     let schema = json!({
         "type": "object",

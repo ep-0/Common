@@ -2,7 +2,6 @@
 //! overlay layer (capture, insert picker, command palette).
 //!
 //! Screens are created by the `ScreenFactory` that cb-ui-screens registers at startup.
-//! TODO(prototype): closed-tab stack, key-caps from bindings, workspace menu.
 
 mod dialogues;
 mod dragging;
@@ -51,7 +50,7 @@ const UNDO_SHOWN: Duration = Duration::from_secs(60);
 
 actions!(
     studio,
-    [NewEssay, OpenBook, OpenDialogues, OpenSettings, OpenWelcome, Capture, OpenPalette, OpenPaletteCommands,
+    [NewEssay, OpenBook, OpenSettings, Capture, OpenPalette, OpenPaletteCommands,
         CloseTab, NextTab, PrevTab, ToggleSidebar, CloseOverlay, NextControl, PreviousControl, RenameRow, DeleteRow, OpenPdf]
 );
 
@@ -399,7 +398,6 @@ impl Workspace {
                 if matches!(n.level, NoticeLevel::Success | NoticeLevel::Info) {
                     return; // Only what needs the user is worth interrupting for.
                 }
-                // TODO(prototype): Notification for errors that need a decision; Recent messages list.
                 self.tell(n.title.clone(), n.level, cx);
             }
             CoreEvent::FolderMoved { from, to, trashed } => {
@@ -914,7 +912,6 @@ impl Workspace {
                             .text_size(px(13.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(c(colors::TEXT_STRONG))
-                            // TODO(prototype): workspace menu (Open essays folder, Reveal data folder, Settings, Quit).
                             .child(cb_types::APP_NAME),
                     )
                     .child(
@@ -968,7 +965,6 @@ impl Workspace {
                         .child(shell::icon(IconName::Plus, 16., colors::ACCENT))
                         .child(div().flex_1().min_w_0().truncate().child("Capture a thought"))
                         .child(shell::kbd("Ctrl J"))
-                        // TODO(prototype): prewarm(Primary) on open (§4.7).
                         .on_click(go(Screen::Capture)),
                 ),
             )
@@ -1325,7 +1321,6 @@ impl Render for Workspace {
                         .flex()
                         .flex_row()
                         .gap(px(8.))
-                        // TODO(prototype): "Open… Ctrl O" (file dialog) instead of Common Book.
                         .child(empty_button("empty-new", "New essay", "Ctrl N", cx.listener(|ws, _, window, cx| {
                             ws.open(Screen::Essay { doc: None }, window, cx)
                         })))
@@ -1357,9 +1352,7 @@ impl Render for Workspace {
             .on_action(page(cx, |ws, _: &OpenBook, window, cx| ws.open(Screen::Book, window, cx)))
             .on_action(page(cx, |ws, _: &OpenPdf, window, cx| ws.ask_for_pdf(window, cx)))
             .on_drop(cx.listener(|ws, files: &gpui_kit::ExternalPaths, window, cx| ws.dropped(files.paths(), window, cx)))
-            .on_action(page(cx, |ws, _: &OpenDialogues, window, cx| ws.go_dialogues(window, cx)))
             .on_action(page(cx, |ws, _: &OpenSettings, window, cx| ws.open(Screen::Settings, window, cx)))
-            .on_action(page(cx, |ws, _: &OpenWelcome, window, cx| ws.open(Screen::Welcome, window, cx)))
             .on_action(cx.listener(|ws, _: &Capture, window, cx| ws.open(Screen::Capture, window, cx)))
             .on_action(cx.listener(|ws, _: &OpenPalette, window, cx| ws.open_palette(false, window, cx)))
             .on_action(cx.listener(|ws, _: &OpenPaletteCommands, window, cx| ws.open_palette(true, window, cx)))

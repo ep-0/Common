@@ -1,8 +1,9 @@
-//! The enrichment pipeline: the per-entry stage DAG, call caps, retries and status events (DESIGN §4.13, §8).
+//! The enrichment pipeline: the per-entry stage DAG, retries and status events (DESIGN §4.13, §8).
 //!
-//! [`Enricher`] runs the stage DAG of §8.1 for each (entry, original version): Embed -> Link, opt-in Instant
-//! Wikipedia, Analyze -> Refine (rephrase or gloss) -> Gate -> Verify, Provenance, and Retrieve -> Rank -> Annotate.
-//! At most [`EnrichLimits::window`] entries are in flight; every stage's state is persisted in `stage_status` with an
+//! [`Enricher`] runs these stages for each (entry, original version): Embed -> Link, beside Analyze -> Refine (with the
+//! faithfulness gate, and one more try in the Minimal style when it rejects; a quotation is not reworded), then
+//! Retrieve -> Rank. The other stages of §8.1 (Verify, Provenance, Annotate) are recorded as `Skipped`.
+//! At most four entries are in flight; every stage's state is persisted in `stage_status` with an
 //! idempotency key, so work resumes after a crash ([`Enricher::resume_pending`]) and re-runs append rather than
 //! overwrite. Progress reaches the UI as `CoreEvent`s through the [`EventSink`].
 //!
@@ -15,7 +16,7 @@ mod words;
 
 // Both defined in cb-types (§4.1): `CoreApi::enrich` takes `StageSet`; cb-dialogue takes `EventSink`.
 pub use cb_types::{EventSink, StageSet};
-pub use enricher::{EnrichDeps, EnrichLimits, Enricher};
+pub use enricher::{EnrichDeps, Enricher};
 pub use error::EnrichError;
 
 #[cfg(test)]
@@ -36,12 +37,5 @@ mod tests {
         assert_send_sync::<EnrichDeps>();
         assert_send_sync::<EnrichError>();
         let _ = futures_are_send;
-    }
-
-    #[test]
-    fn default_limits_match_the_design() {
-        let l = EnrichLimits::default();
-        assert_eq!(l.max_llm_calls_per_entry, 6);
-        assert_eq!(l.window, 4);
     }
 }

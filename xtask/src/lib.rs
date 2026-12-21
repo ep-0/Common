@@ -1,5 +1,5 @@
 //! Workspace tasks run with `cargo xtask <task>` (alias in `.cargo/config.toml`; DESIGN §3.2, §10, §13 `devtools`):
-//! `ci`, `check-dag`, `check-contracts`, `contracts [--write]`, `bench-guard`, `dist` and `install [--uninstall]`.
+//! `ci`, `check-dag`, `check-contracts`, `contracts [--write]`, `dist` and `install [--uninstall]`.
 //!
 //! It parses `cargo metadata` JSON with serde_json (no cargo_metadata crate) and shells out to `cargo` (the `CARGO`
 //! environment variable, else `cargo` on PATH) from the workspace root. Every task also prints [`linker::warning`] when
@@ -14,9 +14,8 @@
 //! | [`cmd`] | running `cargo` and other programs from the workspace root |
 //! | [`metadata`] | `cargo metadata --format-version 1 --no-deps` JSON |
 //! | [`dag`] | `check-dag`: the dependency rules of §3.2 |
-//! | [`contracts`] | `check-contracts` and `contracts --write`: public API vs `docs/contracts.md`, the `.set_value(` guard and the lifecycle guard |
+//! | [`contracts`] | `check-contracts` and `contracts --write`: public API vs `docs/contracts.md`, and the lifecycle guard |
 //! | [`ci`] | `ci`: fmt, clippy `-D warnings`, tests, check-dag, check-contracts |
-//! | [`bench_guard`] | `bench-guard`: §10 editor budgets and the 20% regression limit |
 //! | [`dist`] | `dist`: release build staged as `dist\Common\Common.exe` |
 //! | [`install`] | `install [--uninstall]`: per-user copy and Start Menu shortcut |
 //! | [`linker`] | the MSVC `link.exe` check |
@@ -31,7 +30,6 @@ mod items;
 mod lex;
 mod scan;
 
-pub mod bench_guard;
 pub mod ci;
 pub mod cli;
 pub mod cmd;
@@ -77,7 +75,6 @@ pub fn run_cli<I: IntoIterator<Item = String>>(args: I) -> anyhow::Result<ExitCo
             contracts::generate(&root, write)?;
             true
         }
-        Task::BenchGuard { update_baseline } => bench_guard::run(&root, update_baseline)?,
         Task::Dist => {
             dist::run(&root)?;
             true

@@ -42,8 +42,6 @@ fn sample() -> SessionState {
         essays_open: false,
         folders_open: vec!["Metaphysics".into()],
         dialogues_open: true,
-        margin_visible: true,
-        margin_segment: "nearby".into(),
         unsent: vec![cb_types::Unsent {
             text: "Is a hole a thing?".into(),
             ..Default::default()
@@ -84,7 +82,7 @@ fn an_unversioned_file_is_migrated_when_read() {
     let s = SettingsStore::new(&dirs).load_session().expect("load");
     assert_eq!(s.tabs.len(), 2);
     assert_eq!(s.active, 1);
-    assert_eq!(s.margin_segment, "book");
+    assert_eq!(s.panel_sizes, [240.0, 720.0, 320.0]);
     assert_eq!(
         fs::read_to_string(&path).expect("read"),
         SESSION_V0,
@@ -146,7 +144,7 @@ fn bad_values_are_reset_one_by_one_and_the_result_is_consistent() {
         "closed_stack": closed,
         "panel_sizes": "wide",
         "library_visible": false,
-        "margin_segment": 12
+        "essays_open": 12
     });
     fs::write(dirs.config.join("session.json"), file.to_string()).expect("write");
     let s = SettingsStore::new(&dirs).load_session().expect("load");
@@ -160,7 +158,7 @@ fn bad_values_are_reset_one_by_one_and_the_result_is_consistent() {
     );
     assert!(s.panel_sizes.is_empty());
     assert!(!s.library_visible);
-    assert_eq!(s.margin_segment, "");
+    assert!(s.essays_open);
 }
 
 #[test]

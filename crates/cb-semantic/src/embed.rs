@@ -1,10 +1,10 @@
-﻿//! The embedder seam and the pure helpers around it: long-input chunking, normalization, chunk averaging, the text a
-//! resource is embedded as, text hashes and a small in-memory cache of resource vectors (DESIGN Â§8.8).
+﻿//! The embedder seam and the pure helpers around it: long-input chunking, normalization, chunk averaging, text
+//! hashes and a small in-memory cache of vectors (DESIGN Â§8.8).
 
 use std::collections::HashMap;
 
 use cb_llm::{EmbedKind, LlmError, Scheduler};
-use cb_types::{Priority, Resource};
+use cb_types::Priority;
 use futures::FutureExt as _;
 use futures::future::BoxFuture;
 
@@ -48,19 +48,6 @@ pub(crate) fn map_llm(e: LlmError) -> SemanticError {
 /// The stored `text_hash` of an embedded text (xxh3, 64 bits).
 pub(crate) fn text_hash(text: &str) -> u64 {
     xxhash_rust::xxh3::xxh3_64(text.as_bytes())
-}
-
-/// The text a resource is embedded as (Â§8.7): "title. snippet" (no extra full stop after a title that already ends
-/// in punctuation); the title alone without a snippet.
-pub(crate) fn resource_text(r: &Resource) -> String {
-    let title = r.title.trim();
-    let snippet = r.snippet.as_deref().map(str::trim).unwrap_or_default();
-    match (title.is_empty(), snippet.is_empty()) {
-        (_, true) => title.to_owned(),
-        (true, false) => snippet.to_owned(),
-        (false, false) if title.ends_with(['.', '?', '!', ':', ';']) => format!("{title} {snippet}"),
-        (false, false) => format!("{title}. {snippet}"),
-    }
 }
 
 /// Splits a document of more than `max_words` words into chunks of at most `max_words` words, at paragraph
@@ -156,11 +143,11 @@ pub(crate) fn mean_normalized(chunks: &[Vec<f32>]) -> Vec<f32> {
     acc
 }
 
-/// Most resource vectors kept in memory (about 8 MB at 512 dimensions).
+/// Most vectors kept in the cache (about 8 MB at 512 dimensions).
 pub(crate) const RESOURCE_CACHE_CAP: usize = 4096;
 
-/// Resource vectors of the active key, by the hash of the embedded text (so the same paper found again under a new
-/// `ResourceId` is not re-embedded). Least recently used entries leave first.
+/// Vectors of the active key, by the hash of the embedded text (so a text that is asked about again is not
+/// re-embedded). Least recently used entries leave first.
 #[derive(Debug, Default)]
 pub(crate) struct ResourceCache {
     dims: usize,
@@ -215,41 +202,7 @@ impl ResourceCache {
 
 #[cfg(test)]
 mod tests {
-    use cb_types::{ResourceId, ResourceKind};
-
     use super::*;
-
-    fn resource(title: &str, snippet: Option<&str>) -> Resource {
-        Resource {
-            id: ResourceId::new(),
-            kind: ResourceKind::Paper,
-            title: title.to_owned(),
-            authors: Vec::new(),
-            year: None,
-            venue: None,
-            doi: None,
-            url: "https://example.org".to_owned(),
-            oa_url: None,
-            snippet: snippet.map(str::to_owned),
-            citations: None,
-            hits: Vec::new(),
-        }
-    }
-
-    #[test]
-    fn resource_text_is_title_dot_snippet() {
-        assert_eq!(
-            resource_text(&resource("Stoicism", Some("A school."))),
-            "Stoicism. A school."
-        );
-        assert_eq!(
-            resource_text(&resource("What is virtue?", Some(" An essay. "))),
-            "What is virtue? An essay."
-        );
-        assert_eq!(resource_text(&resource(" Seneca ", None)), "Seneca");
-        assert_eq!(resource_text(&resource("Seneca", Some("  "))), "Seneca");
-        assert_eq!(resource_text(&resource("", Some("Only"))), "Only");
-    }
 
     #[test]
     fn short_texts_are_one_chunk() {

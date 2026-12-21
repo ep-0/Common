@@ -1,8 +1,6 @@
 //! Settings (studio-ui.md §4.8): Appearance (theme, text size), Writing (spell check, the folder for essays, the capture
 //! shortcut), Local AI (is it running, what goes online; the models and their speed behind "Details"), Backups
 //! (`backups.rs`) and About (licenses). Every change is saved as it is made.
-//!
-//! TODO(prototype): benchmark, change model, optional models switches, Advanced, secrets.
 
 use cb_types::settings::{SettingsEdit, ThemeChoice, UiSettings};
 use cb_types::{CalibrationResult, CoreEvent, HostState, ModelStatus, SystemStatus};

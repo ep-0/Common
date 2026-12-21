@@ -2,8 +2,7 @@
 //!
 //! Also the note Version history dialog (§6): originals and rewrites, Copy text, Restore.
 //!
-//! TODO(prototype): diff against the current text, restore as a copy;
-//! `restore_version` (G1) — restore uses `set_headline` / `edit_original` until the core has it.
+//! A note is restored through `set_headline` / `edit_original`: the core has no call of its own for it.
 
 use cb_types::{
     CoreEvent, DocId, EntryDetail, EntryKind, HeadlinePref, OriginalText, Refinement, RefinementStatus, SnapshotMeta, TextAuthor,

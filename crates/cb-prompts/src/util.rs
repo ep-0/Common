@@ -58,29 +58,6 @@ pub(crate) fn word_count(s: &str) -> usize {
     s.split_whitespace().count()
 }
 
-/// The prefix of `s` that ends with its `n`th whitespace-separated word (all of `s`, trimmed, when it has fewer).
-pub(crate) fn word_prefix(s: &str, n: usize) -> &str {
-    if n == 0 {
-        return "";
-    }
-    let mut words = 0;
-    let mut in_word = false;
-    for (i, c) in s.char_indices() {
-        if c.is_whitespace() {
-            if in_word {
-                in_word = false;
-                if words == n {
-                    return &s[..i];
-                }
-            }
-        } else if !in_word {
-            in_word = true;
-            words += 1;
-        }
-    }
-    s.trim_end()
-}
-
 /// Clips `s` (already one line) to at most `max` characters, cutting at the last word boundary that fits (or mid-word
 /// when one word is longer than `max`), without trailing punctuation-only remnants. Appends `…` when `ellipsis`.
 pub(crate) fn clip(s: &str, max: usize, ellipsis: bool) -> String {
@@ -342,11 +319,7 @@ mod tests {
     }
 
     #[test]
-    fn word_prefix_and_counts() {
-        assert_eq!(word_prefix("one two  three four", 2), "one two");
-        assert_eq!(word_prefix("  one two", 1), "  one");
-        assert_eq!(word_prefix("one two ", 5), "one two");
-        assert_eq!(word_prefix("one", 0), "");
+    fn word_counts() {
         assert_eq!(word_count(" a b\nc "), 3);
     }
 

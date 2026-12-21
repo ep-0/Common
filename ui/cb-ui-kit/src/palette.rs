@@ -1,7 +1,6 @@
 //! Command palette (Ctrl+P, studio-ui.md §4.5): commands plus `search_everything` hits.
 //!
 //! gpui-kit 1.0 has no Command/cmdk component, so this is a small custom list over `Input`.
-//! TODO(prototype): fuzzy ranking, sections, key-caps from bindings, recent items, scoping.
 
 use std::rc::Rc;
 
@@ -60,7 +59,7 @@ pub(crate) fn page_commands(page: Option<&Screen>, cx: &App) -> Vec<PageCommand>
 #[derive(Clone)]
 enum Item {
     Open(&'static str, Screen),
-    /// Bring back the essay or dialogue deleted last (its title).
+    /// A command of the page in front.
     Page(PageCommand),
     Do(&'static str, Run),
     /// Bring back the essay deleted last (its title).
@@ -102,7 +101,7 @@ impl Item {
             Item::Lessons(id, _) => Screen::Lessons { id: Some(*id) },
             Item::Book(id, _) => Screen::Reading { id: *id },
             Item::Hit(h) => match h.kind {
-                // TODO(prototype): select the note in the Book list.
+                // Opens the page; the note itself is not picked in its list.
                 SearchHitKind::Entry(_) => Screen::Book,
                 SearchHitKind::Doc(d) => Screen::Essay { doc: Some(d) },
                 SearchHitKind::Turn { dialogue, .. } => Screen::Dialogue { id: Some(dialogue) },

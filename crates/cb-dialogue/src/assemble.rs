@@ -12,11 +12,11 @@ pub struct ContextBudget {
     pub num_ctx: u32,
     /// Reserved for the reply: 1200; 4096 with think.
     pub reserve_output: u32,
-    /// Longer seeds get a head + tail excerpt now and a `seed_brief` at the next fold. 2000.
+    /// Longer seeds get a head + tail excerpt. 2000.
     pub max_seed: u32,
     /// The "Use my book" `<book>` block. 600.
     pub max_context_block: u32,
-    /// The ledger `<record>`. 800.
+    /// Not used: meant for a record of older turns. 800.
     pub max_record: u32,
     /// At least this many of the newest turns stay verbatim. 6.
     pub min_verbatim_turns: u32,
@@ -122,7 +122,6 @@ pub fn assemble(
     let total = |first: usize, costs: &[u32]| {
         system_tokens + new_tokens + costs[first..].iter().copied().sum::<u32>()
     };
-    // TODO(prototype): fold old turns into a <record> instead of dropping them.
     while total(first, &costs) > limit && live.len() - first > budget.min_verbatim_turns as usize {
         first += 1;
     }

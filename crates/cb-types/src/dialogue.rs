@@ -382,7 +382,7 @@ pub struct HarvestResult {
     pub strongest_unanswered_objection: Option<String>,
 }
 
-/// What save_insights hands to `cb_store::Entries::create_insight`. Capture cannot express model authorship or
+/// What save_insights hands to `cb_store::Entries::create_insights`. Capture cannot express model authorship or
 /// insight_kind, so insights get their own constructor.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InsightCapture {

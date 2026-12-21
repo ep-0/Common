@@ -53,23 +53,6 @@ pub enum Provenance {
 impl Provenance {
     /// Every variant, in the order of the `*_prov` CHECK lists.
     pub const ALL: [Provenance; 3] = [Provenance::User, Provenance::Heuristic, Provenance::Model];
-
-    /// Merge precedence: a higher value wins (User 2, Heuristic 1, Model 0).
-    #[must_use]
-    pub fn precedence(self) -> u8 {
-        match self {
-            Provenance::User => 2,
-            Provenance::Heuristic => 1,
-            Provenance::Model => 0,
-        }
-    }
-
-    /// True when a value with this provenance may replace one with provenance `other` (User > Heuristic > Model;
-    /// equal provenance may replace).
-    #[must_use]
-    pub fn may_replace(self, other: Provenance) -> bool {
-        self.precedence() >= other.precedence()
-    }
 }
 
 /// Where a capture came from.
@@ -639,17 +622,6 @@ pub enum SortDir {
     Desc,
 }
 
-impl SortDir {
-    /// The other direction.
-    #[must_use]
-    pub fn flipped(self) -> SortDir {
-        match self {
-            SortDir::Asc => SortDir::Desc,
-            SortDir::Desc => SortDir::Asc,
-        }
-    }
-}
-
 /// Whether archived or trashed entries are part of a query.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -954,18 +926,13 @@ mod tests {
     }
 
     #[test]
-    fn provenance_all_and_precedence() {
+    fn provenance_all_matches_db() {
         for p in Provenance::ALL {
             match p {
                 Provenance::User | Provenance::Heuristic | Provenance::Model => {}
             }
         }
         assert_db_strings(&Provenance::ALL, &["user", "heuristic", "model"]);
-        assert!(Provenance::User.may_replace(Provenance::Heuristic));
-        assert!(Provenance::Heuristic.may_replace(Provenance::Model));
-        assert!(Provenance::Model.may_replace(Provenance::Model));
-        assert!(!Provenance::Model.may_replace(Provenance::Heuristic));
-        assert!(!Provenance::Heuristic.may_replace(Provenance::User));
     }
 
     #[test]
@@ -1197,8 +1164,6 @@ mod tests {
             assert_eq!(sort, listed);
             assert_eq!(sort.default_dir(), dir, "{sort:?}");
         }
-        assert_eq!(SortDir::Asc.flipped(), SortDir::Desc);
-        assert_eq!(SortDir::Desc.flipped(), SortDir::Asc);
     }
 
     #[test]

@@ -143,6 +143,22 @@ impl Stages<'_> {
             .await
     }
 
+    /// Whether a note was caught or changed after another was last matched with the rest: that one may lack a link to it.
+    pub async fn links_are_behind(&self) -> Result<bool, StoreError> {
+        self.store
+            .read(|conn| {
+                conn.prepare_cached(
+                    "SELECT EXISTS(SELECT 1 FROM entries e JOIN stage_status s ON s.entry_id = e.id
+                       WHERE e.deleted_at IS NULL AND s.stage = 'link' AND s.state_tag = 'done' AND s.updated_at <
+                         (SELECT MAX(o.created_at) FROM entries n JOIN entry_originals o
+                            ON o.entry_id = n.id AND o.version = n.current_version WHERE n.deleted_at IS NULL))",
+                )
+                .and_then(|mut s| s.query_row([], |r| r.get(0)))
+                .db()
+            })
+            .await
+    }
+
     /// Stages to resume after a restart: state queued | running | waiting.
     ///
     /// Stages of trashed entries are left out; oldest first.

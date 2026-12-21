@@ -1,6 +1,6 @@
 //! Markdown codec: pulldown-cmark 0.13 with byte offsets in, source-splicing writer out.
 //!
-//! Guarantees (tested in tests/roundtrip.rs, tests/edit_sequences.rs, tests/adversarial.rs):
+//! Guarantees (tested in tests/roundtrip.rs, tests/edit_sequences.rs and cb-ui-richtext's tests/adversarial.rs):
 //! 1. `serialize(parse(s)) == s` byte for byte when nothing was edited (BOM and CRLF included).
 //! 2. Clean blocks are copied from the source when their container context is unchanged; the
 //!    source between two originally adjacent clean blocks is copied too.
@@ -1614,27 +1614,6 @@ pub fn inline_markdown(inl: &Inline, cont_prefix: &str, defs: &str) -> String {
     }
     let body = body.unwrap_or_else(|| write_inline(variants[variants.len() - 1], Mode::Html, Esc::Full));
     if cont_prefix.is_empty() { body } else { body.replace('\n', &format!("\n{cont_prefix}")) }
-}
-
-/// Which tier `inline_markdown` uses for `inl` (tests and metrics).
-pub fn writer_tier(inl: &Inline, defs: &str) -> &'static str {
-    let canon = inl.canonical();
-    for (mode, esc, name) in [
-        (Mode::Markdown, Esc::Minimal, "markdown-minimal"),
-        (Mode::Markdown, Esc::Full, "markdown-full"),
-        (Mode::Html, Esc::Minimal, "html-minimal"),
-        (Mode::Html, Esc::Full, "html-full"),
-    ] {
-        if reparse_inline(&write_inline(&canon, mode, esc), defs).is_some_and(|p| flat(&p) == flat(&canon)) {
-            return name;
-        }
-    }
-    "fallback"
-}
-
-/// Whether the writer needs the HTML fallback for `inl` (exposed for tests/metrics).
-pub fn needs_html_fallback(inl: &Inline) -> bool {
-    writer_tier(inl, "").starts_with("html") || writer_tier(inl, "") == "fallback"
 }
 
 #[derive(Clone, PartialEq)]

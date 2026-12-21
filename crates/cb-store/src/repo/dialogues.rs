@@ -462,25 +462,6 @@ impl Dialogues<'_> {
         .await
     }
 
-    /// Fold-ahead result: stored but not yet applied to the prompt.
-    pub async fn save_ledger(
-        &self,
-        d: DialogueId,
-        ledger_json: String,
-        ledger_through: u32,
-    ) -> Result<(), StoreError> {
-        self.update(
-            "dialogues.save_ledger",
-            d,
-            "UPDATE dialogues SET ledger = ?2, ledger_through = ?3 WHERE id = ?1",
-            vec![
-                Value::Text(ledger_json),
-                Value::Integer(i64::from(ledger_through)),
-            ],
-        )
-        .await
-    }
-
     /// Applies a fold in one transaction: the new byte-stable system message (with the `<record>`), the context block
     /// (Use my book changes take effect here), and folded_through.
     pub async fn set_system_prompt(

@@ -1,9 +1,8 @@
-//! Adversarial review tests (round 2) for the devtools unit (xtask): the lifecycle guard and the `InputEditsEvent`
-//! grep check. Each test asserts what DESIGN §0.6/§12/§13 ask for; a failing test here is a finding of the review.
+//! Adversarial review tests (round 2) for the devtools unit (xtask): the lifecycle guard. Each test asserts
+//! what DESIGN §0.6/§12/§13 ask for; a failing test here is a finding of the review.
 
 use std::path::{Path, PathBuf};
 
-use xtask::bench_guard::input_edits_guard;
 use xtask::contracts::lifecycle_guard;
 
 /// A temp tree removed on drop.
@@ -127,26 +126,5 @@ fn review_adv_inner_cfg_test_module_is_not_production_code() {
     assert!(
         f.is_empty(),
         "test-only code (inner #![cfg(test)]) was flagged: {f:?}"
-    );
-}
-
-/// The `InputEditsEvent` check skips the whole argument list of any `*spawn*` call, but the arguments are evaluated
-/// synchronously on the UI thread before the task is spawned: this handler copies the whole document per edit.
-#[test]
-fn review_adv_spawn_argument_is_still_a_synchronous_read() {
-    let src = r#"
-fn new(input: &Entity<InputState>, cx: &mut Context<Self>) -> Self {
-    cx.subscribe(input, |this, input, _: &InputEditsEvent, cx| {
-        cx.background_spawn(count_words(input.read(cx).text().to_string())).detach();
-    })
-    .detach();
-}
-"#;
-    let t = Temp::new("edits", &[("ui/cb-ui-editor/src/lib.rs", src)]);
-    let f = input_edits_guard(t.path()).expect("guard runs");
-    assert_eq!(
-        f.len(),
-        1,
-        "`.text().to_string()` evaluated as a spawn argument runs on the UI thread: {f:?}"
     );
 }

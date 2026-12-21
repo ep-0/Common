@@ -84,7 +84,7 @@ pub struct Scheduler {
 
 impl Scheduler {
     /// Starts the lane tasks and the router on `rt`. `client` is a clone of the host's `OllamaClient` (it follows
-    /// `set_base_url`); `audit` receives one record per model call attempt (the `llm_audit` ring, §8.10).
+    /// `set_base_url`); `audit` receives one record per model call attempt.
     ///
     /// The `sink` must not call back into the scheduler: it is consulted while the scheduler's state is locked.
     #[must_use]
@@ -142,23 +142,6 @@ impl Scheduler {
     ) -> Result<Validated<T>, LlmError> {
         self.inner
             .structured(p, priority, models, owner, None)
-            .await
-    }
-
-    /// Like [`Scheduler::structured`], but streams one top-level JSON string field as it is generated
-    /// ([`crate::PartialJsonString`]), e.g. `"rewrite"`. Only the first model call streams; if that call is preempted
-    /// and restarted (`GenEvent::Restarted`) or repaired, streaming stops and the final value arrives with the result.
-    pub async fn structured_streaming<T: StructuredOutput>(
-        &self,
-        p: PromptRequest,
-        priority: Priority,
-        models: Vec<ModelRole>,
-        owner: JobOwner,
-        field: &'static str,
-        on_text: Box<dyn Fn(&str) + Send + Sync>,
-    ) -> Result<Validated<T>, LlmError> {
-        self.inner
-            .structured(p, priority, models, owner, Some(Listener::Field(field, on_text)))
             .await
     }
 

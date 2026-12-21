@@ -17,7 +17,7 @@ use crate::db::{Db, open_connection};
 use crate::migrate;
 use crate::reader::{self, ReadJob};
 use crate::repo::{
-    AppMeta, Audit, Catalog, Collections, Dialogues, Docs, Entries, Maintenance, QueryLogRepo,
+    AppMeta, Collections, Dialogues, Docs, Entries, Maintenance, QueryLogRepo,
     Resources, Search, SourceCacheRepo, Stages, Vectors,
 };
 use crate::writer::{self, AnyBox, WriteOp, WriterCtx};
@@ -392,11 +392,6 @@ impl Store {
         Search { store: self }
     }
 
-    /// The `llm_audit` ring (last 500 model calls).
-    pub fn audit(&self) -> Audit<'_> {
-        Audit { store: self }
-    }
-
     /// Backups and `PRAGMA optimize`.
     pub fn maint(&self) -> Maintenance<'_> {
         Maintenance { store: self }
@@ -410,11 +405,6 @@ impl Store {
     /// Collections: manual, smart and folios.
     pub fn collections(&self) -> Collections<'_> {
         Collections { store: self }
-    }
-
-    /// The offline Project Gutenberg catalog.
-    pub fn catalog(&self) -> Catalog<'_> {
-        Catalog { store: self }
     }
 
     /// Small key/value facts that are not settings (`app_meta`).

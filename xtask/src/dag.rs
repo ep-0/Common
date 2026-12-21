@@ -31,8 +31,7 @@ use std::path::Path;
 
 use crate::metadata::{DepKind, Metadata, Package};
 
-/// The internal normal/build dependencies each non-UI crate may have (DESIGN §3.2). `cb-eval` also lists `cb-types`,
-/// which its manifest needs but the §3.2 line omits.
+/// The internal normal/build dependencies each non-UI crate may have (DESIGN §3.2).
 pub const ALLOWED_INTERNAL: &[(&str, &[&str])] = &[
     ("cb-types", &[]),
     ("cb-text", &["cb-types"]),
@@ -105,20 +104,6 @@ pub const ALLOWED_INTERNAL: &[(&str, &[&str])] = &[
     ),
     ("cb-testkit", &["cb-types"]),
     ("cb-richtext", &[]),
-    (
-        "cb-eval",
-        &[
-            "cb-types",
-            "cb-text",
-            "cb-settings",
-            "cb-ollama",
-            "cb-llm",
-            "cb-prompts",
-            "cb-faithful",
-            "cb-scholar",
-            "cb-rank",
-        ],
-    ),
     ("xtask", &[]),
 ];
 

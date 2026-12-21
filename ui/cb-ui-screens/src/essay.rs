@@ -1,9 +1,6 @@
 //! Write (essay) screen, studio-ui.md §4.1: breadcrumb header, formatting toolbar, prose column and
 //! a side panel (Outline | Notes | Reading | Discuss) that stays closed until it is asked for. `saving.rs` says when it is
 //! written to its file.
-//!
-//! TODO(prototype): citation hovers, word-count goal, section-aware
-//! "Related to {heading}", dialogues about this essay only (G7), prewarm/attention.
 
 use std::path::Path;
 use std::rc::Rc;
@@ -1058,9 +1055,8 @@ struct Starting(bool);
 
 impl Global for Starting {}
 
-/// Starts a dialogue in the recommended mode and opens it as a tab; `failed` runs when it could not start. While one is
+/// Starts a dialogue in the open mode and opens it as a tab; `failed` runs when it could not start. While one is
 /// being started nothing else is: Enter pressed twice would start two.
-/// TODO(prototype): recommended mode (G13); always Open for now.
 pub(crate) fn start_and_open(
     seed: Seed,
     first_message: Option<String>,

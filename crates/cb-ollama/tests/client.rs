@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use cb_ollama::{
     ChatDelta, ChatRequest, DoneReason, EmbedRequest, Expiry, KeepAlive, LoadOptions, OllamaClient,
-    OllamaError, PullAggregator, SamplingOptions, Think, WireMessage,
+    OllamaError, SamplingOptions, Think, WireMessage,
 };
 use cb_testkit::{
     FakeModel, FakeOllama, OllamaScript, ScriptedReply, assert_no_unapproved_foreign_eviction,
@@ -764,23 +764,22 @@ async fn pull_streams_progress_until_success() {
     tokio::time::sleep(Duration::from_millis(50)).await;
     assert!(fake.requests().is_empty());
 
-    let mut agg = PullAggregator::new();
     let mut statuses = Vec::new();
-    let mut summary = None;
+    let mut downloaded = 0;
     while let Some(item) = stream.next().await {
         let p = item.unwrap();
-        statuses.push(p.status.clone());
-        summary = Some(agg.push(&p));
+        // The line that says a layer is complete.
+        if p.total.is_some() && p.completed == p.total {
+            downloaded += p.total.unwrap_or(0);
+        }
+        statuses.push(p.status);
     }
-    let summary = summary.unwrap();
     assert_eq!(
         statuses.first().map(String::as_str),
         Some("pulling manifest")
     );
     assert_eq!(statuses.last().map(String::as_str), Some("success"));
-    assert!(summary.done);
-    assert_eq!(summary.completed, 23_000_000_000);
-    assert_eq!(summary.total, 23_000_000_000);
+    assert_eq!(downloaded, 23_000_000_000);
     assert!(c.tags().await.unwrap().iter().any(|m| m.name == DEEP));
 
     // An unknown model: an error line under HTTP 200 ("pull model manifest: file does not exist"), which no retry

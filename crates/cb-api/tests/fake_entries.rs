@@ -553,9 +553,6 @@ fn enrichment_streams_stages_and_finishes_ready() {
         &|e| matches!(e, CoreEvent::Stage { entry, stage: Stage::Analyze, state: StageState::Running { .. } } if *entry == s2.id)
     ));
     assert!(mine(
-        &|e| matches!(e, CoreEvent::RefinementStreaming { entry, .. } if *entry == s2.id)
-    ));
-    assert!(mine(
         &|e| matches!(e, CoreEvent::RefinementReady { entry, .. } if *entry == s2.id)
     ));
     assert!(mine(

@@ -1,11 +1,11 @@
-//! The protocol conformance suite (feature `conformance`), run against both FakeCore and the real cb-core (backed by
-//! FakeOllama and FakeScholar) (DESIGN §4.16, §12).
+//! The protocol conformance suite (feature `conformance`): what both cores must do (DESIGN §4.16, §12). All of it runs
+//! against FakeCore; against the real cb-core only `run_folders` and `run_lessons` do.
 //!
 //! Owned by the `api-fake` unit (§13). Runtime-neutral: the suite only awaits `Pending` and `StreamHandle`, and its
 //! timeouts use one shared timer thread, so it runs under `futures::executor::block_on`, gpui or tokio alike.
 //!
 //! What the harness must provide: a running core whose event stream has not been taken by anyone else (the suite
-//! subscribes once), a writable library, Ollama answering (calibration, rewrites and dialogue) with `qwen3.8:27b`
+//! subscribes once), a writable library, Ollama answering (rewrites and dialogue) with `qwen3.8:27b`
 //! listed as installed (the advisor case), the network not in Offline mode (sources), dialogue replies that stream
 //! for longer than a call round trip (the Busy case), and one `CoreEvent::Question` raised within about 10 s of the
 //! suite starting and still open when the last case runs (it answers it). Best is the lifecycle gate's question about
@@ -40,9 +40,8 @@ const CASE_LIMIT: Duration = Duration::from_secs(60);
 /// that key; a Resource target gets a key once and keeps it; capture() twice with the same id yields one entry;
 /// query_entries honours every EntrySort in both SortDir directions with empty values last; is:trashed lists only
 /// trashed entries; in:<name> resolves a folio by name; two concurrent update_settings edits (from two threads) to
-/// different fields both survive; record_insertion houses the entry and removes it from the Inbox; machine_facts
-/// reflects calibrate(); an installed qwen3.8:27b is never offered for a role; Offline mode refuses downloads with an
-/// error item.
+/// different fields both survive; record_insertion houses the entry and removes it from the Inbox; an installed
+/// qwen3.8:27b is never offered for a role; Offline mode refuses downloads with an error item.
 pub async fn run_all(api: Arc<dyn CoreApi>) -> Vec<(&'static str, Result<(), String>)> {
     let cx = support::Ctx::new(api);
     // What the settings the cases change looked like before the run (None: the core does not answer).
@@ -83,7 +82,6 @@ pub async fn run_all(api: Arc<dyn CoreApi>) -> Vec<(&'static str, Result<(), Str
         secrets_never_echoed,
         settings_changed_event,
         concurrent_settings_edits,
-        machine_facts_reflects_calibrate,
         model_inventory_never_offers_27b,
         offline_refuses_downloads,
         retry_unknown_job_fails,

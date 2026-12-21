@@ -11,7 +11,6 @@ workspace = true
 
 [dependencies]
 cb-types = { workspace = true }
-cb-settings = { workspace = true }
 cb-text = { workspace = true }
 cb-store = { workspace = true }
 cb-llm = { workspace = true }
@@ -24,11 +23,8 @@ tokio = { workspace = true }
 tokio-util = { workspace = true }
 futures = { workspace = true }
 async-channel = { workspace = true }
-serde = { workspace = true }
-serde_json = { workspace = true }
 thiserror = { workspace = true }
 tracing = { workspace = true }
-jiff = { workspace = true }
 
 [dev-dependencies]
 cb-testkit = { workspace = true }

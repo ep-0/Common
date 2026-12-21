@@ -1,8 +1,6 @@
 //! Find bar (Ctrl+F, F3 / Shift+F3), with a second row for replacing (Ctrl+H), and link bar (Ctrl+K),
 //! floating at the top right of the editor. They sit outside the `RichText` key context so editor
 //! chords do not fire while typing in them.
-//!
-//! TODO(prototype): link popover anchored at the selection.
 
 use std::time::Instant;
 

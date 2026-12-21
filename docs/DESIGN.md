@@ -2,17 +2,23 @@
 
 > **Renamed 2026-12-18.** The product is now "Common"; "Common Book" names only the notes section inside it. Read the product name, `CommonBook` folders and `common-book` package below accordingly (`Common`, `common`). See `crates/cb-types/src/brand.rs` and the rename note in `docs/RESUME.md`.
 
-**Status:** final synthesis, v1.3 (2026-12-16). This document is the build contract for the multi-agent implementation.
+> **History (2026-12-21).** The app is built, and where this document and the code disagree, the code is right. It is kept for the
+> reasons behind the design; code comments cite its sections. Still a fair description: §0, §4 to §8 (principles, data, threads,
+> the life of Ollama, notes), but a new note is now read and reworded in one request (`PROJECT.md` §7.1), nothing is written to
+> `llm_audit`, and `cb-eval` (§12) was never finished and is gone. History only: §3's crate layout, §9, §13 and every mention of `cb-ui-editor`, `cb-ui-book`,
+> `cb-ui-dialogue`, `cb-ui-settings` and `app/common-book`, which never existed under those names. The window is `ui/cb-ui-kit`,
+> `ui/cb-ui-richtext`, `ui/cb-ui-screens` and `app/common`. `ui-plan.md`, `contract-delta-v1.3.md` and `studio-api-gaps.md`,
+> named below, were removed (git has them at `516cf9c`). Begin with `docs/PROJECT.md`.
+
+**Status:** final synthesis, v1.3 (2026-12-16). It was the build contract for the first implementation.
 - v1.2 (2026-12-15) was revised after the architecture review (Appendix B) and the lifecycle and contract review
   (Appendix C).
 - v1.3 re-cuts the UI for the approved Studio design and the WYSIWYG essay editor. It changes §3 (crates and DAG),
   §4.18 (UI crates), §10 (editor budgets) and §13 (UI units).
-- The UI build contract is now `docs/design/ui-plan.md`, together with `docs/design/studio-ui.md`,
-  `docs/design/richtext-editor.md` and `docs/design/contract-delta-v1.3.md` (core changes, applied after the core
-  build).
+- The window is described in `docs/design/studio-ui.md`, `docs/design/richtext-editor.md` and `docs/design/side-by-side.md`.
 - Where those documents and older UI text elsewhere in this file disagree, they win.
 **Lineage:** the KNOWLEDGE proposal is the base. Grafts come from WRITER (capture grammar, Margin and calm UX, dialogue phase machine, keymap ideas) and SYSTEMS (type-level request invariants, quit tiers, lane model). Every judge `must_fix` and `errors_found` item is applied; Appendix A maps each one to the section that resolves it.
-**API verification:** every gpui / gpui-kit / gpui-component / gpui-base / process-wrap name used here was checked against the sources in `%USERPROFILE%\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f` (gpui-kit 1.0.0, gpui-component 1.0.0, gpui-base 1.0.0, gpui 0.3.0, process-wrap 11.1.0). The headless probe in `docs/research/gpui_probe_main.rs` compiles against the same versions.
+**API verification:** every gpui / gpui-kit / gpui-component / gpui-base / process-wrap name used here was checked against the sources in `%USERPROFILE%\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f` (gpui-kit 1.0.0, gpui-component 1.0.0, gpui-base 1.0.0, gpui 0.3.0, process-wrap 11.1.0).
 
 **Target machine:** Windows 11, i7-14700F (20 cores / 28 threads), 32 GB RAM (about 18 GB free in normal use), RTX 4060 Ti 8 GB. Rust 1.100.1, edition 2024, MSVC toolchain. No cmake, nasm or libclang on the build machine, so nothing may need bindgen or OpenSSL.
 
@@ -2272,11 +2278,9 @@ None of these are in the Studio UI. The UI contract is now in these documents:
 
 | Document | Contents |
 |---|---|
-| `docs/design/ui-plan.md` | Crate set, DAG, staging workspace, module layout and owners, the frozen cross-crate signatures (§4), the wave-A fallbacks for API gaps (§5) and every build unit (§6). Its §4 is copied into `docs/contracts-ui.md` by ui-scaffold, and folded into `docs/contracts.md` at the merge. |
-| `docs/design/richtext-editor.md` | The essay editor. §15 has the `cb-richtext` and `cb-ui-richtext` public API, with ui-plan.md §4.1's amendments: keymaps are `Vec<cb_ui_kit::keymap::KeySpec>`, typography comes from the Studio tokens, and the realistic corpus generator is public. |
+| `docs/design/richtext-editor.md` | The essay editor. §15 has the `cb-richtext` and `cb-ui-richtext` public API: keymaps are `Vec<cb_ui_kit::keymap::KeySpec>`, typography comes from the Studio tokens, and the realistic corpus generator is public. |
 | `docs/design/studio-ui.md` | Every screen, component, key binding, key context, state, motion and accessibility rule. |
-| `docs/design/studio-tokens.json` (v2), `docs/design/studio-dark.theme.json` | Colours, typography and sizes. `studio-tokens.json` wins over any other document on these values. |
-| `docs/design/contract-delta-v1.3.md` | The cb-types / cb-api / cb-settings / cb-store changes the UI needs (gaps G1–G28 and the editor's heading map and block-quote text), applied in wave B. |
+| `docs/design/studio-tokens.json` (v2), `ui/cb-ui-kit/assets/themes/studio-{dark,light}.json` | Colours, typography and sizes. `studio-tokens.json` wins over any other document on these values. |
 
 **Crates.**
 
@@ -3311,7 +3315,7 @@ Validation: each quote is aligned to the passage, exact or at fuzzy ≥ 0.9, giv
 
 **Precedence.** Where any other section of this document describes the UI (the screen wording of the §1 flows, the UI rows of §2.1 and §2.2, the §3.1 crate comments, the §4.18 UI signatures, §8.5's display rule, §8.10's status display, §11's recovery dialog, the UI rows of §13, §14 risk 18 and Appendix A), **this section and `docs/design/studio-ui.md` win.** Those passages still describe the rejected Paper/Margin design; studio-ui.md §13 lists each one with its replacement text for the section owners. Until they are applied, UI work units build and test against studio-ui.md.
 
-The UI follows the approved **Studio** direction (dark, calm, commercial). This section is a summary; the normative specification is **`docs/design/studio-ui.md`**, with `docs/design/studio-tokens.json` (every colour, type style, size, radius, shadow and duration), `docs/design/studio-dark.theme.json` (runtime theme, gpui-component `ThemeSet` schema, checked with gpui-kit 1.0.0's own types) and `docs/design/studio-api-gaps.md` (what the screens need from `CoreApi`, G1–G28). The essay editor is specified in **`docs/design/richtext-editor.md`**. Reference mockups: `docs/mockups/project/Studio-*.dc.html` (Write, Book and History are the style source of truth).
+The UI follows the approved **Studio** direction (dark, calm, commercial). This section is a summary; the normative specification is **`docs/design/studio-ui.md`**, with `docs/design/studio-tokens.json` (every colour, type style, size, radius, shadow and duration), `ui/cb-ui-kit/assets/themes/studio-dark.json` (runtime theme, gpui-component `ThemeSet` schema, checked with gpui-kit 1.0.0's own types) and `docs/design/studio-api-gaps.md` (what the screens need from `CoreApi`, G1–G28). The essay editor is specified in **`docs/design/richtext-editor.md`**. Reference mockups: `docs/mockups/project/Studio-*.dc.html` (Write, Book and History are the style source of truth).
 
 Import paths: gpui types come from `gpui_kit::*` (gpui 0.3.0); components from `gpui_kit::component::*` (gpui-component 1.0.0); primitives from `gpui_kit::base::*` (gpui-base 1.0.0); icons are Lucide 1.43.0 shapes from gpui-kit-assets, served by cb-ui-kit's `CbAssets` (§9.4). `gpui_kit::open_window` wraps the root view in `Root`, so dialogs, sheets and notifications work without extra layers; `Root` renders them as siblings after the app content, outside the workspace's element tree. `gpui_kit::init(cx)` runs first, then `cb_ui_kit::init(cx, core, settings)`.
 
@@ -3359,7 +3363,7 @@ Kept from the previous design: questions from the core open an alert dialog (`Wi
 
 ### 9.4 Theming, metrics and typography
 
-- **Theme:** one theme, **Studio Dark**. `docs/design/studio-dark.theme.json` (gpui-component `ThemeSet` schema, src/theme/schema.rs) moves to `assets/themes/studio-dark.json` and is compiled in with `include_str!`. `cb_ui_kit::theme::install` parses it as `ThemeSet`, adds it to `ThemeRegistry`, sets the config's font size to 16 × Interface size, sets `Theme::global_mut(cx).dark_theme`, and calls `Theme::change(ThemeMode::Dark, None, cx)`. `gpui_kit::init` starts in Light mode and `load_themes_from_str` ignores `is_default`, so this step is required; `Theme::sync_system_appearance` is never called and `apply_config` is never called directly (it skips the token sync). Values the theme schema cannot carry (spacing, sizes, type styles, shadows, durations) are constants in cb-ui-kit's `tokens` module, generated from or checked against `studio-tokens.json`. The Paper, Ink, Sepia and Contrast themes are retired until redrawn in the Studio style; `ThemeChoice::StudioDark` (default) is requested in studio-api-gaps.md G16. User themes can still be dropped into `config\themes` (`ThemeRegistry::watch_dir`).
+- **Theme:** `ui/cb-ui-kit/assets/themes/studio-dark.json` (gpui-component `ThemeSet` schema, src/theme/schema.rs; a light one was added beside it) is compiled in with `include_str!`. `cb_ui_kit::theme::install` parses it as `ThemeSet`, adds it to `ThemeRegistry`, sets the config's font size to 16 × Interface size, sets `Theme::global_mut(cx).dark_theme`, and calls `Theme::change(ThemeMode::Dark, None, cx)`. `gpui_kit::init` starts in Light mode and `load_themes_from_str` ignores `is_default`, so this step is required; `Theme::sync_system_appearance` is never called and `apply_config` is never called directly (it skips the token sync). Values the theme schema cannot carry (spacing, sizes, type styles, shadows, durations) are constants in cb-ui-kit's `tokens` module, generated from or checked against `studio-tokens.json`. The Paper, Ink, Sepia and Contrast themes are retired until redrawn in the Studio style; `ThemeChoice::StudioDark` (default) is requested in studio-api-gaps.md G16. User themes can still be dropped into `config\themes` (`ThemeRegistry::watch_dir`).
 - **Metrics:** gpui-component's `Root` sets the window rem to the theme's `font.size` every frame (root.rs:981) and every kit size is rem-based, so `font.size` stays **16** and kit components keep their designed metrics. The app root sets `.text_size(px(13))`; dialog, sheet and notification content (rendered outside the app's tree) sets it too; every Studio size is an explicit pixel value. A cb-ui-kit test asserts `Theme::font_size == 16 × ui_scale`.
 - **Fonts:** Inter (UI, 13 px base, weights 400/500/600), Source Serif 4 (prose, 17/30 Normal text) and Cascadia Mono (inline code, error details) are bundled (SIL OFL) and registered with `TextSystem::add_fonts` before the theme is applied; none ships with Windows. Fallbacks: Segoe UI Variable Text and Segoe UI, Georgia, Consolas. Paragraph styles at 100% zoom: Title 36/44, Heading 1 24/32, Heading 2 20/28, Heading 3 17/30 semibold, Normal 17/30, Quote 19/30 italic with a 2 px rule (studio-ui.md §5.3). Zoom (80–200%) scales the page only; dialogue tabs have their own transcript size (90–150%); interface size is a separate setting.
 - **Colour:** dark neutrals (`#0C0D10` window, `#131418` content panel, `#101115` right panel, `#17181C` dialogs) with one indigo accent (`#5250D8` primary, `#A5A3FF` caret and links, `#7B79FF` dots, focus ring and the selected-row indicator). Text never goes below `#8C8C96` (5.5:1 on the panel), including the last step of the stream fade.

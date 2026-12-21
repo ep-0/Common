@@ -1,9 +1,8 @@
-//! `Enricher`: the per-entry stage DAG, its in-flight window and its limits.
+//! `Enricher`: the per-entry stage DAG and its in-flight window.
 //!
-//! Prototype implementation (reduced rigor): each entry runs on one of `window` worker tasks: Embed -> Link beside
+//! Prototype implementation (reduced rigor): each entry runs on one of `WINDOW` worker tasks: Embed -> Link beside
 //! Analyze -> Refine (the original is never touched), then Retrieve -> Rank. A new note is read and reworded in one
-//! answer of one model ([`read_note`]); a quotation is not reworded. Verify, Provenance and Annotate are recorded as `Skipped` (TODO(prototype)). The per-entry call cap is not enforced yet
-//! (TODO(prototype)).
+//! answer of one model ([`read_note`]); a quotation is not reworded. Verify, Provenance and Annotate are recorded as `Skipped` (TODO(prototype)).
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
@@ -24,6 +23,8 @@ use tokio_util::sync::CancellationToken;
 use crate::error::EnrichError;
 use crate::words;
 
+/// Entries in flight at once.
+const WINDOW: usize = 4;
 /// Resources kept per entry after ranking. The screens show the first three and the rest behind "More".
 const KEEP_RESOURCES: usize = 8;
 /// Of those, how many may have nothing to do with the note but a name.
@@ -44,15 +45,15 @@ pub struct EnrichDeps {
     pub store: Store,
     pub sched: Scheduler,
     pub hub: ScholarHub,
-    /// `None` when no embed profile is configured: Embed and Link are `Skipped`, the gate runs without a cosine.
+    /// `None` when no embed profile is configured: Embed and Link are `Skipped`. (The faithfulness gate never gets a cosine.)
     pub semantic: Option<SemanticIndex>,
-    /// Live settings (offline mode, policies, call cap, analyze strategy); changes apply without a restart.
+    /// Live settings (offline mode, the usual style of rewordings, which text heads a note); changes apply without a restart.
     pub settings: tokio::sync::watch::Receiver<Settings>,
     pub events: Arc<dyn EventSink>,
 }
 
 /// The enrichment orchestrator. Cheap to clone (all clones drive the same pipeline). Holds a window of
-/// [`EnrichLimits::window`] in-flight entries, each with its own `CancellationToken`; the durable backlog is
+/// four in-flight entries, each with its own `CancellationToken`; the durable backlog is
 /// `stage_status`, so new captures overtake bulk re-runs. The non-async methods never block: they enqueue and return.
 #[derive(Clone)]
 pub struct Enricher {
@@ -73,14 +74,9 @@ enum Job {
     },
 }
 
-/// Shared state: the dependencies and the current limits.
+/// Shared state: the dependencies, the queues, and what is running or held back.
 pub(crate) struct Inner {
     deps: EnrichDeps,
-    #[expect(
-        dead_code,
-        reason = "TODO(prototype): the per-entry call cap is not enforced yet"
-    )]
-    limits: EnrichLimits,
     high: async_channel::Sender<(Job, Priority)>,
     low: async_channel::Sender<(Job, Priority)>,
     active: Mutex<HashMap<EntryId, CancellationToken>>,
@@ -218,18 +214,11 @@ impl Enricher {
     /// Builds the enricher. Called by cb-core on its tokio runtime (the pipeline's tasks are spawned there).
     #[must_use]
     pub fn new(deps: EnrichDeps) -> Self {
-        Self::with_limits(deps, EnrichLimits::default())
-    }
-
-    /// Additive: builds the enricher with explicit limits.
-    #[must_use]
-    pub fn with_limits(deps: EnrichDeps, limits: EnrichLimits) -> Self {
         let (high, high_rx) = async_channel::unbounded();
         let (low, low_rx) = async_channel::unbounded();
         let held = Held { paused: deps.settings.borrow().enrichment.paused, ..Held::default() };
         let inner = Arc::new(Inner {
             deps,
-            limits,
             high,
             low,
             active: Mutex::new(HashMap::new()),
@@ -237,7 +226,7 @@ impl Enricher {
         });
         match tokio::runtime::Handle::try_current() {
             Ok(rt) => {
-                for _ in 0..limits.window.max(1) {
+                for _ in 0..WINDOW {
                     rt.spawn(worker(
                         Arc::downgrade(&inner),
                         high_rx.clone(),
@@ -264,7 +253,7 @@ impl Enricher {
     }
 
     /// Re-runs `stages` for the entry's latest original version. `force` re-runs stages whose idempotency key is already
-    /// `done` (and resets the call-cap count for those stages). Re-runs append new refinements and supersede only
+    /// `done`. Re-runs append new refinements and supersede only
     /// suggested resources, never saved or dismissed ones.
     pub fn rerun(&self, entry: EntryId, stages: StageSet, force: bool) {
         self.inner.enqueue(
@@ -1211,27 +1200,6 @@ fn pseudo_analysis(text: &str) -> Analysis {
             prompt_id: "transient".into(),
             prompt_version: 1,
         },
-    }
-}
-
-/// Per-entry LLM budget: every model call for (entry, original_version) is counted; the cap (default 6) covers
-/// analyze (1 or 3 when Split), refine (1 + 1 retry), verify (0 or 1) and annotate (0 or 1). Re-runs requested by the
-/// user reset the count for that stage. Exceeding it marks the stage Degraded("call cap").
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct EnrichLimits {
-    /// Default 6 (`Settings::enrich.max_llm_calls_per_entry`).
-    pub max_llm_calls_per_entry: u32,
-    /// Entries in flight at once; default 4.
-    pub window: usize,
-}
-
-impl Default for EnrichLimits {
-    /// 6 model calls per entry version, 4 entries in flight.
-    fn default() -> Self {
-        Self {
-            max_llm_calls_per_entry: 6,
-            window: 4,
-        }
     }
 }
 

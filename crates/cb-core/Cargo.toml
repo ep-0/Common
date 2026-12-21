@@ -14,33 +14,27 @@ cb-types = { workspace = true }
 cb-text = { workspace = true }
 cb-settings = { workspace = true }
 cb-faithful = { workspace = true }
-cb-prompts = { workspace = true }
 cb-store = { workspace = true }
 cb-ollama = { workspace = true }
 cb-ollama-host = { workspace = true }
 cb-llm = { workspace = true }
 cb-scholar = { workspace = true }
-cb-rank = { workspace = true }
 cb-semantic = { workspace = true }
 cb-enrich = { workspace = true }
 cb-dialogue = { workspace = true }
 cb-docs = { workspace = true }
-cb-spell = { workspace = true }
 cb-api = { workspace = true }
 tokio = { workspace = true }
 tokio-util = { workspace = true }
 futures = { workspace = true }
 async-channel = { workspace = true }
 arc-swap = { workspace = true }
-reqwest = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
 tracing = { workspace = true }
-tracing-appender = { workspace = true }
 jiff = { workspace = true }
 uuid = { workspace = true }
-nucleo-matcher = { workspace = true }
 
 [dev-dependencies]
 cb-api = { workspace = true, features = ["fake", "conformance"] }

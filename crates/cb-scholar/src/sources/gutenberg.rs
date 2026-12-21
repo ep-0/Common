@@ -2,8 +2,8 @@
 //! [`GutenbergIndex`] by author and work names; never touches the network (§8.6).
 //!
 //! The hub treats `SourceId::Gutenberg` as local: it is not blocked by Offline mode and not written to the query log
-//! (nothing leaves the machine). Until the catalog has been downloaded and imported (`GutenbergIndex::is_loaded`),
-//! every search answers an empty list.
+//! (nothing leaves the machine). Until there is a catalog (`GutenbergIndex::is_loaded`), every search answers an empty
+//! list. Not used at present: the app supplies no index (see [`GutenbergIndex`]).
 
 use std::sync::Arc;
 use std::time::Duration;

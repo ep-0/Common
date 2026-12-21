@@ -2,9 +2,7 @@
 //! bounded lists), and no data can close the block it is placed in.
 
 use cb_prompts::dialogue::{self, GuideParts};
-use cb_prompts::{
-    CommentOut, EntityOut, InsightOut, QuoteOut, analyze, critic, harvest, seed_brief,
-};
+use cb_prompts::{CommentOut, EntityOut, InsightOut, QuoteOut, analyze, critic, harvest};
 use cb_types::{Challenge, DialogueMode, TurnRole, Validate, ValidationCtx};
 use proptest::prelude::*;
 
@@ -116,13 +114,5 @@ proptest! {
         prop_assert!(guide.starts_with("<guide>") && guide.ends_with("</guide>"));
         prop_assert_eq!(guide.matches("</guide>").count(), 1);
         prop_assert!(guide.matches("</book>").count() <= 1);
-    }
-
-    #[test]
-    fn seed_brief_cuts_any_text_safely(unit in text(), n in 0usize..400) {
-        let long = unit.repeat(n);
-        let p = seed_brief::build(&long);
-        let sent = p.ctx.original.unwrap_or_default();
-        prop_assert!(sent.chars().count() <= 18_000 + 5);
     }
 }

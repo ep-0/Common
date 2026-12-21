@@ -35,7 +35,7 @@ fn save_then_load_round_trips() {
     s.models.deep = Some(ModelProfile::recommended_deep());
     s.models.allow_evict_foreign = Some(true);
     s.network.polite_email = Some("me@example.org".into());
-    s.first_run_done = true;
+    s.enrichment.paused = true;
     store.save(&s).expect("save (creates the config folder)");
 
     assert_eq!(store.load_or_default().expect("load"), s);
@@ -125,7 +125,6 @@ fn a_version_0_file_is_backed_up_migrated_and_saved() {
         "the old looks were never shown; the app was always dark"
     );
     assert!(!s.network.is_enabled(SourceId::Sep));
-    assert!(s.first_run_done);
     assert!(
         !s.models.force_single_gpu_lane,
         "the measured single_gpu_lane is not a user choice"
@@ -303,6 +302,55 @@ fn a_save_keeps_members_this_build_does_not_know() {
         "the kept members do not disturb this build"
     );
     assert_eq!(file_names(&dirs.config), ["settings.json"]);
+}
+
+/// Earlier builds of the same file version wrote settings that this one no longer has. Whatever they hold, the file
+/// loads, and a save leaves them as they are.
+#[test]
+fn settings_that_no_longer_exist_load_and_are_kept() {
+    let (_root, dirs) = temp_dirs();
+    fs::create_dir_all(&dirs.config).expect("mkdir");
+    let path = dirs.config.join("settings.json");
+    let old = json!({
+        "version": 1,
+        "models": {"allow_spawn": false, "analyze_strategy": "split"},
+        "network": {"max_requests_per_entry": 5, "instant_wikipedia": true},
+        "enrichment": {"paused": true, "verify": "always", "annotate": "gpu_only",
+                       "suggestions_while_writing": false, "max_llm_calls_per_entry": 0},
+        "dialogue": {"presence_penalty": 0.5, "default_mode": "socratic", "default_challenge": "gentle",
+                     "use_book_default": false, "show_thinking": false},
+        "first_run_done": true,
+        "consent_version": 1
+    });
+    fs::write(&path, old.to_string()).expect("write");
+    let store = SettingsStore::new(&dirs);
+
+    let mut s = store.load_or_default().expect("load");
+    assert!(!s.models.allow_spawn && s.enrichment.paused);
+    assert_eq!((s.network.max_requests_per_entry, s.dialogue.presence_penalty), (5, 0.5));
+
+    s.editor.font_size = 20.0;
+    store.save(&s).expect("save");
+    let saved = read_json(&path);
+    assert_eq!(saved["editor"]["font_size"], json!(20.0));
+    for at in [
+        "/models/analyze_strategy",
+        "/network/instant_wikipedia",
+        "/enrichment/verify",
+        "/enrichment/annotate",
+        "/enrichment/suggestions_while_writing",
+        "/enrichment/max_llm_calls_per_entry",
+        "/dialogue/default_mode",
+        "/dialogue/default_challenge",
+        "/dialogue/use_book_default",
+        "/dialogue/show_thinking",
+        "/first_run_done",
+        "/consent_version",
+    ] {
+        assert!(old.pointer(at).is_some(), "{at}");
+        assert_eq!(saved.pointer(at), old.pointer(at), "{at}");
+    }
+    assert_eq!(store.load_or_default().expect("reload"), s);
 }
 
 /// A settings.json that could not be read (held exclusively for longer than the read retries) is backed up before a

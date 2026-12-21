@@ -1,6 +1,5 @@
 //! Runnable Studio prototype on the in-memory FakeCore (no disk, no Ollama):
 //!   cargo run -p cb-ui-screens --example prototype
-//! TODO(prototype): the real app binary (cb-core, single instance, session restore) lands at merge.
 
 use cb_ui_kit::{Screen, Workspace};
 use cb_ui_screens::{BookScreen, DialogueScreen, EssayScreen, SettingsScreen};

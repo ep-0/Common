@@ -1,7 +1,7 @@
 //! Panic classification shared by core and UI (both depend on cb-api).
 //!
 //! The panic hook (cb-core) fires the KillSwitch only for a panic that will end the process: one on the registered
-//! gpui main thread outside any guarded scope. Every other panic is logged and becomes a Notice; the process, the
+//! gpui main thread outside any guarded scope. Every other panic is logged; the process, the
 //! KillSwitch and the owned server stay as they are (§6.4 Tier 3).
 //!
 //! Everything here is lock-free and never sleeps, so the panic hook can call it from any thread, including one that
@@ -12,19 +12,13 @@ use std::cell::Cell;
 use std::future::Future;
 use std::panic::{self, AssertUnwindSafe};
 use std::pin::pin;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::task::Poll;
-
-use arc_swap::ArcSwapOption;
 
 /// Source-path prefixes of panics that a dependency catches itself (gpui-base wraps `markdown::to_mdast` in
 /// `catch_unwind`). A panic location with a path component starting with one of these is recoverable. Re-checked
 /// whenever gpui-kit is upgraded (§12 panic tests).
 pub const CAUGHT_UPSTREAM: &[&str] = &["markdown-1."];
-
-/// Capacity of the non-fatal panic queue; on overflow the oldest summary is dropped.
-const NONFATAL_CAP: usize = 32;
 
 thread_local! {
     /// True only on the thread that first called `register_main_thread`.
@@ -35,18 +29,6 @@ thread_local! {
 
 /// Set once by the first `register_main_thread` call; later calls (from any thread) are ignored.
 static MAIN_REGISTERED: AtomicBool = AtomicBool::new(false);
-
-/// One queued non-fatal panic summary; `seq` restores report order when draining.
-struct NonFatal {
-    seq: usize,
-    summary: String,
-}
-
-/// Ring of non-fatal panic summaries: each report claims the next slot (overwriting the oldest once full), and a
-/// drain swaps every slot out. Only atomic operations, so the panic hook can never block on it.
-static NONFATAL: [ArcSwapOption<NonFatal>; NONFATAL_CAP] =
-    [const { ArcSwapOption::const_empty() }; NONFATAL_CAP];
-static NONFATAL_SEQ: AtomicUsize = AtomicUsize::new(0);
 
 /// Marks the calling thread as the gpui main thread. The first statement of `main()`; only the first call counts.
 pub fn register_main_thread() {
@@ -110,28 +92,6 @@ pub async fn guarded<F: Future>(f: F) -> Result<F::Output, String> {
         }
     })
     .await
-}
-
-/// Queues a non-fatal panic summary (never note text) for the UI event pump, which drains it into Notice events.
-/// Lock-free and bounded (32); on overflow the oldest summary is dropped.
-pub fn report_nonfatal(summary: String) {
-    let seq = NONFATAL_SEQ.fetch_add(1, Ordering::AcqRel);
-    NONFATAL[seq % NONFATAL_CAP].store(Some(Arc::new(NonFatal { seq, summary })));
-}
-
-/// Takes every queued non-fatal panic summary, oldest first.
-#[must_use]
-pub fn drain_nonfatal() -> Vec<String> {
-    let mut items: Vec<Arc<NonFatal>> =
-        NONFATAL.iter().filter_map(|slot| slot.swap(None)).collect();
-    items.sort_by_key(|item| item.seq);
-    items
-        .into_iter()
-        .map(|item| {
-            Arc::try_unwrap(item)
-                .map_or_else(|shared| shared.summary.clone(), |owned| owned.summary)
-        })
-        .collect()
 }
 
 /// The hook's decision: main thread && `!in_guarded_scope()` && location not under [`CAUGHT_UPSTREAM`].
@@ -272,35 +232,5 @@ mod tests {
         fn assert_send<T: Send>(_: &T) {}
         let fut = guarded(async { 1 });
         assert_send(&fut);
-    }
-
-    /// The only test that touches the process-wide non-fatal queue.
-    #[test]
-    fn nonfatal_queue_is_bounded_and_drops_the_oldest() {
-        let _ = drain_nonfatal();
-        assert!(drain_nonfatal().is_empty());
-
-        report_nonfatal("one".to_owned());
-        report_nonfatal("two".to_owned());
-        assert_eq!(drain_nonfatal(), vec!["one".to_owned(), "two".to_owned()]);
-        assert!(drain_nonfatal().is_empty());
-
-        for i in 0..40 {
-            report_nonfatal(format!("s{i}"));
-        }
-        let drained = drain_nonfatal();
-        let expected: Vec<String> = (8..40).map(|i| format!("s{i}")).collect();
-        assert_eq!(drained, expected);
-
-        // Reports from several threads all arrive.
-        let threads: Vec<_> = (0..4)
-            .map(|t| thread::spawn(move || report_nonfatal(format!("t{t}"))))
-            .collect();
-        for t in threads {
-            t.join().expect("reporter");
-        }
-        let mut got = drain_nonfatal();
-        got.sort();
-        assert_eq!(got, vec!["t0", "t1", "t2", "t3"]);
     }
 }

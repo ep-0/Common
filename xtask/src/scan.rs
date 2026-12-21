@@ -1,9 +1,7 @@
-//! Finding the workspace's Rust sources for the call-site guards, and walking their token trees.
+//! Finding the workspace's Rust sources for the call-site guard.
 
 use std::io;
 use std::path::{Path, PathBuf};
-
-use crate::lex::Tree;
 
 /// Every `.rs` file under `dir`, sorted; a missing directory has none.
 ///
@@ -66,24 +64,13 @@ pub(crate) fn src_dirs(root: &Path, groups: &[&str], exclude: &[&str]) -> io::Re
     Ok(out)
 }
 
-/// `path` relative to `root`, with `/` separators (how DESIGN and the guards name files).
+/// `path` relative to `root`, with `/` separators (how DESIGN and the guard name files).
 pub(crate) fn rel(root: &Path, path: &Path) -> String {
     let rel = path.strip_prefix(root).unwrap_or(path);
     rel.components()
         .map(|c| c.as_os_str().to_string_lossy())
         .collect::<Vec<_>>()
         .join("/")
-}
-
-/// Calls `f(sequence, index)` for every position of every token sequence in `trees` (the top level and the inside of
-/// every group, depth first).
-pub(crate) fn walk(trees: &[Tree], f: &mut impl FnMut(&[Tree], usize)) {
-    for i in 0..trees.len() {
-        f(trees, i);
-        if let Some(g) = trees[i].group() {
-            walk(&g.trees, f);
-        }
-    }
 }
 
 /// A fresh empty directory under the system temp directory (tests only; the caller removes it).

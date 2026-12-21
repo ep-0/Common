@@ -10,7 +10,7 @@ use cb_types::{
     DialogueId, DialogueMode, DialogueQuery, DialogueSummary, DialogueView, DocId, DraftCapture, EntryDetail,
     EntryId, EntryPatch, EntryQuery, EntrySummary, ExportFormat, Facets, FolderContents, Folio, HarvestResult,
     HeadlinePref, InsertFormat, InsertPayload, InsertTarget, InsightCandidate, JobId,
-    LessonPlace, LessonRef, LessonSay, LessonsCheck, LessonsFrom, LibraryNodeView, MachineFacts, ModelRole, ModelStatus, OpenedDoc, Page, PullProgressView,
+    LessonPlace, LessonRef, LessonSay, LessonsCheck, LessonsFrom, LibraryNodeView, ModelRole, ModelStatus, OpenedDoc, Page, PullProgressView,
     QuestionId, RankedResource, RecentDoc, RecoveryChoice, RecoveryItem, RefineStyle, Resource, ResourceId,
     SaveReason, SavedDoc, SearchHit, SecretsPatch, SecretsStatus, SessionState, Settings, SettingsEdit, Shelf,
     ShutdownReport, SnapshotMeta, SpellConfig, StageSet, StartDialogue, Suggestion,
@@ -364,12 +364,8 @@ pub trait CoreApi: Send + Sync + 'static {
     fn model_inventory(&self) -> Pending<Vec<ModelStatus>>;
     /// Checks Offline mode and free disk first; dropping the handle cancels the pull.
     fn pull_model(&self, name: String) -> StreamHandle<PullProgressView>;
-    /// Includes the co-residency probe; stores `MachineFacts` in `app_meta`.
+    /// Measures how fast the main model answers on this PC.
     fn calibrate(&self) -> Pending<CalibrationResult>;
-    /// The model advisor.
-    fn benchmark(&self, model: String) -> Pending<CalibrationResult>;
-    /// Calibration and co-residency results (local, never roamed).
-    fn machine_facts(&self) -> Pending<MachineFacts>;
     /// Preload on intent; fire and forget.
     fn prewarm(&self, role: ModelRole);
     fn set_attention(&self, a: Attention);
@@ -387,8 +383,6 @@ pub trait CoreApi: Send + Sync + 'static {
     fn secrets_status(&self) -> Pending<SecretsStatus>;
     /// DPAPI save, then `ScholarHub::set_config`.
     fn update_secrets(&self, p: SecretsPatch) -> Pending<SecretsStatus>;
-    /// Opt-in; refused in Offline mode.
-    fn download_gutenberg_catalog(&self) -> StreamHandle<PullProgressView>;
     /// = `NoticeAction::StartOllama` and the banner's [Start]: `HostHandle::retry_now` (never launches the tray app).
     fn retry_ollama(&self) -> Pending<()>;
 

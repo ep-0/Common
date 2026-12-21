@@ -1,10 +1,10 @@
-//! System, models and questions: status, inventory, scripted pulls and catalog downloads, calibration (with the
+//! System, models and questions: status, inventory, scripted pulls, calibration (with the
 //! numbers measured on the reference machine), `retry_ollama`, and scripted `CoreEvent::Question`s.
 
 use std::time::Duration;
 
 use cb_types::{
-    CalibrationResult, CoResidencyReport, CoreEvent, CtxMeasurement, HostState, JobId, Lane,
+    CalibrationResult, CoResidencyReport, CoreEvent, CtxMeasurement, HostState, Lane,
     LaneStatus, ModelRole, ModelStatus, NoticeLevel, PullProgressView, QuestionId, Settings,
     SourceHealth, SourceId, SystemStatus, Timestamp, UserNotice, UserQuestion,
 };
@@ -16,7 +16,7 @@ use crate::CoreError;
 const CHOICE_ALLOW: &str = "allow";
 const CHOICE_DENY: &str = "deny";
 
-/// Pull and download progress steps, and the time between them.
+/// Pull progress steps, and the time between them.
 const PROGRESS_STEPS: u64 = 5;
 const PROGRESS_STEP: Duration = Duration::from_millis(80);
 
@@ -26,9 +26,6 @@ pub(super) const QUESTION_GAP: Duration = Duration::from_secs(1);
 
 /// Version reported once FakeCore "starts" Ollama.
 const OLLAMA_VERSION: &str = "0.40.14";
-
-/// Size of the Gutenberg catalog download (bytes).
-const CATALOG_BYTES: u64 = 9_400_000;
 
 /// Download sizes of the models FakeCore knows (bytes).
 fn model_size(name: &str) -> u64 {
@@ -164,12 +161,11 @@ impl State {
             return;
         }
         let total = model_size(&name);
-        schedule_pull(JobId::new(), name, total, 0, tx, fx);
+        schedule_pull(name, total, 0, tx, fx);
     }
 
     fn pull_step(
         &mut self,
-        job: JobId,
         name: String,
         total: u64,
         step: u64,
@@ -199,29 +195,10 @@ impl State {
             self.emit_system(fx);
             self.resume_waiting(fx);
         }
-        fx.emit(CoreEvent::Pull {
-            job,
-            model: name.clone(),
-            progress: progress.clone(),
-        });
         if tx.try_send(progress).is_err() || done {
             return;
         }
-        schedule_pull(job, name, total, step + 1, tx, fx);
-    }
-
-    pub(super) fn download_catalog(
-        &mut self,
-        tx: async_channel::Sender<PullProgressView>,
-        fx: &mut Fx,
-    ) {
-        if self.settings.network.offline {
-            let _ = tx.try_send(progress_error(
-                "Offline mode is on. Turn it off in Settings to download the catalog.".to_owned(),
-            ));
-            return;
-        }
-        schedule_catalog(0, tx, fx);
+        schedule_pull(name, total, step + 1, tx, fx);
     }
 
     /// Calibrates the primary model (numbers from the reference machine) and stores `MachineFacts`.
@@ -245,19 +222,6 @@ impl State {
             measured_at: result.measured_at,
         });
         Ok(result)
-    }
-
-    pub(super) fn benchmark(&self, model: &str) -> Result<CalibrationResult, CoreError> {
-        if !self.host_up() {
-            return Err(ollama_down());
-        }
-        if !self.installed.contains(model) {
-            return Err(refused(
-                "Not measured",
-                format!("{model} isn't downloaded."),
-            ));
-        }
-        Ok(calibration(model, &self.host))
     }
 
     /// The banner's [Start]: Unreachable (or Probing, Stopping) -> Starting -> Owned, then waiting work resumes.
@@ -416,7 +380,6 @@ fn progress_error(error: String) -> PullProgressView {
 }
 
 fn schedule_pull(
-    job: JobId,
     name: String,
     total: u64,
     step: u64,
@@ -424,38 +387,7 @@ fn schedule_pull(
     fx: &mut Fx,
 ) {
     fx.later(PROGRESS_STEP, move |inner| {
-        inner.with(|st, fx| st.pull_step(job, name, total, step, tx, fx));
-    });
-}
-
-fn schedule_catalog(step: u64, tx: async_channel::Sender<PullProgressView>, fx: &mut Fx) {
-    fx.later(PROGRESS_STEP, move |inner| {
-        if tx.is_closed() {
-            return;
-        }
-        let done = step >= PROGRESS_STEPS;
-        let completed = if done {
-            CATALOG_BYTES
-        } else {
-            CATALOG_BYTES / PROGRESS_STEPS * step
-        };
-        let item = PullProgressView {
-            status: if done {
-                "success".to_owned()
-            } else {
-                "downloading".to_owned()
-            },
-            completed,
-            total: CATALOG_BYTES,
-            bytes_per_s: 4_000_000.0,
-            eta_s: (!done).then(|| (CATALOG_BYTES - completed) / 4_000_000),
-            done,
-            error: None,
-        };
-        if tx.try_send(item).is_err() || done {
-            return;
-        }
-        inner.with(|_, fx| schedule_catalog(step + 1, tx, fx));
+        inner.with(|st, fx| st.pull_step(name, total, step, tx, fx));
     });
 }
 

@@ -1,4 +1,4 @@
-//! Small file-system helpers shared by the library, the journal and external-change detection: retries on the
+//! Small file-system helpers shared by the library and the journal: retries on the
 //! transient errors that OneDrive, antivirus scanners and the search indexer cause, path comparison the way Windows
 //! compares paths, and error messages that name the file.
 

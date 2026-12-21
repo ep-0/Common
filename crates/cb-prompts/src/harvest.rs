@@ -73,8 +73,8 @@ const USER_WORDS_MIN_SIMILARITY: f32 = 0.9;
 /// Statements this similar (Jaccard of content words) are duplicates (§8.9).
 const DUPLICATE_JACCARD: f32 = 0.8;
 
-/// Builds the harvest request from the dialogue's `(turn number, role, text)` turns and the rendered record
-/// (`Ledger::render`, may be empty). `ctx.user_turns` holds the AUTHOR turns for `user_words` alignment.
+/// Builds the harvest request from the dialogue's `(turn number, role, text)` turns and a record of older turns (may
+/// be empty). `ctx.user_turns` holds the AUTHOR turns for `user_words` alignment.
 #[must_use]
 pub fn build(turns: &[(u32, TurnRole, &str)], record: &str) -> PromptRequest {
     let mut lines = Vec::new();

@@ -2,7 +2,7 @@
 //! the recovery journal, bibliographies and Markdown, HTML, print and DOCX export (DESIGN §4.15).
 //!
 //! Every function here is synchronous file or text work. cb-core runs the I/O ones on a blocking task, never on the UI
-//! thread or an async worker thread. Markdown helpers (outline, counts, `paragraph_at`, cite keys) live in `cb_text::md`
+//! thread or an async worker thread. Markdown helpers (outline, counts, cite keys) live in `cb_text::md`
 //! so the UI can use them; citation keys are never generated here (see [`cite::BibItem`]).
 //!
 //! Layout (all owned by the `docs` unit):
@@ -10,10 +10,10 @@
 //! - `encoding`: [`TextFormat`], [`detect_format`], [`encode`]
 //! - `folders`: what a folder holds, making a vanished one again
 //! - `journal`: [`RecoveryJournal`]
-//! - `external`: [`external_change`], [`content_hash`]
+//! - `external`: [`content_hash`]
 //! - `error`: [`ExportError`]
 //! - [`cite`]: [`cite::BibItem`] and inline citations, bibliographies, quote blocks
-//! - [`export`]: Markdown-with-bibliography, HTML, print HTML, DOCX and entry Markdown
+//! - [`export`]: Markdown-with-bibliography, HTML, print HTML and DOCX
 
 mod citations;
 mod docx_out;
@@ -35,7 +35,7 @@ pub mod export;
 
 pub use encoding::{TextFormat, detect_format, encode};
 pub use error::ExportError;
-pub use external::{content_hash, external_change};
+pub use external::content_hash;
 pub use fsutil::in_use;
 pub use journal::RecoveryJournal;
 pub use library::{DOC_EXTENSIONS, Library, LibraryNode, ReadText, TRASH_DIR};

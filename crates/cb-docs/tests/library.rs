@@ -6,7 +6,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use cb_docs::{Library, LibraryNode, TRASH_DIR, TextFormat, content_hash, detect_format, encode};
+use cb_docs::{Library, LibraryNode, TRASH_DIR, TextFormat, detect_format, encode};
 
 fn library() -> (tempfile::TempDir, Library) {
     let dir = tempfile::tempdir().expect("temp dir");
@@ -214,26 +214,6 @@ fn bom_and_crlf_survive_a_save() {
     let bytes = fs::read(&crlf).expect("bytes");
     let format = detect_format(&bytes);
     assert_eq!(encode("line one\nline 2\nline three\n", format), bytes);
-}
-
-#[test]
-fn write_atomic_as_keeps_the_given_format_and_returns_the_hash() {
-    let (_dir, lib) = library();
-    let root = lib.root().to_path_buf();
-    let format = TextFormat {
-        bom: true,
-        crlf: true,
-    };
-    // A new file (Save As) gets the document's format, not the default.
-    let p = root.join("copy.md");
-    let hash = lib.write_atomic_as(&p, "a\nb\n", format).expect("save");
-    let bytes = fs::read(&p).expect("bytes");
-    assert_eq!(bytes, b"\xEF\xBB\xBFa\r\nb\r\n");
-    assert_eq!(hash, content_hash(&bytes));
-    // An existing file in another format is written in the given one (the document's, not the disk's).
-    fs::write(&p, b"a\nb\n").expect("outside edit");
-    lib.write_atomic_as(&p, "a\nb\nc\n", format).expect("save");
-    assert_eq!(fs::read(&p).expect("bytes"), b"\xEF\xBB\xBFa\r\nb\r\nc\r\n");
 }
 
 #[test]

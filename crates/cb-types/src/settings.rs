@@ -13,7 +13,6 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 
 use crate::depth::Depth;
-use crate::dialogue::{Challenge, DialogueMode};
 use crate::docs::CiteStyle;
 use crate::entry::RefineStyle;
 use crate::llm::Lane;
@@ -130,17 +129,6 @@ pub enum GpuBackgroundPolicy {
     Never,
 }
 
-/// User-owned; core never writes it. Auto = Combined, and an ENTRY switches to Split after 2 Combined validation
-/// failures (recorded in its stage state, not in settings). Split = 3 short calls sharing one prefix (§8.4).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum AnalyzeStrategy {
-    #[default]
-    Auto,
-    Combined,
-    Split,
-}
-
 /// Settings hold only user choices. Machine-specific measurements (calibration, co-residency) live in app_meta as
 /// `MachineFacts` (§4.1). Core changes a setting only through the same `SettingsEdit` path as the UI (§4.16).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -161,8 +149,6 @@ pub struct ModelSettings {
     /// Lifecycle gate (§7.4), for EVERY role: None = ask (CoreEvent::Question) before unloading or reloading another
     /// client's model; Some(true/false) only after the user ticks "Remember". Default None (never silently evict).
     pub allow_evict_foreign: Option<bool>,
-    /// Default Auto.
-    pub analyze_strategy: AnalyzeStrategy,
     /// Advanced, default false: R6 even when the co-residency probe passed.
     pub force_single_gpu_lane: bool,
     /// Calibration throughput floor, default 25.0.
@@ -186,7 +172,6 @@ impl Default for ModelSettings {
             gpu_for_background: GpuBackgroundPolicy::Auto,
             gpu_reservation_secs: 120,
             allow_evict_foreign: None,
-            analyze_strategy: AnalyzeStrategy::Auto,
             force_single_gpu_lane: false,
             primary_min_decode_tok_s: 25.0,
             dialogue_on_fast: false,
@@ -220,8 +205,6 @@ pub struct NetworkSettings {
     pub max_requests_per_entry: u32,
     /// 0.20, kept for user-initiated searches.
     pub openalex_reserve_frac: f64,
-    /// Default false.
-    pub instant_wikipedia: bool,
     /// Only if typed by the user; Crossref/NCBI.
     pub polite_email: Option<String>,
 }
@@ -260,7 +243,6 @@ impl Default for NetworkSettings {
             semantic_query_policy: SemanticQueryPolicy::GeneratedOnly,
             max_requests_per_entry: 8,
             openalex_reserve_frac: 0.20,
-            instant_wikipedia: false,
             polite_email: None,
         }
     }
@@ -356,38 +338,14 @@ impl fmt::Debug for SecretsPatch {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum VerifyPolicy {
-    Never,
-    /// Borderline metrics or a rewrite from the 4B.
-    #[default]
-    Borderline,
-    Always,
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum AnnotatePolicy {
-    #[default]
-    Off,
-    GpuOnly,
-    Always,
-}
-
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct EnrichSettings {
     pub auto_enrich: bool,
-    pub verify: VerifyPolicy,
-    pub annotate: AnnotatePolicy,
     /// Clarify.
     pub default_style: RefineStyle,
     /// True.
     pub headline_refined_when_ok: bool,
-    pub suggestions_while_writing: bool,
-    /// 6.
-    pub max_llm_calls_per_entry: u32,
     pub paused: bool,
     /// True: notes wait while the PC runs on battery or another program fills the screen.
     pub pause_when_busy: bool,
@@ -397,12 +355,8 @@ impl Default for EnrichSettings {
     fn default() -> Self {
         Self {
             auto_enrich: true,
-            verify: VerifyPolicy::Borderline,
-            annotate: AnnotatePolicy::Off,
             default_style: RefineStyle::Clarify,
             headline_refined_when_ok: true,
-            suggestions_while_writing: true,
-            max_llm_calls_per_entry: 6,
             paused: false,
             pause_when_busy: true,
         }
@@ -486,11 +440,7 @@ impl Default for EditorSettings {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, from = "DialogueSettingsFile")]
 pub struct DialogueSettings {
-    pub default_mode: DialogueMode,
-    pub default_challenge: Challenge,
-    pub use_book_default: bool,
-    pub show_thinking: bool,
-    /// 1.0, tuned by cb-eval.
+    /// 1.0.
     pub presence_penalty: f32,
     /// How long the AI may take for an answer.
     pub depth: Depth,
@@ -500,10 +450,6 @@ pub struct DialogueSettings {
 #[derive(Deserialize)]
 #[serde(default)]
 struct DialogueSettingsFile {
-    default_mode: DialogueMode,
-    default_challenge: Challenge,
-    use_book_default: bool,
-    show_thinking: bool,
     presence_penalty: f32,
     depth: Option<Depth>,
     better_answers: bool,
@@ -513,10 +459,6 @@ impl Default for DialogueSettingsFile {
     fn default() -> Self {
         let d = DialogueSettings::default();
         Self {
-            default_mode: d.default_mode,
-            default_challenge: d.default_challenge,
-            use_book_default: d.use_book_default,
-            show_thinking: d.show_thinking,
             presence_penalty: d.presence_penalty,
             depth: None,
             better_answers: false,
@@ -529,10 +471,6 @@ impl From<DialogueSettingsFile> for DialogueSettings {
         // What that switch did is what "Think twice" does.
         let before = if f.better_answers { Depth::ThinkTwice } else { Depth::default() };
         Self {
-            default_mode: f.default_mode,
-            default_challenge: f.default_challenge,
-            use_book_default: f.use_book_default,
-            show_thinking: f.show_thinking,
             presence_penalty: f.presence_penalty,
             depth: f.depth.unwrap_or(before),
         }
@@ -542,10 +480,6 @@ impl From<DialogueSettingsFile> for DialogueSettings {
 impl Default for DialogueSettings {
     fn default() -> Self {
         Self {
-            default_mode: DialogueMode::Open,
-            default_challenge: Challenge::Firm,
-            use_book_default: true,
-            show_thinking: true,
             presence_penalty: 1.0,
             depth: Depth::default(),
         }
@@ -624,8 +558,6 @@ pub struct Settings {
     pub dialogue: DialogueSettings,
     pub capture: CaptureSettings,
     pub ui: UiSettings,
-    pub first_run_done: bool,
-    pub consent_version: u32,
 }
 
 impl Default for Settings {
@@ -641,8 +573,6 @@ impl Default for Settings {
             dialogue: DialogueSettings::default(),
             capture: CaptureSettings::default(),
             ui: UiSettings::default(),
-            first_run_done: false,
-            consent_version: 0,
         }
     }
 }
@@ -668,8 +598,6 @@ pub struct SessionState {
     /// The folders that are unfolded, below the essays folder.
     pub folders_open: Vec<PathBuf>,
     pub dialogues_open: bool,
-    pub margin_visible: bool,
-    pub margin_segment: String,
     /// What was typed in dialogues, open or not, and neither sent nor kept.
     pub unsent: Vec<Unsent>,
 }
@@ -724,8 +652,6 @@ impl Default for SessionState {
             essays_open: true,
             folders_open: Vec::new(),
             dialogues_open: false,
-            margin_visible: true,
-            margin_segment: String::new(),
             unsent: Vec::new(),
         }
     }
@@ -856,7 +782,6 @@ mod tests {
         assert!(m.allow_spawn);
         assert_eq!(m.gpu_reservation_secs, 120);
         assert_eq!(m.allow_evict_foreign, None);
-        assert_eq!(m.analyze_strategy, AnalyzeStrategy::Auto);
         assert!(!m.force_single_gpu_lane);
         assert!((m.primary_min_decode_tok_s - 25.0).abs() < f32::EPSILON);
         assert!(!m.owned_kv_cache_q8);
@@ -881,7 +806,7 @@ mod tests {
             assert!(!keep_alive.starts_with('-'), "keep_alive must be finite");
         }
         let n = &s.network;
-        assert!(!n.offline && !n.instant_wikipedia);
+        assert!(!n.offline);
         assert_eq!(n.max_requests_per_entry, 8);
         assert!((n.openalex_reserve_frac - 0.20).abs() < f64::EPSILON);
         assert_eq!(n.semantic_query_policy, SemanticQueryPolicy::GeneratedOnly);
@@ -889,15 +814,7 @@ mod tests {
         assert!(n.is_enabled(SourceId::OpenAlex) && n.is_enabled(SourceId::Sep));
         assert!(!n.is_enabled(SourceId::Crossref) && !n.is_enabled(SourceId::Gutenberg));
         let e = &s.enrichment;
-        assert_eq!(
-            (e.verify, e.annotate, e.default_style),
-            (
-                VerifyPolicy::Borderline,
-                AnnotatePolicy::Off,
-                RefineStyle::Clarify
-            )
-        );
-        assert_eq!(e.max_llm_calls_per_entry, 6);
+        assert_eq!(e.default_style, RefineStyle::Clarify);
         assert!(e.headline_refined_when_ok && e.auto_enrich && !e.paused);
         let ed = &s.editor;
         assert_eq!((ed.font_family.as_str(), ed.measure_chars), ("Source Serif 4", 75));
@@ -956,8 +873,8 @@ mod tests {
         assert_eq!(read(serde_json::json!({ "better_answers": false })).depth, Depth::RightAway);
         assert_eq!(read(serde_json::json!({})), DialogueSettings::default());
         // Both stand in the file after the first change in this version.
-        let both = read(serde_json::json!({ "better_answers": true, "depth": "right_away", "use_book_default": false }));
-        assert_eq!((both.depth, both.use_book_default), (Depth::RightAway, false));
+        let both = read(serde_json::json!({ "better_answers": true, "depth": "right_away", "presence_penalty": 0.5 }));
+        assert_eq!((both.depth, both.presence_penalty), (Depth::RightAway, 0.5));
         assert!(serde_json::to_value(&both).expect("json").get("better_answers").is_none());
     }
 
@@ -1083,8 +1000,6 @@ mod tests {
             essays_open: true,
             folders_open: vec![PathBuf::from("Metaphysics")],
             dialogues_open: true,
-            margin_visible: false,
-            margin_segment: "book".into(),
             unsent: vec![Unsent { text: "Is a hole a thing?".into(), ..Unsent::default() }],
         };
         round_trip(&s);

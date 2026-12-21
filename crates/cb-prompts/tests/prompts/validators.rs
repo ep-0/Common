@@ -2,12 +2,11 @@
 //! duplicate tags, operators in queries, ungrounded excerpts and empty answers.
 
 use cb_prompts::{
-    CommentOut, EntityOut, InsightOut, QuoteOut, analyze, annotate, critic, gloss, harvest, ledger,
-    rephrase, verify,
+    CommentOut, EntityOut, InsightOut, QuoteOut, analyze, critic, gloss, harvest, rephrase, verify,
 };
 use cb_types::{
-    AuthorBasis, EntryKind, ModelProvenance, RefineStyle, Relation, StructuredOutput, TurnRole,
-    Validate, ValidationCtx, VerifierVerdict,
+    AuthorBasis, EntryKind, ModelProvenance, RefineStyle, StructuredOutput, TurnRole, Validate,
+    ValidationCtx, VerifierVerdict,
 };
 
 fn ctx_for(original: &str) -> ValidationCtx {
@@ -317,54 +316,6 @@ fn gloss_names_nobody_the_author_did_not() {
 }
 
 #[test]
-fn annotate_drops_unknown_and_duplicate_ids_and_fills_missing_ones() {
-    let items = [
-        annotate::Item {
-            id: "r1".into(),
-            title: "Habits: A Repeat Performance",
-            byline: "Wood (2007)".into(),
-            snippet: "Habits are learned dispositions to repeat past responses.",
-        },
-        annotate::Item {
-            id: "r2".into(),
-            title: "Tax law",
-            byline: String::new(),
-            snippet: "Rates for 2024.",
-        },
-    ];
-    let p = annotate::build("habits are votes for who I want to be", &items);
-    let judgment = |id: &str, relevance: u8, relation: &str, reason: &str| annotate::Judgment {
-        id: id.into(),
-        relevance,
-        relation: relation.into(),
-        reason: reason.into(),
-    };
-    let mut out = annotate::Out {
-        judgments: vec![
-            judgment("r9", 3, "supports", "Invented result."),
-            judgment("r1", 9, "contradicts", "Explains why habits repeat."),
-            judgment("r1", 0, "none", "A duplicate."),
-        ],
-    };
-    let issues = out.validate(&p.ctx);
-    assert!(issues.iter().all(|i| !i.fatal));
-    let ids: Vec<&str> = out.judgments.iter().map(|j| j.id.as_str()).collect();
-    assert_eq!(ids, ["r1", "r2"]);
-    assert_eq!(out.judgments[0].relevance, 3, "clamped");
-    assert_eq!(
-        out.judgments[0].relation_kind(),
-        Relation::None,
-        "unknown relation"
-    );
-    assert_eq!(out.judgments[0].reason, "Explains why habits repeat.");
-    assert_eq!(
-        (out.judgments[1].relevance, out.judgments[1].reason.as_str()),
-        (1, ""),
-        "neutral fill-in"
-    );
-}
-
-#[test]
 fn harvest_rejects_invented_turns_and_words() {
     let turns = [
         (1, TurnRole::User, "Habits are votes for who I want to be."),
@@ -441,7 +392,7 @@ fn critic_drops_comments_that_do_not_quote_the_passage() {
 }
 
 #[test]
-fn verify_and_rephrase_and_ledger_repair_or_reject() {
+fn verify_and_rephrase_repair_or_reject() {
     let p = verify::build("Habits might be votes.", "Habits are votes.");
     let mut out = verify::Out {
         dropped: vec!["might".into(), "might".into()],
@@ -468,19 +419,6 @@ fn verify_and_rephrase_and_ledger_repair_or_reject() {
         rewrite: "  \"\"  ".into(),
     };
     assert!(empty.validate(&p.ctx).iter().any(|i| i.fatal));
-
-    let mut record = ledger::Ledger {
-        user_positions: (0..12)
-            .map(|i| format!("Author (turn {i}): position {i}"))
-            .collect(),
-        challenges_raised: vec!["x".into(), "x".into()],
-        ..ledger::Ledger::default()
-    };
-    let p = ledger::build(&ledger::Ledger::default(), &[(1, TurnRole::User, "hello")]);
-    let issues = record.validate(&p.ctx);
-    assert!(issues.iter().all(|i| !i.fatal));
-    assert_eq!(record.user_positions.len(), 8);
-    assert_eq!(record.challenges_raised, ["x"]);
 }
 
 /// Further reading names topics, not the entry's words: a topic query is kept as given, nothing is prepended.

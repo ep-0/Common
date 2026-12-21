@@ -15,12 +15,12 @@ mod index;
 mod table;
 
 pub use error::SemanticError;
-pub use index::{NEAR_DUPLICATE_MIN_SCORE, RELATED_K, RELATED_MIN_SCORE, SemanticIndex};
+pub use index::{NEAR_DUPLICATE_MIN_SCORE, SemanticIndex};
 pub use table::{VectorTable, dot, top_k};
 
 #[cfg(test)]
 mod tests {
-    use cb_types::{EntryId, Refinement, Resource};
+    use cb_types::EntryId;
 
     use super::*;
 
@@ -28,13 +28,10 @@ mod tests {
     fn assert_send<T: Send>(_: &T) {}
 
     /// Type-checks only (never called): cb-core spawns these futures on its tokio runtime, so they must be `Send`.
-    fn futures_are_send(ix: &SemanticIndex, e: EntryId, r: &Refinement, rs: &[Resource]) {
+    fn futures_are_send(ix: &SemanticIndex, e: EntryId) {
         assert_send(&ix.validate_dims());
         assert_send(&ix.embed_original(e, 1, "text"));
-        assert_send(&ix.embed_refinement(r));
-        assert_send(&ix.embed_resources(rs));
-        assert_send(&ix.cosine_text("a", "b"));
-        assert_send(&ix.related(e, RELATED_K, RELATED_MIN_SCORE));
+        assert_send(&ix.related(e, 8, 0.55));
         assert_send(&ix.near_duplicates(e));
         assert_send(&ix.suggest_for_passage("passage", &[e], 5));
         assert_send(&ix.likeness("passage", &[]));

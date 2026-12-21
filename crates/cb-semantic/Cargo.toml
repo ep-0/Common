@@ -20,7 +20,6 @@ tracing = { workspace = true }
 xxhash-rust = { workspace = true }
 
 [dev-dependencies]
-cb-testkit = { workspace = true }
 cb-llm = { workspace = true, features = ["testing"] }
 cb-store = { workspace = true, features = ["test-util"] }
 tokio = { workspace = true, features = ["test-util"] }

@@ -1,6 +1,4 @@
 //! Insert from Common Book (studio-ui.md §4.6): search notes, pick a format, insert at the caret.
-//!
-//! TODO(prototype): keyboard navigation of the list, preview pane, source (resource) targets.
 
 use std::collections::HashMap;
 

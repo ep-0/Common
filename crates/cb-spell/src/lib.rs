@@ -1,12 +1,12 @@
 //! The spell checker: Hunspell dictionaries through `spellbook`, a paragraph-hash cache and the user dictionary
-//! (DESIGN §4.15). Pure and synchronous; no gpui. cb-ui-editor calls it from gpui's background executor, and all file
+//! (DESIGN §4.15). Pure and synchronous; no gpui. cb-ui-richtext calls it from gpui's background executor, and all file
 //! access the UI needs for spelling (dictionaries, the user dictionary) happens inside this crate (§3.2).
 //!
 //! Layout (all owned by the `spell` unit):
 //! - `speller`: [`Speller`], [`MAX_SUGGESTIONS`], [`BUNDLED_LANGUAGE`]
 //! - `error`: [`SpellError`]
 //! - `words`: word segmentation and the skip rules (code spans, URLs, `[@keys]`, `#tags`, words with digits)
-//! - `user_dict`: reading and appending the user dictionary (`<data>\dict\user.dic`, §5.2)
+//! - `user_dict`: reading and appending the user dictionary (`<config>\user.dic`)
 //! - `cache`: the bounded paragraph cache (xxh3-128 of the paragraph -> misspelled ranges)
 //! - `decode`: text decoding of on-disk dictionaries (the `.aff` `SET` encoding)
 //!

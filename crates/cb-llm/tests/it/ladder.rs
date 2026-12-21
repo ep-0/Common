@@ -291,34 +291,6 @@ async fn truncated_twice_without_fallback_is_truncated() {
     h.check();
 }
 
-#[tokio::test]
-async fn streaming_one_field() {
-    let h = harness(vec![(
-        "ladder-stream",
-        vec![ScriptedReply::Content(
-            "{\"title\": \"Rivers and the sea\"}".into(),
-        )],
-    )])
-    .await;
-    let seen = Arc::new(Mutex::new(String::new()));
-    let sink = Arc::clone(&seen);
-    let v = h
-        .sched
-        .structured_streaming::<Title>(
-            prompt("ladder-stream"),
-            Priority::Interactive,
-            vec![ModelRole::Primary],
-            JobOwner::System,
-            "title",
-            Box::new(move |t| sink.lock().unwrap().push_str(t)),
-        )
-        .await
-        .unwrap();
-    assert_eq!(v.value.title, "Rivers and the sea");
-    assert_eq!(*seen.lock().unwrap(), "Rivers and the sea");
-    h.check();
-}
-
 /// Whoever waits for a structured answer hears of every attempt, from the queue to the end.
 #[tokio::test]
 async fn a_watched_call_tells_what_comes() {

@@ -1571,21 +1571,6 @@ pub(super) async fn concurrent_settings_edits(cx: &Ctx) -> Result<(), String> {
     result
 }
 
-pub(super) async fn machine_facts_reflects_calibrate(cx: &Ctx) -> Result<(), String> {
-    let result = ok("calibrate", cx.api.calibrate()).await?;
-    let facts = ok("machine_facts", cx.api.machine_facts()).await?;
-    let stored = facts
-        .calibration
-        .ok_or("machine_facts has no calibration after calibrate()")?;
-    ensure!(
-        stored.model == result.model
-            && stored.chosen_num_ctx == result.chosen_num_ctx
-            && stored.measured_at == result.measured_at,
-        "machine_facts holds another calibration"
-    );
-    Ok(())
-}
-
 pub(super) async fn model_inventory_never_offers_27b(cx: &Ctx) -> Result<(), String> {
     let models = ok("model_inventory", cx.api.model_inventory()).await?;
     let slow: Vec<_> = models
@@ -1612,23 +1597,16 @@ pub(super) async fn offline_refuses_downloads(cx: &Ctx) -> Result<(), String> {
     .await?;
     // The body has its own limit so the restore below always runs inside the case's.
     let result = within(BODY_LIMIT, "offline_refuses_downloads", async {
-        for (what, stream) in [
-            ("pull_model", cx.api.pull_model("qwen3.5:4b".to_owned())),
-            (
-                "download_gutenberg_catalog",
-                cx.api.download_gutenberg_catalog(),
-            ),
-        ] {
-            // A refusal is one error item (the stream has no other way to say why); a stream that just ends could
-            // equally be a download that was dropped.
-            let first = within(CALL_LIMIT, what, stream.next()).await?;
-            ensure!(
-                first
-                    .as_ref()
-                    .is_some_and(|item| item.error.is_some() && item.completed == 0),
-                "{what} in Offline mode was not refused with an error item: {first:?}"
-            );
-        }
+        // A refusal is one error item (the stream has no other way to say why); a stream that just ends could
+        // equally be a download that was dropped.
+        let stream = cx.api.pull_model("qwen3.5:4b".to_owned());
+        let first = within(CALL_LIMIT, "pull_model", stream.next()).await?;
+        ensure!(
+            first
+                .as_ref()
+                .is_some_and(|item| item.error.is_some() && item.completed == 0),
+            "pull_model in Offline mode was not refused with an error item: {first:?}"
+        );
         Ok(())
     })
     .await

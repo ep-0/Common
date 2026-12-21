@@ -23,10 +23,10 @@ const PREVIOUS_LIBRARY_FOLDERS: [&str; 1] = ["Common Book"];
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct AppDirs {
     /// `%APPDATA%\Common\config` (`ProjectDirs::config_dir`, roams): `settings.json`, `session.json`,
-    /// `secrets.bin`, optional user `themes\` and `dict\`.
+    /// `secrets.bin`, `user.dic` (the words the speller has learned).
     pub config: PathBuf,
     /// `%LOCALAPPDATA%\Common\data` (`ProjectDirs::data_local_dir`, not roamed): `commonbook.sqlite3`,
-    /// `dict\user.dic`, `handoff\`, `crash\`.
+    /// `crash\` and the folders below.
     pub data: PathBuf,
     /// `data\logs`: daily app logs (7 kept) and the owned Ollama server's log.
     pub logs: PathBuf,
@@ -36,7 +36,7 @@ pub struct AppDirs {
     pub capture: PathBuf,
     /// `data\backups`: daily, weekly and pre-migration database copies.
     pub backups: PathBuf,
-    /// `data\cache`: the opt-in Gutenberg catalog.
+    /// `data\cache`: what printing needs, and the words read from scanned books.
     pub cache: PathBuf,
     /// `%USERPROFILE%\Documents\Common`: the default user-visible library (configurable in Settings). It stays
     /// `Documents\Common Book` for people who have that folder from the product's earlier name.

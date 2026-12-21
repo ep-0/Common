@@ -15,7 +15,6 @@ cb-text = { workspace = true }
 cb-settings = { workspace = true }
 thiserror = { workspace = true }
 tracing = { workspace = true }
-jiff = { workspace = true }
 pulldown-cmark = { workspace = true }
 comrak = { workspace = true }
 docx-rs = { workspace = true }
@@ -23,4 +22,5 @@ xxhash-rust = { workspace = true }
 windows-sys = { workspace = true }
 
 [dev-dependencies]
+jiff = { workspace = true }
 tempfile = { workspace = true }

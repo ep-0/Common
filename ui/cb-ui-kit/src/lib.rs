@@ -1,6 +1,6 @@
 //! Studio UI kit: theme, fonts, shell widgets and the `Workspace` that hosts the screens.
 //!
-//! Owner: agent A (docs/design/ui-prototype.md). Screens live in cb-ui-screens and are created
+//! Screens live in cb-ui-screens and are created
 //! through a `ScreenFactory` registered at startup, so this crate never depends on them.
 
 pub mod assets;

@@ -215,9 +215,8 @@ fn secrets_report_status_only() {
 }
 
 #[test]
-fn models_pulls_and_the_catalog() {
+fn models_and_pulls() {
     let api = start_empty();
-    let events = api.subscribe();
     let inventory = get(api.model_inventory());
     let primary = inventory
         .iter()
@@ -240,18 +239,10 @@ fn models_pulls_and_the_catalog() {
     let last = items.last().expect("progress");
     assert!(last.done && last.error.is_none() && last.completed == last.total);
     assert!(items.windows(2).all(|w| w[0].completed <= w[1].completed));
-    assert!(wait_for(&events, LONG, |e| matches!(e, CoreEvent::Pull { model, progress, .. } if model == "qwen3.6:35b-a3b" && progress.done)).is_some());
     assert!(
         get(api.model_inventory())
             .iter()
             .any(|m| m.name == "qwen3.6:35b-a3b" && m.installed && m.role.is_none())
-    );
-    let bench = get(api.benchmark("qwen3.6:35b-a3b".into()));
-    assert_eq!(bench.model, "qwen3.6:35b-a3b");
-    assert!(
-        err(api.benchmark("qwen4:35b-a3b".into()))
-            .detail
-            .contains("downloaded")
     );
     // The 27B is installed (as on the reference machine) but never offered for a role.
     assert!(
@@ -270,20 +261,10 @@ fn models_pulls_and_the_catalog() {
             .any(|m| m.name == "qwen4:35b-a3b")
     );
 
-    let catalog = api.download_gutenberg_catalog();
-    let mut last = None;
-    while let Some(p) = futures::executor::block_on(catalog.next()) {
-        last = Some(p);
-    }
-    assert!(last.is_some_and(|p| p.done && p.error.is_none()));
-
     get(api.update_settings(SettingsEdit::set("/network/offline", json!(true))));
     let refused = futures::executor::block_on(api.pull_model("qwen3.5:4b".into()).next())
         .expect("an error item");
     assert!(refused.error.is_some_and(|e| e.contains("Offline")));
-    let refused = futures::executor::block_on(api.download_gutenberg_catalog().next())
-        .expect("an error item");
-    assert!(refused.error.is_some());
     assert!(!get(api.system_status()).network_enabled);
     let found = api.find_sources_for_text("stoicism".into());
     assert!(
@@ -303,15 +284,11 @@ fn source_search_streams_two_batches() {
 }
 
 #[test]
-fn calibration_is_stored_in_machine_facts() {
+fn a_calibration_shows_in_the_lanes() {
     let api = start_empty();
-    assert!(get(api.machine_facts()).calibration.is_none());
     let c = get(api.calibrate());
     assert_eq!((c.model.as_str(), c.chosen_num_ctx), ("qwen3.5:9b", 16_384));
     assert!((c.tokens_per_s - 33.5).abs() < 0.01 && (c.vram_ratio - 0.837).abs() < 0.001);
-    let facts = get(api.machine_facts());
-    assert_eq!(facts.calibration, Some(c));
-    assert!(facts.co_residency.is_some_and(|r| r.ok));
     assert!(
         get(api.system_status())
             .lanes

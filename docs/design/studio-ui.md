@@ -1,5 +1,9 @@
 # Common Book: Studio UI specification
 
+> **Built (2026-12-21).** Where this and the code disagree, the code is right. `cb-ui-editor`, `cb-ui-book`, `cb-ui-dialogue` and
+> `cb-ui-settings` never existed: their screens are in `ui/cb-ui-screens`. The shortcuts that exist are in `docs/PROJECT.md` §8.
+> Kept for the reasons.
+
 Status: approved direction (Studio dark), written 2026-12-16, revised the same day after two review rounds (see "Review resolutions" at the end). This document is normative for the UI crates (cb-ui-kit, cb-ui-book, cb-ui-editor, cb-ui-dialogue, cb-ui-settings) and the app shell. DESIGN.md §9 summarises it.
 
 **Precedence.** Where any other section of DESIGN.md describes UI (the §1 flows' screen wording, §2.1 and §2.2 UI rows, §4.18 UI signatures, §8.5's display rule, §11's recovery dialog, §13's UI acceptance criteria, §14 and Appendix A), this document and DESIGN.md §9 win. §13 below lists each superseded passage and its replacement, so the owners of those sections can apply them and so the UI work units build and test against this document, not against the rejected Paper/Margin design.
@@ -9,8 +13,7 @@ Status: approved direction (Studio dark), written 2026-12-16, revised the same d
 | `docs/mockups/project/Studio-Write.dc.html`, `Studio-Book.dc.html`, `Studio-History.dc.html` | **Style source of truth** (approved boards). |
 | `docs/mockups/project/Studio-Capture.dc.html`, `Studio-Command.dc.html`, `Studio-Dialogue.dc.html`, `Studio-Insert.dc.html`, `Studio-Settings.dc.html`, `Studio-Welcome.dc.html` | The other screens, built from the same CSS. All mockups are 1440 x 900. |
 | `docs/design/studio-tokens.json` | Every colour (with its role), type style, spacing step, size, radius, shadow and duration. Values in this document are copied from there. |
-| `docs/design/studio-dark.theme.json` | Runtime theme in gpui-component's `ThemeSet` schema (checked with gpui-kit 1.0.0's own types). |
-| `docs/design/studio-api-gaps.md` | What the screens need from `cb-api::CoreApi` that it does not provide yet (G1–G28). |
+| `ui/cb-ui-kit/assets/themes/studio-dark.json` | Runtime theme in gpui-component's `ThemeSet` schema (checked with gpui-kit 1.0.0's own types). |
 | `docs/design/richtext-editor.md` | The WYSIWYG essay editor itself (document model, layout, input, undo, Markdown round trip). This document only specifies the chrome around it (toolbar, page, inspector, find bar, popovers) and the commands the toolbar sends. Where the two disagree on editor behaviour, richtext-editor.md wins; where they disagree on how something looks, this document wins. |
 
 **How component names are given.** `component::x::Y` means `gpui_kit::component::x::Y` (gpui-component 1.0.0); `base::Y` means `gpui_kit::base::Y` (gpui-base 1.0.0); `gpui::Y` is gpui 0.3.0 (re-exported as `gpui_kit::*`, the default `gpui-pre` feature); `IconName::X` is `gpui_kit::assets::IconName` (gpui-kit-assets 1.0.0, Lucide 1.43.0; the variant is the file stem in PascalCase, `undo-2.svg` -> `Undo2`). **Verified** means the item was found by grep in the 1.0.0 sources under `%CARGO_HOME%\registry\src\index.crates.io-1949cf8c6b5b557f\` on 2026-12-16; the file (and line, where useful) is given. **Build** means no gpui-kit component fits the design; the note says what cb-ui-kit builds and from which verified primitives.
@@ -220,7 +223,7 @@ One line with two slots, each holding at most one item (one message plus at most
 | `StatusDot` | 6 px status dot with screen-reader text | `div` |
 | `TopFade` | 24 px gradient overlay at the top of a scrolling transcript | absolutely positioned `div` with a linear gradient |
 | `DelayedLoading` | Shows a loading state only after 150 ms | timer task |
-| `relative_date` (function) | "2m ago", "3h ago", "Yesterday", "Sun", "Dec 10" | cb-text (studio-api-gaps.md G9) |
+| `relative_date` (function) | "2m ago", "3h ago", "Yesterday", "Sun", "Dec 10" | cb-ui-screens (`lib.rs`) |
 
 ### 3.3 Icons
 
@@ -240,7 +243,7 @@ One line with two slots, each holding at most one item (one message plus at most
 
 ## 4. Screens
 
-Each screen lists: reference mockup, layout, components, what is shown by default and what only on selection, states, interactions and keys, and the CoreApi calls (gaps are named G1–G28, defined in studio-api-gaps.md).
+Each screen lists: reference mockup, layout, components, what is shown by default and what only on selection, states, interactions and keys, and the CoreApi calls (gaps are named G1–G28; they were listed in `studio-api-gaps.md`, removed since, in git at `516cf9c`).
 
 ### 4.1 Write (essay) — `Studio-Write.dc.html`
 
@@ -911,7 +914,7 @@ DESIGN.md is the build contract, and several sections outside §9 still describe
 | §3.1 crate comments (lines ~245–255) | `cb-ui-book`: MarginView, Book list/table, Nearby; `cb-ui-dialogue`: StudyView; themes Paper, Ink | `cb-ui-book`: BookView, NoteListView, NoteDetail, TagEditor, FolioPicker, CaptureBar, VersionHistoryDialog, inspector Related; `cb-ui-dialogue`: DialogueView, ModePicker, HarvestDialog (Keep insights); themes: Studio Dark. |
 | §4.1 types | `ThemeChoice { Paper, Ink, Sepia, Contrast, System }`; `UiSettings.reduce_motion: bool`; `TabState.kind` "essay\|entry\|dialogue\|settings" | As studio-api-gaps.md G16: `ThemeChoice::StudioDark` (default; old values map to it), `MotionPref` (reads old booleans), `TabState.kind` adds `book`; Settings and Common Book tabs are singletons. |
 | §4.13 `cb_text::word_diff` (line ~1686) | "for the inline word diff on the entry page" | Remove from the UI's needs (the gate may keep it internally). |
-| §4.16 `snapshot_text` comment (line ~2071) | "Diff view and restore" | "Preview and restore". Add G1, G19–G25, G28 from studio-api-gaps.md. |
+| §4.16 `snapshot_text` comment (line ~2071) | "Diff view and restore" | "Preview and restore". |
 | §4.18 UI crates (lines 2222–2377) | `ToggleLibrary`, `ToggleMargin`, `ToggleStudy`, `WidenLibrary`, `NarrowLibrary`, `WidenMargin`, `NarrowMargin`, `PeekSelected`, `StarSelected`; `widgets::{status_glyph, stage_strip, faith_badge, entry_card}`; Paper/Ink/Sepia/Contrast registration and `Theme::apply_config`; `PreviewView`; `library::LibraryView`; `MarginView`; `BookTableView` (facet counts); `StudyView`; `EssayView` over `EditorState`; `icon_assets!` list; `CONTEXT_PARENTS` | Actions `ToggleSidebar`, `ToggleRightPanel`, `EditSelected`, `MarkReviewedSelected`, `UndoBookVerb`, `CommandPalette`, `FocusNextRegion`/`FocusPreviousRegion`; widgets module reduced to `kind_icon`, `relative_date`, `NoteRow`; theme install per studio-ui.md §3.4; views `BookView`, `NoteListView`, `NoteDetail`, `TagEditor`, `FolioPicker`, `VersionHistoryDialog`, `InspectorPanel`, `HarvestDialog`, `DialogueView`, `ModePicker`, `TitleStrip`, `LibrarySidebar`; `EssayView` over `RichTextView` (richtext-editor.md §12.1); icon list = studio-ui.md §3.3 served by `CbAssets` with per-size stroke files; `CONTEXT_PARENTS` = studio-ui.md §9.2. |
 | §6.2 R2 (line ~2713) | "Active means the Study segment or a dialogue tab" | "Active means a dialogue tab is focused or `Attention::{Composing, AwaitingReply}` is set (studio-ui.md §4.7)." |
 | §8.5 display rule (line ~3132) and "Check nuance" (line ~3129) | "The original is always visible beneath it… Flagged refinements are shown below the original with the Check nuance badge"; the Diff view paragraph (line ~3134) | "The current text is the refinement when its status is ok and the kind is not verbatim; otherwise the original. Flagged and rejected rewrites are never shown; flagged ones are listed in Version history as "AI rewrite (not used)" and can be restored. Quotes and excerpts always show their original; a gloss is an annotation, shown at most as one "In other words" line in the detail panel, never a version. The original appears only in Version history." Delete the Diff view paragraph. |
@@ -960,7 +963,7 @@ Two reviews of the first version of this document (2026-12-16): a UX and flow re
 | U14 | Keyboard map defects | (a) key-caps from `Kbd::binding_for_action` everywhere: accepted; asking the user and relabelling the mockups: **deferred** (question 1; this subagent cannot ask). (b) `Message` context: accepted, without `I` (no insert from turns). (c)–(i): accepted (F6, Palette `Ctrl+E`, full `CONTEXT_PARENTS`, Esc rule, per-layout test with alternatives, `Ctrl+Shift+M` = Show Markdown source, Enter = selected format). | §9 |
 | U15 | Accessibility gaps | (a) selection indicator: accepted (3 px bar, mockups updated). (b) minimum text: **accepted with changes**: 12 px minimum and key-caps 11 px (mockups fixed from 10.5 px), but tags, the search placeholder and Welcome's step numbers stay at 11.5 px as in the approved boards. (c)–(i): accepted (fade ends at `#8C8C96`, row names, `A11yDisabledExt`, roles table, system-colour high-contrast mapping, transcript zoom, reveal on keyboard focus). | §11; tokens; mockups |
 | U16 | Surfaces named but not specified | Accepted with small changes: find bar, link popover, `[[` popover, citations (muted cite-style text, invisible after an attribution, key in hover only, instead of a superscript), footnotes (P1), Critique as inspector Comments (P1), model advisor (G27), deep model / Steer / Reply length in ⋯, thinking row, state card, Discuss starts at once. | §4.1, §4.7, §4.8, §4.11 |
-| U17 | UI calls missing from CoreApi | Accepted. G19 `export_dialogue`, G20 `seed_entry`, G21 canonical archive, "Not relevant" = `set_resource_state(Dismissed)`, `facets()` banned by the CI check. `InsertTarget::Turn` not needed (U7). | studio-api-gaps.md; §13.3 |
+| U17 | UI calls missing from CoreApi | Accepted. G19 `export_dialogue`, G20 `seed_entry`, G21 canonical archive, "Not relevant" = `set_resource_state(Dismissed)`, `facets()` banned by the CI check. `InsertTarget::Turn` not needed (U7). | §13.3 |
 | U18 | Welcome lacks consent and first-run states | Accepted with one change: the two opt-in switches (off, exact §7.3 wording), `consent_version`, OpenAlex key later, missing states. Calibration never asks during Welcome, but it does **not** ask later at idle either: an automatic calibration that would need to ask is skipped and Settings offers "Measure now" (G25). An unprompted question at an idle moment would break R5. | §4.9; G25 |
 | U19 | Inbox has no explicit done | Accepted (first option). Mark as reviewed (⋯, `M`), Mark all as reviewed (Inbox context menu, palette; G26) with Undo. Reading does not mark reviewed. | §4.2, §2.2, §8.2 |
 | U20 | Internal words in Settings | Accepted. Renamed rows; speed as a phrase with the figure in a tooltip (mockup updated); Privacy rows for model requests and logs (G28). | §4.8; mockup |

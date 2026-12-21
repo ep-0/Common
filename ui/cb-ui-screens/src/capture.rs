@@ -9,8 +9,6 @@
 //!
 //! Text that is selected in another program comes into an empty box as a quotation with its source ([`Passage`]). Nobody
 //! typed it, so closing the box without adding anything leaves nothing behind.
-//!
-//! TODO(prototype): capture grammar chips (author/work), Alt+Enter keep-and-open, the Kept pill.
 
 use std::cell::Cell;
 use std::rc::Rc;

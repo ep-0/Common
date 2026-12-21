@@ -40,8 +40,8 @@ fn flagged<'a>(speller: &Speller, paragraph: &'a str) -> Vec<&'a str> {
 // not fence-aware). A fenced block with a blank line inside therefore reaches check_paragraph as two or more
 // paragraphs. The paragraph holding the closing fence used to see that fence as an *opening* fence and check every
 // code line above it; it is now read as a closing fence (a bare fence on the paragraph's last line, with no fence
-// before it). A middle paragraph has no fence at all and is checked whole: that case needs a fence-aware caller
-// (contract-change request for cb-text), see the ignored test below.
+// before it). A middle paragraph has no fence at all and is checked whole: whoever calls it leaves code paragraphs
+// out, as the editor does.
 // ------------------------------------------------------------------------------------------------------------------
 
 #[test]
@@ -55,22 +55,6 @@ fn review_fenced_block_split_at_a_blank_line_is_not_checked() {
     for p in &paragraphs[1..3] {
         flagged_in_code.extend(flagged(speller, p));
     }
-    assert!(
-        flagged_in_code.is_empty(),
-        "code inside a fenced block was spell checked: {flagged_in_code:?}"
-    );
-}
-
-#[test]
-#[ignore = "needs fence-aware paragraph splitting by the caller (contract-level); run with --ignored"]
-fn review_fenced_block_middle_piece_is_not_checked() {
-    let speller = shared();
-    // Two blank lines inside the block: the middle piece holds no fence.
-    let document = "```\nfirst teh\n\nmiddle wrod\n\nlast teh\n```";
-    let flagged_in_code: Vec<&str> = document
-        .split("\n\n")
-        .flat_map(|p| flagged(speller, p))
-        .collect();
     assert!(
         flagged_in_code.is_empty(),
         "code inside a fenced block was spell checked: {flagged_in_code:?}"

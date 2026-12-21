@@ -1,10 +1,9 @@
-//! Markdown helpers used by core and the editor (§4.2): outline, paragraphs, citation keys, entry links, counts,
-//! markup stripping and list auto-continue.
+//! Markdown helpers used by core and the editor (§4.2): outline, paragraphs, citation keys, entry links, counts and
+//! markup stripping.
 //!
 //! Markdown is parsed with pulldown-cmark (CommonMark plus tables, footnotes, strikethrough and task lists). YAML
 //! front matter is recognized here with strict rules (see [`front_matter_len`]), so an essay that opens with a `---`
-//! rule keeps its text. Paragraph ranges are plain blank-line bounded blocks, so they are cheap enough for the
-//! editor to compute around the caret.
+//! rule keeps its text. Paragraph ranges are plain blank-line bounded blocks.
 
 use std::ops::Range;
 
@@ -196,70 +195,8 @@ fn is_blank(s: &str) -> bool {
     s.chars().all(char::is_whitespace)
 }
 
-/// Floors `offset` to a `char` boundary of `text`, clamped to its length.
-fn floor_boundary(text: &str, offset: usize) -> usize {
-    let mut o = offset.min(text.len());
-    while !text.is_char_boundary(o) {
-        o -= 1;
-    }
-    o
-}
-
-/// Byte range of the paragraph (blank-line bounded block) containing `offset`.
-///
-/// The range starts at the first line's start and ends at the last line's end, without the line break. On a blank
-/// line the result is the empty range at `offset` (floored to a `char` boundary and clamped to the text).
-#[must_use]
-pub fn paragraph_at(text: &str, offset: usize) -> Range<usize> {
-    let offset = floor_boundary(text, offset);
-    let line_of = |at: usize| -> Line {
-        let start = line_start(text, at);
-        let nl = text[at..].find('\n').map(|i| at + i);
-        let (content_end, next) = match nl {
-            Some(nl) => {
-                let ce = if nl > start && text.as_bytes()[nl - 1] == b'\r' {
-                    nl - 1
-                } else {
-                    nl
-                };
-                (ce, nl + 1)
-            }
-            None => (text.len(), text.len() + 1),
-        };
-        Line {
-            start,
-            content_end,
-            next,
-        }
-    };
-    let here = line_of(offset);
-    if is_blank(&text[here.start..here.content_end]) {
-        return offset..offset;
-    }
-    let mut start = here.start;
-    while start > 0 {
-        let prev = line_of(start - 1);
-        if is_blank(&text[prev.start..prev.content_end]) {
-            break;
-        }
-        start = prev.start;
-    }
-    let mut end_line = here;
-    while end_line.next <= text.len() {
-        let next = line_of(end_line.next);
-        if next.start >= text.len() && next.start == next.content_end {
-            break;
-        }
-        if is_blank(&text[next.start..next.content_end]) {
-            break;
-        }
-        end_line = next;
-    }
-    start..end_line.content_end
-}
-
-/// Byte ranges of every paragraph (blank-line bounded block), in document order. Each range is what
-/// [`paragraph_at`] returns for any offset inside it.
+/// Byte ranges of every paragraph (blank-line bounded block), in document order. Each range starts at the first
+/// line's start and ends at the last line's end, without the line break.
 #[must_use]
 pub fn paragraphs(text: &str) -> Vec<Range<usize>> {
     let mut out = Vec::new();
@@ -703,151 +640,9 @@ fn flush(cur: &mut String, out: &mut String) {
     out.push_str(&block);
 }
 
-/// List auto-continue (P0): what Enter does at the end of a list item.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub enum ListContinuation {
-    /// Insert this marker after the newline ("- ", "4. ", "- [ ] ").
-    Continue(String),
-    /// The item is empty: remove its marker (byte range in the line) instead of continuing the list.
-    EndList { marker: Range<usize> },
-}
-
-/// For the caret's line, the marker to insert after a newline ("- ", "4. ", "- [ ] "), or `EndList` when the item is
-/// empty (the marker is removed instead), or `None` when the line is not a list item.
-///
-/// - Bullets (`-`, `*`, `+`) and ordered markers (`1.`, `1)`) need a space or tab after them; the indentation, any
-///   block-quote prefix (`> `) and the spacing after the marker carry over.
-/// - Ordered markers are incremented, keeping zero padding ("09." -> "10.", "007." -> "008.").
-/// - Task boxes continue unchecked (`- [x] done` -> `- [ ] `).
-/// - Thematic breaks ("---", "* * *") are not list items.
-/// - `EndList::marker` spans the list indentation, the marker and the trailing whitespace (any block-quote prefix
-///   stays), so removing it leaves the quote prefix or an empty line.
-/// - A trailing `\n` or `\r\n` on `line` is ignored.
-#[must_use]
-pub fn list_continuation(line: &str) -> Option<ListContinuation> {
-    let line = line.strip_suffix('\n').unwrap_or(line);
-    let line = line.strip_suffix('\r').unwrap_or(line);
-    let bytes = line.as_bytes();
-
-    // Block-quote prefix: up to three spaces, `>`, an optional space; repeated.
-    let mut pos = 0;
-    loop {
-        let mut p = pos;
-        let mut spaces = 0;
-        while p < bytes.len() && bytes[p] == b' ' && spaces < 3 {
-            p += 1;
-            spaces += 1;
-        }
-        if p < bytes.len() && bytes[p] == b'>' {
-            p += 1;
-            if p < bytes.len() && bytes[p] == b' ' {
-                p += 1;
-            }
-            pos = p;
-        } else {
-            break;
-        }
-    }
-    let quote_prefix = &line[..pos];
-    let indent_end = pos
-        + bytes[pos..]
-            .iter()
-            .take_while(|&&b| b == b' ' || b == b'\t')
-            .count();
-    let indent = &line[pos..indent_end];
-    let rest = &line[indent_end..];
-    if is_thematic_break(rest) {
-        return None;
-    }
-
-    // The marker and the text after it.
-    let (next_marker, after_marker) =
-        if let Some(c) = rest.chars().next().filter(|c| matches!(c, '-' | '*' | '+')) {
-            (c.to_string(), &rest[1..])
-        } else {
-            let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
-            if digits == 0 || digits > 9 {
-                return None;
-            }
-            let delim = *rest.as_bytes().get(digits)?;
-            if delim != b'.' && delim != b')' {
-                return None;
-            }
-            let n: u64 = rest[..digits].parse().ok()?;
-            let next = n.checked_add(1)?;
-            let width = if rest.starts_with('0') { digits } else { 0 };
-            (
-                format!("{next:0width$}{}", delim as char),
-                &rest[digits + 1..],
-            )
-        };
-    let spacing_len = after_marker
-        .bytes()
-        .take_while(|&b| b == b' ' || b == b'\t')
-        .count();
-    if spacing_len == 0 && !after_marker.is_empty() {
-        return None;
-    }
-    if spacing_len == 0 {
-        // A bare marker ("-", "1.") at the end of the line is not treated as a list item.
-        return None;
-    }
-    let spacing = &after_marker[..spacing_len];
-    let content = &after_marker[spacing_len..];
-
-    // Task box.
-    let (task, body) = match content.get(..3) {
-        Some("[ ]" | "[x]" | "[X]")
-            if content[3..].is_empty() || content[3..].starts_with([' ', '\t']) =>
-        {
-            (true, &content[3..])
-        }
-        _ => (false, content),
-    };
-
-    if is_blank(body) {
-        return Some(ListContinuation::EndList {
-            marker: pos..line.len(),
-        });
-    }
-    let spacing = if spacing.len() <= 4 { spacing } else { " " };
-    let mut marker = format!("{quote_prefix}{indent}{next_marker}{spacing}");
-    if task {
-        marker.push_str("[ ] ");
-    }
-    Some(ListContinuation::Continue(marker))
-}
-
-/// A CommonMark thematic break: three or more of the same `-`, `*` or `_`, optionally separated by spaces or tabs.
-fn is_thematic_break(s: &str) -> bool {
-    let s = s.trim_end();
-    let Some(first) = s.chars().next().filter(|c| matches!(c, '-' | '*' | '_')) else {
-        return false;
-    };
-    let mut count = 0;
-    for c in s.chars() {
-        if c == first {
-            count += 1;
-        } else if c != ' ' && c != '\t' {
-            return false;
-        }
-    }
-    count >= 3
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn thematic_breaks() {
-        assert!(is_thematic_break("---"));
-        assert!(is_thematic_break("* * *"));
-        assert!(is_thematic_break("___  "));
-        assert!(!is_thematic_break("--"));
-        assert!(!is_thematic_break("- item"));
-        assert!(!is_thematic_break("**bold**"));
-    }
 
     #[test]
     fn entry_url_parsing() {

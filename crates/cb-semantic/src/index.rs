@@ -8,21 +8,16 @@ use std::sync::{Arc, Mutex, RwLock};
 
 use cb_llm::{EmbedKind, Scheduler};
 use cb_store::{Store, VecOwner, VecOwnerKind};
-use cb_types::{EmbedProfile, EntryId, Priority, Refinement, Resource, SuggestionWhy};
+use cb_types::{EmbedProfile, EntryId, Priority, SuggestionWhy};
 
 use crate::embed::{
-    CHUNK_WORDS, Embedder, ResourceCache, chunk_text, map_llm, mean_normalized, normalize,
-    resource_text, text_hash,
+    CHUNK_WORDS, Embedder, ResourceCache, chunk_text, map_llm, mean_normalized, normalize, text_hash,
 };
 use crate::error::SemanticError;
 use crate::table::{VectorTable, above, top_k};
 
 mod likeness;
 
-/// How many related entries the Link stage stores as `entry_links(kind = semantic)` (§8.8).
-pub const RELATED_K: usize = 5;
-/// Minimum cosine for a related entry (§8.8; also the "Use my book" block's threshold, §8.9).
-pub const RELATED_MIN_SCORE: f32 = 0.55;
 /// Minimum cosine for a near-duplicate (§8.8). Text-identical duplicates are found by `entries.norm_hash` instead.
 pub const NEAR_DUPLICATE_MIN_SCORE: f32 = 0.95;
 
@@ -56,6 +51,7 @@ struct Inner {
     table: RwLock<VectorTable>,
     /// (model, dims) when enabled.
     key: RwLock<Option<(String, u32)>>,
+    /// Vectors of paragraphs already asked about ([`SemanticIndex::likeness`]).
     resources: Mutex<ResourceCache>,
 }
 
@@ -303,90 +299,6 @@ impl SemanticIndex {
         }
     }
 
-    /// Embeds a refinement as a document and stores it under `VecOwner::Refinement`.
-    pub async fn embed_refinement(&self, r: &Refinement) -> Result<Vec<f32>, SemanticError> {
-        let (model, dims) = self.require_key()?;
-        let v = self.embed_doc(&r.text, Priority::Background).await?;
-        self.inner
-            .store
-            .vectors()
-            .put(
-                VecOwner::Refinement(r.id),
-                model,
-                dims,
-                v.clone(),
-                text_hash(&r.text),
-            )
-            .await?;
-        Ok(v)
-    }
-
-    /// Embeds resources (title + snippet) as documents, one vector per resource in input order. Cached by
-    /// `ResourceId`: vectors already stored for the active key are not re-embedded.
-    pub async fn embed_resources(&self, rs: &[Resource]) -> Result<Vec<Vec<f32>>, SemanticError> {
-        let (model, dims) = self.require_key()?;
-        let texts: Vec<String> = rs.iter().map(resource_text).collect();
-        let hashes: Vec<u64> = texts.iter().map(|t| text_hash(t)).collect();
-        let mut out: Vec<Option<Vec<f32>>> = {
-            let mut cache = self
-                .inner
-                .resources
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            hashes
-                .iter()
-                .map(|h| cache.get(*h, dims as usize))
-                .collect()
-        };
-        let missing: Vec<usize> = (0..rs.len()).filter(|i| out[*i].is_none()).collect();
-        if !missing.is_empty() {
-            let batch: Vec<String> = missing.iter().map(|i| texts[*i].clone()).collect();
-            let vecs = self
-                .inner
-                .embedder
-                .embed(batch, EmbedKind::Document, Priority::Background)
-                .await
-                .map_err(map_llm)?;
-            if vecs.len() != missing.len() {
-                return Err(SemanticError::Cancelled);
-            }
-            for (i, mut v) in missing.into_iter().zip(vecs) {
-                if v.len() != dims as usize {
-                    return Err(SemanticError::DimsMismatch {
-                        expected: dims,
-                        got: u32::try_from(v.len()).unwrap_or(u32::MAX),
-                    });
-                }
-                normalize(&mut v);
-                self.inner
-                    .store
-                    .vectors()
-                    .put(
-                        VecOwner::Resource(rs[i].id),
-                        model.clone(),
-                        dims,
-                        v.clone(),
-                        hashes[i],
-                    )
-                    .await?;
-                self.inner
-                    .resources
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .put(hashes[i], dims as usize, v.clone());
-                out[i] = Some(v);
-            }
-        }
-        Ok(out.into_iter().map(Option::unwrap_or_default).collect())
-    }
-
-    /// Cosine similarity of two texts, both embedded as documents (the faithfulness gate's `min_cosine` input).
-    pub async fn cosine_text(&self, a: &str, b: &str) -> Result<f32, SemanticError> {
-        let va = self.embed_doc(a, Priority::UserVisible).await?;
-        let vb = self.embed_doc(b, Priority::UserVisible).await?;
-        Ok(crate::table::dot(&va, &vb))
-    }
-
     /// The table row of `entry`'s latest original, cloned.
     fn entry_vector(&self, entry: EntryId) -> Option<Vec<f32>> {
         let t = self.read_table();
@@ -422,8 +334,7 @@ impl SemanticIndex {
         Ok(out)
     }
 
-    /// Up to `k` other live entries whose latest original is at least `min_score` similar to `entry`'s, best first
-    /// (the Link stage uses [`RELATED_K`] and [`RELATED_MIN_SCORE`]).
+    /// Up to `k` other live entries whose latest original is at least `min_score` similar to `entry`'s, best first.
     pub async fn related(
         &self,
         entry: EntryId,
@@ -585,7 +496,7 @@ impl SemanticIndex {
         Ok(ranked)
     }
 
-    /// Re-embeds everything missing for the active key after a model or dims change, in batches at Background
+    /// Re-embeds every original missing for the active key after a model or dims change, in batches at Background
     /// priority, calling `progress(done, total)` after each batch. Returns the number of vectors written.
     pub async fn backfill(
         &self,
@@ -593,43 +504,41 @@ impl SemanticIndex {
     ) -> Result<u32, SemanticError> {
         let (model, dims) = self.require_key()?;
         let mut written = 0u32;
-        for kind in [VecOwnerKind::Original, VecOwnerKind::Refinement] {
-            loop {
-                let batch = self
-                    .inner
+        loop {
+            let batch = self
+                .inner
+                .store
+                .vectors()
+                .missing(VecOwnerKind::Original, model.clone(), dims, BACKFILL_BATCH)
+                .await?;
+            if batch.is_empty() {
+                break;
+            }
+            let mut progressed = false;
+            for (owner, text) in batch {
+                let v = match self.embed_doc(&text, Priority::Background).await {
+                    Ok(v) => v,
+                    Err(SemanticError::Cancelled) => return Err(SemanticError::Cancelled),
+                    Err(e) => {
+                        tracing::debug!(error = %e, "backfill: one text could not be embedded");
+                        continue;
+                    }
+                };
+                self.inner
                     .store
                     .vectors()
-                    .missing(kind, model.clone(), dims, BACKFILL_BATCH)
+                    .put(owner.clone(), model.clone(), dims, v.clone(), text_hash(&text))
                     .await?;
-                if batch.is_empty() {
-                    break;
+                if let VecOwner::Original { entry, version } = owner {
+                    self.upsert_row(entry, version, &v);
                 }
-                let mut progressed = false;
-                for (owner, text) in batch {
-                    let v = match self.embed_doc(&text, Priority::Background).await {
-                        Ok(v) => v,
-                        Err(SemanticError::Cancelled) => return Err(SemanticError::Cancelled),
-                        Err(e) => {
-                            tracing::debug!(error = %e, "backfill: one text could not be embedded");
-                            continue;
-                        }
-                    };
-                    self.inner
-                        .store
-                        .vectors()
-                        .put(owner.clone(), model.clone(), dims, v.clone(), text_hash(&text))
-                        .await?;
-                    if let VecOwner::Original { entry, version } = owner {
-                        self.upsert_row(entry, version, &v);
-                    }
-                    written += 1;
-                    progressed = true;
-                }
-                progress(written, written);
-                if !progressed {
-                    // Every text of the batch failed: stop instead of looping on it forever.
-                    break;
-                }
+                written += 1;
+                progressed = true;
+            }
+            progress(written, written);
+            if !progressed {
+                // Every text of the batch failed: stop instead of looping on it forever.
+                break;
             }
         }
         Ok(written)

@@ -1,4 +1,4 @@
-//! gpui view layer (future crate `cb-ui-richtext`): an entity that owns an `Editor`, a custom
+//! gpui view layer of the essay editor: an entity that owns an `Editor`, a custom
 //! element that lays out and paints visible blocks, the IME input handler, actions and keymap.
 
 mod bars;

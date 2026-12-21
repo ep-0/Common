@@ -1,5 +1,9 @@
 # Rich-text essay editor: architecture
 
+> **Built (2026-12-21).** Where this and the code disagree, the code is right. `cb-ui-editor`, `cb-ui-book`, `cb-ui-dialogue` and
+> `cb-ui-settings` never existed: their screens are in `ui/cb-ui-screens`. The shortcuts that exist are in `docs/PROJECT.md` §8.
+> Kept for the reasons.
+
 Status: revision 2. It was revised after two adversarial reviews (correctness, and performance with gpui), and it
 is backed by a compiled probe (§18). Every high and medium finding is resolved or rejected with a reason in the
 final section, "Review resolutions". Owner: the editor units of §17.

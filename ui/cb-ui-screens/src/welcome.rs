@@ -1,7 +1,6 @@
 //! Welcome (first run), studio-ui.md §4.9: what the app does and three ways to start.
 //!
-//! TODO(prototype): the model setup steps (detect Ollama, pull models with progress), library
-//! folder choice, import.
+//! It does not set up Ollama and the models yet (docs/TODO.md, group 7, "Setup without homework").
 
 use cb_ui_kit::Screen;
 use cb_ui_kit::shell;

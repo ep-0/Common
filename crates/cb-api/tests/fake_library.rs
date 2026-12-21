@@ -356,7 +356,7 @@ fn spell_config_and_new_docs_in_missing_folders() {
     let spell = get(api.spell_config());
     assert_eq!(spell.language, "en_US");
     // cb-spell creates the user dictionary's folder when a word is learned: it must never point into the (sample)
-    // library, which is a real path on the C: drive (§5.2 keeps it at <data>\dict\user.dic).
+    // library, which is a real path on the C: drive (it belongs in <config>\user.dic).
     assert!(spell.dictionary.is_none());
     assert!(
         !spell.user_dict.starts_with(&root) && spell.user_dict.starts_with(std::env::temp_dir()),

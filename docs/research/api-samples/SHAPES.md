@@ -1,5 +1,8 @@
 # Live API shapes vs. DESIGN.md §4.10 / §8.6 and research.json
 
+The 14 recorded answers named below are kept, unchanged, in `testdata/scholar/<site>/` under shorter names (for example
+`wikiquote_search_seneca.json` is `wikiquote/search_seneca.json`); the copies here were removed on 2026-12-21.
+
 Checked 2026-12-16 06:26–06:30 UTC. 14 GET requests in total, each 1 s or more apart, with SEP alone after a 5 s pause.
 UA on every request: `CommonBook/0.1 (desktop app; development)`. No key, no cookies sent, no personal data in any query.
 All 14 returned **HTTP 200**. Raw bodies are saved unmodified, each under 200 KB, so no trimming was needed. Response headers are in

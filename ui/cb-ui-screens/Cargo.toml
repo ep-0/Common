@@ -9,10 +9,6 @@ publish.workspace = true
 [lints]
 workspace = true
 
-[features]
-# Pulls in cb-api's in-memory FakeCore (used by the prototype example and tests).
-fake = ["cb-api/fake"]
-
 [dependencies]
 cb-api = { workspace = true }
 cb-pdf = { workspace = true }

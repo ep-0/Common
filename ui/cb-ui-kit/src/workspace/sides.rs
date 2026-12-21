@@ -822,7 +822,6 @@ impl Workspace {
                     .debug_selector(|| plus_id.into())
                     .ml(px(2.))
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    // TODO(prototype): menu (New essay / New dialogue / Open essay).
                     .on_click(cx.listener(move |ws, _, window, cx| ws.new_essay_on(right, window, cx))),
             )
             // A tab is dropped there too. Windows would take the mouse for itself.

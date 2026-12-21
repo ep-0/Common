@@ -1,8 +1,7 @@
 //! The labelled faithfulness pairs in `eval/faithful/*.jsonl` (§12): hard-fail precision 0.95 or more and recall 0.9
 //! or more.
 //!
-//! Record format (one JSON object per line; the `eval` unit's `cb_eval::corpus::FaithfulPair` reads the same
-//! lines and ignores the optional fields it does not know):
+//! Record format (one JSON object per line):
 //!
 //! | field | type | meaning |
 //! |---|---|---|
@@ -189,7 +188,7 @@ fn hard_fail_precision_and_recall() {
     assert!(c.recall() >= 0.9, "recall {:.3}: {wrong:#?}", c.recall());
 }
 
-/// cb-eval's `faithful` suite runs without entities (its record type has none); the gates hold there too.
+/// The app's gate has no entities when a note was not catalogued; the limits hold there too.
 #[test]
 fn hard_fail_precision_and_recall_without_entities() {
     let pairs = pairs();

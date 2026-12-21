@@ -62,11 +62,10 @@ proptest! {
     }
 
     #[test]
-    fn md_is_total(raw in text(), offset in 0usize..200) {
+    fn md_is_total(raw in text()) {
         for h in md::outline(&raw) {
             prop_assert!(h.offset <= raw.len() && raw.is_char_boundary(h.offset));
         }
-        prop_assert!(valid(&raw, &md::paragraph_at(&raw, offset)));
         for p in md::paragraphs(&raw) {
             prop_assert!(valid(&raw, &p));
         }
@@ -78,14 +77,6 @@ proptest! {
         }
         let _ = md::counts(&raw);
         prop_assert!(!md::strip_markup(&raw).contains('\0'));
-        for line in raw.split('\n') {
-            if let Some(md::ListContinuation::EndList { marker }) = md::list_continuation(line) {
-                prop_assert!(valid(line, &marker));
-            }
-        }
-        if let Some(md::ListContinuation::EndList { marker }) = md::list_continuation(&raw) {
-            prop_assert!(valid(&raw, &marker));
-        }
     }
 
     #[test]

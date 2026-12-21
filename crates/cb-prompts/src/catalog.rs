@@ -1,9 +1,8 @@
-//! The byte-identical cataloguing prefix shared by the analyze Combined call and the three Split calls on the same
-//! entry (§8.4, §8.2 rule 4).
+//! The cataloguing prefix of the analyze call, byte-identical for the same entry (§8.4, §8.2 rule 4).
 //!
 //! system = [`CATALOG_SYSTEM`]; then the few-shot user/assistant pairs; then the first user message
-//! (`<known_tags>` + `<entry>`). The Combined and Split calls differ only in a final short user message, so every call
-//! on an entry after the first reuses the cached prefix.
+//! (`<known_tags>` + `<entry>`). Whatever else a call says comes in a final short user message, so every call on an
+//! entry after the first reuses the cached prefix.
 //!
 //! The kind hint (`<hint>looks like: ...</hint>`) is not part of the prefix (the frozen [`prefix`] signature has no
 //! hint): analyze sends it in the final per-call message, so the prefix stays byte-identical for the same note and

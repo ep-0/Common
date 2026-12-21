@@ -36,7 +36,7 @@ fn question() -> UserQuestion {
     }
 }
 
-const CASES: [&str; 33] = [
+const CASES: [&str; 32] = [
     "capture_idempotent_by_id",
     "cite_key_stable",
     "format_insert_every_format",
@@ -60,7 +60,6 @@ const CASES: [&str; 33] = [
     "secrets_never_echoed",
     "settings_changed_event",
     "concurrent_settings_edits",
-    "machine_facts_reflects_calibrate",
     "model_inventory_never_offers_27b",
     "offline_refuses_downloads",
     "retry_unknown_job_fails",

@@ -2,7 +2,7 @@
 
 mod common;
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use cb_types::SaveReason;
 use cb_ui_kit::Screen;
@@ -40,6 +40,18 @@ fn down(h: &mut H, text: &Entity<RichTextView>) -> f32 {
     h.cx.update(|cx| text.read(cx).place().1)
 }
 
+/// The same in pixels: a heading and a long paragraph are one part each.
+fn pixels_down(h: &mut H, text: &Entity<RichTextView>) -> f32 {
+    h.cx.update(|cx| {
+        let text = text.read(cx);
+        let shared = text.shared.borrow();
+        let Some(at) = shared.scroll else { return 0. };
+        let width = shared.column_width.unwrap();
+        let above = text.editor.doc.blocks.iter().take_while(|b| b.id != at.block);
+        above.map(|b| f32::from(shared.height(b, width, &text.typography))).sum::<f32>() + f32::from(at.offset)
+    })
+}
+
 fn page_of(h: &mut H, text: &Entity<RichTextView>) -> Bounds<Pixels> {
     h.cx.update(|cx| text.read(cx).shared.borrow().bounds.unwrap())
 }
@@ -68,13 +80,18 @@ fn go(h: &mut H, to: Point<Pixels>, held: Option<MouseButton>) {
 }
 
 /// Lets time pass, with the window being drawn.
-fn pass(h: &mut H, millis: u64) {
+/// Returns the seconds that count for moving: a frame may take longer on a busy PC, and one never counts for more than 50 ms.
+fn pass(h: &mut H, millis: u64) -> f32 {
+    let (mut counted, mut last) = (Duration::ZERO, Instant::now());
     for _ in 0..millis / 10 {
         std::thread::sleep(Duration::from_millis(10));
         let any = h.any();
         h.cx.update_window(any, |_, window, cx| window.simulate_next_frame(cx)).unwrap();
+        counted += last.elapsed().min(Duration::from_millis(50));
+        last = Instant::now();
         h.render();
     }
+    counted.as_secs_f32()
 }
 
 fn no_selection(text: &RichTextView) -> bool {
@@ -154,12 +171,13 @@ fn held_down_the_middle_button_scrolls_until_it_is_let_go() {
     assert_eq!(down(&mut h, &text), 0., "nor while it is near");
 
     go(&mut h, from + down_by(150.), Some(MIDDLE));
-    pass(&mut h, 200);
-    let slow = down(&mut h, &text);
-    assert!(slow > 0., "it goes down");
+    let seconds = pass(&mut h, 200);
+    let went = pixels_down(&mut h, &text);
+    assert!(went > 0., "it goes down");
+    let slow = went / seconds;
     go(&mut h, from + down_by(300.), Some(MIDDLE));
-    pass(&mut h, 200);
-    let fast = down(&mut h, &text) - slow;
+    let seconds = pass(&mut h, 200);
+    let fast = (pixels_down(&mut h, &text) - went) / seconds;
     assert!(fast > slow * 2., "faster further away: {slow}, then {fast}");
     go(&mut h, from - down_by(150.), Some(MIDDLE));
     let turned = down(&mut h, &text);

@@ -712,7 +712,7 @@ fn expiry_for(keep_alive: Option<KeepAlive>, now: Instant) -> Expiry {
     }
 }
 
-/// Pullable models when the test did not call `set_registry`: the roles of DESIGN §7.3 with their library sizes.
+/// The models that can be pulled: the roles of DESIGN §7.3 with their library sizes.
 fn default_registry() -> Vec<FakeModel> {
     let chat = |name: &str, size: u64| FakeModel {
         name: name.to_owned(),

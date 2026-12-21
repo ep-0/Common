@@ -3,8 +3,6 @@
 //!
 //! Everything that can be pressed goes through [`pressable`] (or a kit `Button`), so it has a name and a role for
 //! screen readers, can be reached with Tab and shows where the keyboard is.
-//!
-//! TODO(prototype): collapse animation.
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
@@ -15,8 +13,6 @@ use gpui_kit::{
 };
 
 use crate::theme::{Token, c, colors, px};
-
-pub type OnClick = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
 
 pub fn icon(name: IconName, size: f32, color: Token) -> Icon {
     Icon::from(name).size(px(size)).text_color(c(color))
@@ -250,5 +246,3 @@ pub trait WhenExt: Sized {
     }
 }
 impl<T: Sized> WhenExt for T {}
-
-pub type ClickHandler = OnClick;

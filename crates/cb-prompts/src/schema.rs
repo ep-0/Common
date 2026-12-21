@@ -3,11 +3,8 @@
 //! Only the subset Ollama's grammar converter handles well is used: `type`, `properties`, `required`, `enum`, `items`,
 //! `minItems`/`maxItems` and `minLength`/`maxLength` (§8.2 rule 2). Every array gets a `maxItems` (rule 10), every
 //! object lists all its properties as `required`, and properties are declared in generation order (rule 3; evidence
-//! before decisions). String `maxLength` is advisory: the validators enforce it again.
-//!
-//! Note: `serde_json` is built without `preserve_order` in this workspace, so a `serde_json::Value` serializes object
-//! keys in sorted order and the declaration order below is only kept once that feature is enabled (requested as a
-//! workspace change). `required` is an array, so it always lists the properties in declaration order.
+//! before decisions). String `maxLength` is advisory: the validators enforce it again. The declaration order reaches the
+//! model because the workspace builds `serde_json` with `preserve_order`.
 
 use serde_json::{Map, Value, json};
 

@@ -20,7 +20,7 @@ static IN_HOOK: AtomicBool = AtomicBool::new(false);
 ///    guarded scope, not under `CAUGHT_UPSTREAM`): `kill.fire()` FIRST, then `recovery.flush_all_sync()`
 ///    (`fsx::Retry::None`), then the crash marker at `crash_marker` (one write attempt; time and panic location, never
 ///    note text), then log location and message through the lossy non-blocking appender, then the default hook.
-/// 3. Otherwise: log, `cb_api::guard::report_nonfatal(summary)` and return. No flush, no fire.
+/// 3. Otherwise: log and return. No flush, no fire.
 pub fn install_panic_hook(
     kill: KillSwitch,
     recovery: Arc<dyn RecoveryRegistry>,
@@ -61,7 +61,6 @@ pub fn install_panic_hook(
             default(info);
         } else {
             tracing::error!(location, message, "panic in a guarded task");
-            cb_api::guard::report_nonfatal(format!("Internal error at {location}"));
         }
         IN_HOOK.store(false, Ordering::Release);
     }));

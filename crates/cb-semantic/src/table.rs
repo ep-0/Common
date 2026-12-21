@@ -22,12 +22,6 @@ impl VectorTable {
         let end = start.saturating_add(self.dims);
         self.data.get(start..end).unwrap_or(&[])
     }
-
-    /// Number of rows.
-    #[allow(dead_code)]
-    pub(crate) fn len(&self) -> usize {
-        self.owners.len()
-    }
 }
 
 /// Dot product of two equally long vectors. Vectors are L2-normalized, so this is the cosine similarity.

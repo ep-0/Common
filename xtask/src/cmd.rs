@@ -31,42 +31,9 @@ fn command_line(program: &str, args: &[&str]) -> String {
 ///
 /// `cargo` could not be started.
 pub fn cargo_status(root: &Path, args: &[&str]) -> anyhow::Result<bool> {
-    cargo_status_env(root, args, &[])
-}
-
-/// [`cargo_status`] with extra environment variables for the child.
-///
-/// # Errors
-///
-/// `cargo` could not be started.
-pub fn cargo_status_env(
-    root: &Path,
-    args: &[&str],
-    envs: &[(&str, &OsStr)],
-) -> anyhow::Result<bool> {
-    cargo_status_with(root, args, envs, &[])
-}
-
-/// [`cargo_status`] with environment variables set (`envs`) and removed (`remove`) for the child.
-///
-/// # Errors
-///
-/// `cargo` could not be started.
-pub fn cargo_status_with(
-    root: &Path,
-    args: &[&str],
-    envs: &[(&str, &OsStr)],
-    remove: &[&str],
-) -> anyhow::Result<bool> {
-    let mut command = Command::new(cargo_program());
-    command
+    let status = Command::new(cargo_program())
         .args(args)
-        .envs(envs.iter().copied())
-        .current_dir(root);
-    for var in remove {
-        command.env_remove(var);
-    }
-    let status = command
+        .current_dir(root)
         .status()
         .with_context(|| format!("could not start `{}`", command_line("cargo", args)))?;
     Ok(status.success())

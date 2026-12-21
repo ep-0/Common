@@ -3,10 +3,10 @@
 use cb_types::{
     Analysis, AttributionStatus, AuthorBasis, CiteTargetView, DeleteMode, Domain, EntryId,
     EntryKind, EntryPatch, EntryQuery, EntryStatus, HeadlinePref, InsightCapture, InsightKind,
-    JobOwner, Lane, LinkKind, LlmAuditRecord, ModelProvenance, Provenance, QuoteAttribution,
+    LinkKind, ModelProvenance, Provenance, QuoteAttribution,
     RankedResource, RefineStyle, Refinement, RefinementId, RefinementKind, RefinementStatus,
     Resource, ResourceId, ResourceKind, RunId, ScoreFeatures, SourceHit, SourceId, StatedSource,
-    SuggestionState, TaskKind, TextAuthor, Visibility,
+    SuggestionState, TextAuthor, Visibility,
 };
 
 use super::{add, capture, count, read, store};
@@ -550,7 +550,7 @@ async fn patch_flags_sources_and_status() {
     );
     // Kind changes clear insight_kind unless the kind can carry one.
     let i = en
-        .create_insight(InsightCapture {
+        .create_insights(vec![InsightCapture {
             dialogue: cb_types::DialogueId::new(),
             turns: vec![],
             kind: InsightKind::Claim,
@@ -560,9 +560,10 @@ async fn patch_flags_sources_and_status() {
             tags: vec![],
             seed: None,
             private: false,
-        })
+        }])
         .await
-        .expect("insight");
+        .expect("insight")
+        .remove(0);
     assert_eq!(i.insight_kind, Some(InsightKind::Claim));
     let sm = en
         .patch(
@@ -775,24 +776,9 @@ async fn delete_modes_and_purge() {
 }
 
 #[tokio::test]
-async fn same_normalized_text_finds_live_duplicates() {
+async fn the_same_words_are_shown_as_near_duplicates() {
     let (s, _dir) = store();
     let e = add(&s, "The  Unexamined   life").await;
-    let norm = cb_text::capture::normalize_for_dupe("the unexamined life");
-    assert_eq!(
-        s.entries()
-            .same_normalized_text(norm.clone())
-            .await
-            .expect("dupe"),
-        Some(e.id)
-    );
-    assert_eq!(
-        s.entries()
-            .same_normalized_text(cb_text::capture::normalize_for_dupe("something else"))
-            .await
-            .expect("none"),
-        None
-    );
     let twin = add(&s, "the unexamined life").await;
     let d = s.entries().detail(twin.id).await.expect("d").expect("e");
     assert!(
@@ -800,19 +786,13 @@ async fn same_normalized_text_finds_live_duplicates() {
             .iter()
             .any(|n| n.other == e.id && n.exact_text)
     );
+    // Only live entries.
     s.entries()
         .delete(e.id, DeleteMode::SoftDelete)
         .await
         .expect("trash");
-    s.entries()
-        .delete(twin.id, DeleteMode::SoftDelete)
-        .await
-        .expect("trash");
-    assert_eq!(
-        s.entries().same_normalized_text(norm).await.expect("dupe"),
-        None,
-        "only live entries"
-    );
+    let d = s.entries().detail(twin.id).await.expect("d").expect("e");
+    assert!(d.near_duplicates.is_empty());
 }
 
 #[tokio::test]
@@ -921,7 +901,7 @@ async fn merge_moves_everything_to_the_keeper() {
 }
 
 #[tokio::test]
-async fn create_insight_is_one_reviewed_transaction() {
+async fn create_insights_makes_reviewed_entries_in_one_transaction() {
     let (s, _dir) = store();
     let en = s.entries();
     let seed = add(&s, "the seed note").await;
@@ -929,7 +909,7 @@ async fn create_insight_is_one_reviewed_transaction() {
     let turn = cb_types::TurnId::new();
     // User words with a distilled statement.
     let u = en
-        .create_insight(InsightCapture {
+        .create_insights(vec![InsightCapture {
             dialogue,
             turns: vec![turn],
             kind: InsightKind::Distinction,
@@ -939,9 +919,10 @@ async fn create_insight_is_one_reviewed_transaction() {
             tags: vec!["harvest".into()],
             seed: Some(seed.id),
             private: true,
-        })
+        }])
         .await
-        .expect("user insight");
+        .expect("user insight")
+        .remove(0);
     assert_eq!(en.texts_kept_of(dialogue).await.expect("texts"), ["Distinguish A from B.", "my own words about it"]);
     assert!(en.texts_kept_of(cb_types::DialogueId::new()).await.expect("texts").is_empty());
     assert_eq!(u.kind, EntryKind::Insight);
@@ -976,7 +957,7 @@ async fn create_insight_is_one_reviewed_transaction() {
     );
     // Model-authored question.
     let m = en
-        .create_insight(InsightCapture {
+        .create_insights(vec![InsightCapture {
             dialogue,
             turns: vec![],
             kind: InsightKind::Question,
@@ -988,9 +969,10 @@ async fn create_insight_is_one_reviewed_transaction() {
             tags: vec![],
             seed: Some(EntryId::new()),
             private: false,
-        })
+        }])
         .await
-        .expect("model insight");
+        .expect("model insight")
+        .remove(0);
     assert_eq!(m.kind, EntryKind::Question);
     assert_eq!(m.insight_kind, Some(InsightKind::Question));
     let o = en.originals(m.id).await.expect("originals");
@@ -1008,87 +990,6 @@ async fn create_insight_is_one_reviewed_transaction() {
         count(&s, "entries WHERE reviewed_at IS NULL").await,
         1,
         "only the seed is in the Inbox"
-    );
-}
-
-#[tokio::test]
-async fn llm_calls_are_counted_per_entry_version() {
-    let (s, _dir) = store();
-    let e = add(&s, "count my calls").await;
-    let rec = |task: TaskKind, owner: Option<JobOwner>| LlmAuditRecord {
-        at: now(),
-        task,
-        prompt_id: Some("p".into()),
-        prompt_version: Some(1),
-        model: "m".into(),
-        lane: Lane::Gpu,
-        attempt: 1,
-        outcome: "ok".into(),
-        issues: vec!["none".into()],
-        raw: "{}".into(),
-        metrics: None,
-        owner,
-    };
-    let audit = s.audit();
-    audit
-        .record(rec(TaskKind::Analyze, Some(JobOwner::Entry(e.id))))
-        .await
-        .expect("1");
-    audit
-        .record(rec(TaskKind::Rephrase, Some(JobOwner::Entry(e.id))))
-        .await
-        .expect("2");
-    audit
-        .record(rec(TaskKind::Embed, Some(JobOwner::Entry(e.id))))
-        .await
-        .expect("embed");
-    audit
-        .record(rec(TaskKind::Analyze, Some(JobOwner::System)))
-        .await
-        .expect("system");
-    audit
-        .record(rec(TaskKind::Analyze, None))
-        .await
-        .expect("none");
-    audit
-        .record(rec(
-            TaskKind::Analyze,
-            Some(JobOwner::Entry(EntryId::new())),
-        ))
-        .await
-        .expect("unknown entry");
-    assert_eq!(
-        s.entries().count_llm_calls(e.id, 1).await.expect("count"),
-        2
-    );
-    s.entries()
-        .add_original(e.id, "v2".into(), TextAuthor::User)
-        .await
-        .expect("v2");
-    audit
-        .record(rec(TaskKind::Gloss, Some(JobOwner::Entry(e.id))))
-        .await
-        .expect("3");
-    assert_eq!(
-        s.entries().count_llm_calls(e.id, 1).await.expect("count"),
-        2
-    );
-    assert_eq!(
-        s.entries().count_llm_calls(e.id, 2).await.expect("count"),
-        1
-    );
-    // The audit table is a ring of 500.
-    for _ in 0..510 {
-        audit
-            .record(rec(TaskKind::Verify, None))
-            .await
-            .expect("ring");
-    }
-    assert_eq!(count(&s, "llm_audit").await, 500);
-    assert_eq!(
-        s.entries().count_llm_calls(e.id, 1).await.expect("count"),
-        2,
-        "kept outside the ring"
     );
 }
 
@@ -1233,4 +1134,29 @@ async fn notes_are_found_by_a_word_and_by_a_tag() {
     let (_, found) = s.search().having(ask()).await.expect("search");
     assert!(!found[0].contains(&b.id));
     assert_eq!(s.stages().to_link(false).await.expect("ids"), vec![c.id, a.id]);
+}
+
+/// Older notes are matched anew once something was caught after them, and not over and over.
+#[tokio::test]
+async fn a_new_note_leaves_the_links_of_older_ones_behind() {
+    use cb_types::{Stage, StageState};
+    let (s, _dir) = store();
+    let behind = async || s.stages().links_are_behind().await.expect("asked");
+    let matched = async |id: EntryId| {
+        s.stages().set(id, 1, Stage::Link, StageState::Done, "link".into()).await.expect("stage");
+    };
+    assert!(!behind().await, "no notes");
+    let old = add(&s, "Identity through time").await;
+    assert!(!behind().await, "never matched: `to_link` has it");
+    matched(old.id).await;
+    assert!(!behind().await);
+    let new = add(&s, "Two identities").await;
+    assert!(behind().await);
+    matched(new.id).await;
+    assert!(behind().await, "the old one does not know the new one yet");
+    matched(old.id).await;
+    assert!(!behind().await);
+    let third = add(&s, "Heaps").await;
+    s.entries().delete(third.id, DeleteMode::SoftDelete).await.expect("trash");
+    assert!(!behind().await, "nothing in the trash counts");
 }

@@ -99,10 +99,6 @@ fn validate(s: &Settings) -> Result<(), CoreError> {
         !s.models.primary.name.trim().is_empty() && !s.models.fast.name.trim().is_empty(),
         "A model needs a name.",
     )?;
-    range(
-        s.enrichment.max_llm_calls_per_entry >= 1,
-        "Enrichment needs at least one model call per note.",
-    )?;
     Ok(())
 }
 

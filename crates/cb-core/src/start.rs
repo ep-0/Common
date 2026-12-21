@@ -48,7 +48,7 @@ pub(crate) fn profiles_for(s: &Settings, host: &HostHandle) -> (ModelProfiles, L
 
 /// Opens the DB (about 20 ms), builds the dedicated tokio runtime "cb-core", starts the host supervisor, scheduler,
 /// enricher and dialogue engine. Never waits for Ollama. Every task it spawns is wrapped in `cb_api::guard::guarded`, so
-/// a task panic resolves its `Pending` with `CoreError` "internal error" and emits a Notice instead of killing anything.
+/// a task panic resolves its `Pending` with `CoreError` "internal error" instead of killing anything.
 ///
 /// If `data\crash\marker.json` exists (a fatal panic last time), it emits one Notice ("Common closed unexpectedly
 /// at {time}. Unsaved text was journaled; see Recovery." with `NoticeAction::RevealPath(logs)`) and renames the marker
@@ -187,7 +187,7 @@ pub(crate) fn start_core(cfg: CoreConfig, watch: Option<Watch>) -> Result<(CoreH
         host.watch(),
         Arc::new(HostSink(host.clone())),
         Arc::new(QAsker(Arc::clone(&questions))),
-        Arc::new(|_rec| {}), // TODO(prototype): the llm_audit ring.
+        Arc::new(|_rec| {}), // Not kept: the table `llm_audit` is there, but nothing fills it.
         &handle,
     );
     // What is sent in the first moments waits until `fit` knows which models are there.
@@ -275,8 +275,8 @@ pub(crate) fn start_core(cfg: CoreConfig, watch: Option<Watch>) -> Result<(CoreH
         capture_journal: Mutex::new(cj),
         drafts: DraftStore::new(&dirs.capture),
         questions,
-        recovery: Arc::clone(&recovery),
-        kill: kill.clone(),
+        recovery,
+        kill,
         stopped: AtomicBool::new(false),
         backup: backup::BackupState::default(),
         ai_used: quiet::LastUse::default(),
@@ -363,8 +363,6 @@ pub(crate) fn start_core(cfg: CoreConfig, watch: Option<Watch>) -> Result<(CoreH
 
     let handle = CoreHandle {
         api: Arc::new(CoreImpl(Arc::clone(&core))),
-        kill,
-        recovery,
         runtime: Some(rt),
     };
     Ok((handle, core))

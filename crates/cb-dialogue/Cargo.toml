@@ -1,6 +1,6 @@
 [package]
 name = "cb-dialogue"
-description = "Dialogue engine: phase machine, move planner, prompt assembly, ledger, harvest, critique"
+description = "Dialogue engine: phase machine, move planner, prompt assembly, harvest, critique"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -11,16 +11,13 @@ workspace = true
 
 [dependencies]
 cb-types = { workspace = true }
-cb-settings = { workspace = true }
 cb-text = { workspace = true }
 cb-store = { workspace = true }
 cb-llm = { workspace = true }
 cb-prompts = { workspace = true }
-cb-faithful = { workspace = true }
 tokio = { workspace = true }
 tokio-util = { workspace = true }
 futures = { workspace = true }
-async-channel = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
@@ -28,8 +25,6 @@ tracing = { workspace = true }
 jiff = { workspace = true }
 
 [dev-dependencies]
-cb-testkit = { workspace = true }
 cb-llm = { workspace = true, features = ["testing"] }
 cb-store = { workspace = true, features = ["test-util"] }
 tokio = { workspace = true, features = ["test-util"] }
-proptest = { workspace = true }

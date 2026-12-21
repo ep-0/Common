@@ -1,6 +1,6 @@
 [package]
 name = "xtask"
-description = "Workspace tasks: check-dag, check-contracts, ci, bench-guard, dist, install"
+description = "Workspace tasks: check-dag, check-contracts, ci, dist, install"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

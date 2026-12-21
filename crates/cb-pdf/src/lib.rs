@@ -29,7 +29,6 @@ use hayro_syntax::{DecryptionError, LoadPdfError, Pdf};
 pub use find::{find, find_on};
 pub use given::GivenWord;
 pub use lexicon::{Lexicon, Words};
-pub use reference::joined;
 pub use words::{CharBox, PageText};
 
 /// Larger files are not read: the whole file is held in memory.

@@ -1,4 +1,4 @@
-//! Dialogues: create/load/append/checkpoint/finish/supersede/update_meta/save_state/save_ledger/set_system_prompt/
+//! Dialogues: create/load/append/checkpoint/finish/supersede/update_meta/save_state/set_system_prompt/
 //! list/repair_interrupted round trips.
 
 use cb_types::{
@@ -171,7 +171,7 @@ async fn a_dialogue_round_trips_through_every_method() {
     assert_eq!(rec.turns[2].1, Some(a1b.id));
     assert_eq!(rec.summary.turns, 1, "superseded turns are not counted");
 
-    // Metadata, state, ledger and fold.
+    // Metadata, state and fold.
     let sm = dl
         .update_meta(
             id,
@@ -192,9 +192,6 @@ async fn a_dialogue_round_trips_through_every_method() {
     dl.save_state(id, DialogueMode::Dialectic, r#"{"phase":2}"#.into())
         .await
         .expect("state");
-    dl.save_ledger(id, r#"{"claims":[]}"#.into(), 3)
-        .await
-        .expect("ledger");
     dl.set_system_prompt(id, "New system\n<record>folded</record>".into(), None, 2)
         .await
         .expect("fold");
@@ -203,10 +200,6 @@ async fn a_dialogue_round_trips_through_every_method() {
     assert_eq!(rec.challenge, Challenge::Relentless);
     assert_eq!(rec.summary.mode, DialogueMode::Dialectic);
     assert_eq!(rec.state_json, r#"{"phase":2}"#);
-    assert_eq!(
-        (rec.ledger_json.as_str(), rec.ledger_through),
-        (r#"{"claims":[]}"#, 3)
-    );
     assert_eq!(
         (
             rec.system_prompt.as_str(),
@@ -218,7 +211,6 @@ async fn a_dialogue_round_trips_through_every_method() {
     for r in [
         dl.save_state(DialogueId::new(), DialogueMode::Open, "{}".into())
             .await,
-        dl.save_ledger(DialogueId::new(), "{}".into(), 1).await,
         dl.set_system_prompt(DialogueId::new(), "x".into(), None, 1)
             .await,
     ] {

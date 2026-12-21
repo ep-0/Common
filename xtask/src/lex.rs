@@ -1,5 +1,5 @@
-//! A small Rust lexer, token trees and a canonical token joiner for the source checks (`check-contracts`, the call-site
-//! guards and the bench guard's grep check). xtask depends only on anyhow, serde and serde_json, so there is no `syn`:
+//! A small Rust lexer, token trees and a canonical token joiner for the source checks (`check-contracts` and its
+//! call-site guard). xtask depends only on anyhow, serde and serde_json, so there is no `syn`:
 //! this is deliberately lenient. It never fails: unterminated literals run to the end of the file, a stray closing
 //! delimiter is dropped and unclosed groups are closed at the end.
 //!

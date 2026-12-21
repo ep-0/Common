@@ -1,7 +1,5 @@
 //! Public editing API used by the screens (load/save/insert, toolbar commands) and the Studio
 //! formatting toolbar (studio-ui.md §5).
-//!
-//! TODO(prototype): zoom menu, Insert menu (divider, table, image).
 
 use std::time::Instant;
 
@@ -67,8 +65,6 @@ pub struct ToolbarState {
     pub title_allowed: bool,
     pub headings_allowed: bool,
     pub zoom: f32,
-    pub words: usize,
-    pub dirty: bool,
     pub find_open: bool,
 }
 
@@ -445,8 +441,6 @@ impl RichTextView {
             title_allowed: st.title_allowed,
             headings_allowed: st.headings_allowed,
             zoom: self.zoom(),
-            words: self.word_count(),
-            dirty: self.is_dirty(),
             find_open: self.open_bar_kind() == Some(BarKind::Find),
         }
     }
@@ -454,11 +448,6 @@ impl RichTextView {
     /// Words in the document (status bar).
     pub fn word_count(&self) -> usize {
         self.editor.doc.word_count()
-    }
-
-    /// Words in the selection (0 when collapsed).
-    pub fn selected_word_count(&self) -> usize {
-        if self.editor.selection().is_collapsed() { 0 } else { self.editor.selected_text().split_whitespace().count() }
     }
 }
 

@@ -1,5 +1,5 @@
 {
-  "$comment": "Studio design tokens for Common Book. Extracted from the approved mockups docs/mockups/project/Studio-Write.dc.html, Studio-Book.dc.html and Studio-History.dc.html (style source of truth) plus the Capture, Command, Dialogue, Insert, Settings and Welcome mockups that reuse the same CSS. Values marked \"derived\": true do not appear in any mockup; they were chosen to fit the palette and must be checked on the first build. Pixel values are logical pixels at 100% scale. The runtime theme is studio-dark.theme.json (gpui-component ThemeSet schema); spacing, sizes, type and motion are code constants in cb-ui-kit (module `tokens`) generated from or checked against this file.",
+  "$comment": "Studio design tokens for Common Book. Extracted from the approved mockups docs/mockups/project/Studio-Write.dc.html, Studio-Book.dc.html and Studio-History.dc.html (style source of truth) plus the Capture, Command, Dialogue, Insert, Settings and Welcome mockups that reuse the same CSS. Values marked \"derived\": true do not appear in any mockup; they were chosen to fit the palette and must be checked on the first build. Pixel values are logical pixels at 100% scale. The runtime theme is ui/cb-ui-kit/assets/themes/studio-dark.json (gpui-component ThemeSet schema); spacing, sizes, type and motion are code constants in cb-ui-kit (module `tokens`) generated from or checked against this file.",
   "meta": {
     "name": "Studio",
     "mode": "dark",
@@ -8,7 +8,7 @@
     "changes_v2": "After the UX and gpui-kit reviews (studio-ui.md §14): rem stays 16 (theme font.size), every size here is explicit px; kbd_compact removed (key-caps are 11 px everywhere); stream_fade_2 raised to the text floor; switch 36x20; selected-row indicator; warning dot; per-size icon stroke; status-line and flash durations; new dialog and bar sizes; mono font bundled.",
     "mockup_frame": { "width": 1440, "height": 900 },
     "spec": "docs/design/studio-ui.md",
-    "theme": "docs/design/studio-dark.theme.json"
+    "theme": "ui/cb-ui-kit/assets/themes/studio-dark.json"
   },
 
   "color": {
@@ -304,7 +304,7 @@
   },
 
   "gpui_semantic_tokens": {
-    "$comment": "Optional: the same values in gpui-component's SemanticThemeConfigFile shape (src/theme/schema.rs), for Theme::apply_semantic_config_str. Shadows are omitted on purpose (gpui BoxShadow has no inset; cb-ui-kit draws dialog shadows itself). Semantic colors override the legacy theme colors when applied, so keep them in step with studio-dark.theme.json.",
+    "$comment": "Optional: the same values in gpui-component's SemanticThemeConfigFile shape (src/theme/schema.rs), for Theme::apply_semantic_config_str. Shadows are omitted on purpose (gpui BoxShadow has no inset; cb-ui-kit draws dialog shadows itself). Semantic colors override the legacy theme colors when applied, so keep them in step with ui/cb-ui-kit/assets/themes/studio-dark.json.",
     "tokens": {
       "colors": {
         "background": "#131418",

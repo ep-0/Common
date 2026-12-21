@@ -252,17 +252,6 @@ impl Inline {
             .all(|(_, s)| s.marks.contains(mark))
     }
 
-    /// Marks shared by every character in `range`.
-    pub fn common_marks(&self, range: Range<usize>) -> Marks {
-        let mut acc: Option<u8> = None;
-        for (r, s) in self.spans() {
-            if r.start < range.end && r.end > range.start {
-                acc = Some(acc.unwrap_or(0xff) & s.marks.0);
-            }
-        }
-        Marks(acc.unwrap_or(0))
-    }
-
     /// A copy of `range` with `f` applied to every run's style.
     pub fn restyled(&self, range: Range<usize>, f: impl Fn(&Style) -> Style) -> Inline {
         let mut out = Inline::default();

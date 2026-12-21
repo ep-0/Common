@@ -3,9 +3,9 @@
 
 mod common;
 
-use cb_rank::{Candidate, RankInput, RankWeights, dedupe, dedupe_key, mmr, score};
+use cb_rank::{Candidate, RankInput, RankWeights, dedupe, dedupe_key, score};
 use cb_types::{Relation, Resource, ResourceKind, SourceId};
-use common::{ResourceExt, ranked, res};
+use common::{ResourceExt, res};
 
 use ResourceKind::{Book, Encyclopedia, Paper};
 use SourceId::{OpenAlex, OpenLibrary, Sep, Wikipedia};
@@ -132,19 +132,6 @@ fn review_judged_relevant_candidate_not_overtaken_by_unjudged() {
         second[pos(a_id).unwrap()].score,
         second[pos(b_id).unwrap()].score
     );
-}
-
-/// §8.7 caps sources "within the top 8"; nothing says the rest of the list is dropped. With k = 8 every candidate
-/// beyond the top 8 (and every capped one) is lost unless the caller cloned the list first.
-#[test]
-fn review_mmr_keeps_the_tail() {
-    let list: Vec<_> = (0..12)
-        .map(|i| ranked(OpenAlex, &format!("Paper {i}"), 0.9 - 0.01 * i as f32))
-        .chain([ranked(Sep, "Weakness of Will", 0.3)])
-        .collect();
-    let n = list.len();
-    let out = mmr(list, None, 0.7, 8, 3);
-    assert_eq!(out.len(), n, "mmr returned {} of {n} candidates", out.len());
 }
 
 /// Two different works by one author in one year with distinct DOIs, whose titles differ only after the colon, are

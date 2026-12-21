@@ -22,7 +22,7 @@
 //!
 //! [`start`] builds the tokio runtime "cb-core" ([`CoreConfig::worker_threads`], 3 by default; the only runtime that
 //! performs HTTP). Every task it spawns is wrapped in `cb_api::guard::guarded`, so a task panic resolves its
-//! `Pending` with an "internal error" `CoreError` and a Notice instead of killing anything (§6.4 Tier 3).
+//! `Pending` with an "internal error" `CoreError` instead of killing anything (§6.4 Tier 3).
 //!
 //! # Error mapping (§11)
 //!

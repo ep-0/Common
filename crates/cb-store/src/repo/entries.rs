@@ -7,7 +7,7 @@ use cb_types::{
     Analysis, Capture, CiteTargetView, DeleteMode, EntryDetail, EntryId, EntryKind, EntryOrigin,
     EntryPatch, EntryQuery, EntryStatus, EntrySummary, Facets, HeadlinePref, InsightCapture,
     LinkKind, ModelProvenance, NearDuplicate, OriginalText, Page, Placement, Provenance,
-    QuoteAttribution, Refinement, RefinementId, RefinementKind, RelatedEntry, StatedSource, TaskKind,
+    QuoteAttribution, Refinement, RefinementId, RefinementKind, RelatedEntry, StatedSource,
     TextAuthor, Timestamp,
 };
 use rusqlite::{Connection, OptionalExtension, params};
@@ -38,7 +38,7 @@ pub struct Entries<'a> {
 impl Entries<'_> {
     /// Creates an entry with original v1 = `c.text` exactly as captured.
     ///
-    /// Every insert path (create, create_from_capture, create_insight) assigns entries.cite_key in the same transaction:
+    /// Every insert path (create, create_from_capture, create_insights) assigns entries.cite_key in the same transaction:
     /// cb_text::cite::base_key(stated author, stated work, stated locator, None, title) plus "-2", "-3", ... until it is
     /// unique across entries.cite_key, resources.cite_key and cite_key_aliases (one writer, so no race). Never changed later.
     pub async fn create(
@@ -533,17 +533,6 @@ impl Entries<'_> {
             .await
     }
 
-    /// Near-duplicate by text: a live entry whose `norm_hash` matches `normalized`
-    /// (`cb_text::capture::normalize_for_dupe` output).
-    pub async fn same_normalized_text(
-        &self,
-        normalized: String,
-    ) -> Result<Option<EntryId>, StoreError> {
-        self.store
-            .read(move |conn| same_normalized_conn(conn, &normalized, None))
-            .await
-    }
-
     /// Moves `absorb`'s originals into `keep` as new versions, plus its links and tags; soft-deletes `absorb`; absorb's
     /// cite_key -> cite_key_aliases(keep).
     ///
@@ -573,44 +562,10 @@ impl Entries<'_> {
             .await
     }
 
-    /// LLM calls already spent on this original version of the entry, for the per-entry call cap (§4.13).
-    ///
-    /// Counted by [`crate::Audit::record`]: every audited generative call (not embedding, prewarm or calibration)
-    /// whose owner is the entry.
-    pub async fn count_llm_calls(
-        &self,
-        id: EntryId,
-        original_version: u32,
-    ) -> Result<u32, StoreError> {
-        self.store
-            .read(move |conn| {
-                let n: Option<i64> = conn
-                    .prepare_cached(
-                        "SELECT calls FROM entry_llm_calls WHERE entry_id = ?1 AND original_version = ?2",
-                    )
-                    .and_then(|mut s| {
-                        s.query_row(params![id.blob(), original_version], |r| r.get(0))
-                            .optional()
-                    })
-                    .db()?;
-                Ok(crate::db::count_u32(n.unwrap_or(0)))
-            })
-            .await
-    }
-
-    /// Harvest / Keep this: one transaction creates the entry (kind = InsightKind::entry_kind(), insight_kind set),
+    /// Harvest / Keep this, all or nothing: one transaction creates each entry (kind = InsightKind::entry_kind(), insight_kind set),
     /// original v1 with author 'user' or 'model' (+ author_model), the optional Distilled refinement (status ok), tags
     /// (prov 'user'), origin Dialogue{..}, and the derived_from link to the seed. Never enriched with a rephrase.
     /// Created reviewed (not in the Inbox).
-    pub async fn create_insight(&self, c: InsightCapture) -> Result<EntrySummary, StoreError> {
-        self.store
-            .write("entries.create_insight", move |tx| {
-                create_insight_tx(tx, &c)
-            })
-            .await
-    }
-
-    /// The same for several, all or nothing.
     pub async fn create_insights(&self, all: Vec<InsightCapture>) -> Result<Vec<EntrySummary>, StoreError> {
         self.store
             .write("entries.create_insights", move |tx| {
@@ -618,14 +573,6 @@ impl Entries<'_> {
             })
             .await
     }
-}
-
-/// Task kinds that are not generative calls on an entry (they never count against the per-entry cap).
-pub(crate) fn counts_against_entry(task: TaskKind) -> bool {
-    !matches!(
-        task,
-        TaskKind::Embed | TaskKind::Prewarm | TaskKind::Calibrate
-    )
 }
 
 fn create_tx(
@@ -1456,33 +1403,6 @@ fn near_duplicates_conn(
         }
     }
     Ok(out)
-}
-
-/// A live entry (other than `except`) whose original v1 normalizes to `normalized`.
-pub(crate) fn same_normalized_conn(
-    conn: &Connection,
-    normalized: &str,
-    except: Option<EntryId>,
-) -> Result<Option<EntryId>, StoreError> {
-    let h = shared::norm_hash_of_normalized(normalized);
-    let mut stmt = conn
-        .prepare_cached(
-            "SELECT e.id, o.text FROM entries e JOIN entry_originals o ON o.entry_id = e.id AND o.version = 1
-             WHERE e.norm_hash = ?1 AND e.deleted_at IS NULL ORDER BY e.seq",
-        )
-        .db()?;
-    let rows = stmt
-        .query_map([h], |r| {
-            Ok((get_id::<EntryId>(r, 0)?, r.get::<_, String>(1)?))
-        })
-        .db()?;
-    for row in rows {
-        let (id, text) = row.db()?;
-        if Some(id) != except && cb_text::capture::normalize_for_dupe(&text) == normalized {
-            return Ok(Some(id));
-        }
-    }
-    Ok(None)
 }
 
 fn resolve_cite_key_conn(

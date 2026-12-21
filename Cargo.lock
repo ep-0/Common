@@ -1029,7 +1029,6 @@ dependencies = [
  "cb-types",
  "futures",
  "jiff 1.1.1",
- "serde",
  "serde_json",
  "uuid",
 ]
@@ -1048,20 +1047,15 @@ dependencies = [
  "cb-llm",
  "cb-ollama",
  "cb-ollama-host",
- "cb-prompts",
- "cb-rank",
  "cb-scholar",
  "cb-semantic",
  "cb-settings",
- "cb-spell",
  "cb-store",
  "cb-testkit",
  "cb-text",
  "cb-types",
  "futures",
  "jiff 1.1.1",
- "nucleo-matcher",
- "reqwest 0.13.5",
  "serde",
  "serde_json",
  "tempfile",
@@ -1069,7 +1063,6 @@ dependencies = [
  "tokio",
  "tokio-util",
  "tracing",
- "tracing-appender",
  "uuid",
 ]
 
@@ -1077,18 +1070,13 @@ dependencies = [
 name = "cb-dialogue"
 version = "0.1.0"
 dependencies = [
- "async-channel",
- "cb-faithful",
  "cb-llm",
  "cb-prompts",
- "cb-settings",
  "cb-store",
- "cb-testkit",
  "cb-text",
  "cb-types",
  "futures",
  "jiff 1.1.1",
- "proptest",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -1126,15 +1114,11 @@ dependencies = [
  "cb-rank",
  "cb-scholar",
  "cb-semantic",
- "cb-settings",
  "cb-store",
  "cb-testkit",
  "cb-text",
  "cb-types",
  "futures",
- "jiff 1.1.1",
- "serde",
- "serde_json",
  "thiserror 2.0.21",
  "tokio",
  "tokio-util",
@@ -1150,35 +1134,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "cb-eval"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "cb-faithful",
- "cb-llm",
- "cb-ollama",
- "cb-prompts",
- "cb-rank",
- "cb-scholar",
- "cb-settings",
- "cb-text",
- "cb-types",
- "futures",
- "jiff 1.1.1",
- "serde",
- "serde_json",
- "tokio",
- "tracing",
- "tracing-subscriber",
-]
-
-[[package]]
 name = "cb-faithful"
 version = "0.1.0"
 dependencies = [
  "cb-text",
  "cb-types",
- "regex",
  "serde",
  "serde_json",
  "similar",
@@ -1195,12 +1155,10 @@ dependencies = [
  "async-channel",
  "cb-llm",
  "cb-ollama",
- "cb-settings",
  "cb-testkit",
  "cb-types",
  "futures",
  "jiff 1.1.1",
- "proptest",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -1284,7 +1242,6 @@ dependencies = [
  "cb-text",
  "cb-types",
  "proptest",
- "regex",
  "strsim",
  "unicode-normalization",
 ]
@@ -1307,7 +1264,6 @@ dependencies = [
  "cb-testkit",
  "cb-text",
  "cb-types",
- "flate2",
  "futures",
  "html2text",
  "jiff 1.1.1",
@@ -1317,7 +1273,6 @@ dependencies = [
  "serde",
  "serde_json",
  "strsim",
- "tempfile",
  "thiserror 2.0.21",
  "tokio",
  "tokio-util",
@@ -1331,7 +1286,6 @@ version = "0.1.0"
 dependencies = [
  "cb-llm",
  "cb-store",
- "cb-testkit",
  "cb-types",
  "futures",
  "thiserror 2.0.21",
@@ -5554,16 +5508,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7957b9740744892f114936ab4a57b3f487491bbeafaf8083688b16841a4240e5"
 dependencies = [
  "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "nucleo-matcher"
-version = "0.3.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bf33f538733d1a5a3494b836ba913207f14d9d4a1d3cd67030c5061bdd2cac85"
-dependencies = [
- "memchr",
- "unicode-segmentation",
 ]
 
 [[package]]

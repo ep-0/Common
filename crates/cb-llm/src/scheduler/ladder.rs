@@ -5,7 +5,7 @@
 //!    invalid" prompt: with schema-constrained output the problem is semantic);
 //! 4. the deterministic fallback (`StructuredOutput::fallback`), reported as `degraded`.
 //!
-//! Every attempt is written to the `llm_audit` sink.
+//! Every attempt is reported to `audit`.
 
 use std::sync::Arc;
 
@@ -17,13 +17,10 @@ use cb_types::{
 use super::state::{Inner, JobOpts};
 use crate::error::LlmError;
 use crate::job::{DoneReasonT, GenEvent, GenOutcome, GenRequest, Validated};
-use crate::partial_json::PartialJsonString;
 use crate::repair::local_json_repair;
 
 /// Who hears of a structured call while it runs.
 pub(super) enum Listener {
-    /// The text of one field, as it is written by the first attempt (`structured_streaming`).
-    Field(&'static str, Box<dyn Fn(&str) + Send + Sync>),
     /// Every event of every attempt (`structured_watched`).
     Events(Box<dyn Fn(&GenEvent) + Send + Sync>),
 }
@@ -84,8 +81,7 @@ fn issue_strings(issues: &[ValidationIssue]) -> Vec<String> {
 }
 
 impl Inner {
-    /// Submits one attempt and waits for it, telling `listener` what comes. A field is streamed while it is generated (a
-    /// `Restarted` job stops streaming: the final value arrives with the result).
+    /// Submits one attempt and waits for it, telling `listener` what comes.
     async fn attempt(
         self: &Arc<Self>,
         req: GenRequest,
@@ -93,32 +89,13 @@ impl Inner {
         listener: Option<&Listener>,
     ) -> Result<GenOutcome, LlmError> {
         let handle = self.submit(req, opts);
-        match listener {
-            Some(Listener::Field(field, on_text)) => {
-                let mut extractor = PartialJsonString::new(field);
-                let mut live = true;
-                while let Ok(ev) = handle.events.recv().await {
-                    match ev {
-                        GenEvent::Content(d) if live => {
-                            if let Some(text) = extractor.push(&d) {
-                                on_text(&text);
-                            }
-                        }
-                        GenEvent::Restarted { .. } => live = false,
-                        GenEvent::Done(_) => break,
-                        _ => {}
-                    }
+        if let Some(Listener::Events(on)) = listener {
+            while let Ok(ev) = handle.events.recv().await {
+                on(&ev);
+                if matches!(ev, GenEvent::Done(_)) {
+                    break;
                 }
             }
-            Some(Listener::Events(on)) => {
-                while let Ok(ev) = handle.events.recv().await {
-                    on(&ev);
-                    if matches!(ev, GenEvent::Done(_)) {
-                        break;
-                    }
-                }
-            }
-            None => {}
         }
         handle.finish().await
     }
@@ -143,7 +120,6 @@ impl Inner {
         let mut length_retried = false;
         let mut feedback_sent = false;
         let mut metrics = GenMetrics::default();
-        let mut listener = listener;
         let fallback_model = self.state().profiles.fast.name.clone();
         loop {
             attempts = attempts.saturating_add(1);
@@ -176,8 +152,6 @@ impl Inner {
                     return Err(e);
                 }
             };
-            // Only the first attempt streams a field: later ones would send text again that the consumer already has.
-            listener = listener.filter(|l| matches!(l, Listener::Events(_)));
             add_metrics(&mut metrics, &out.metrics);
             let audit = |outcome: &str, issues: Vec<String>| {
                 self.audit_attempt(

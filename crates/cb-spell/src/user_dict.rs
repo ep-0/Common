@@ -1,4 +1,4 @@
-//! The user dictionary (`<data>\dict\user.dic`, DESIGN §5.2): one word per line, UTF-8, LF line endings when written
+//! The user dictionary (`<config>\user.dic`): one word per line, UTF-8, LF line endings when written
 //! by [`append`]. Read at load if it exists; [`Speller::learn`](crate::Speller::learn) appends to it.
 //!
 //! Reading is lenient, so a hand-edited file never stops spell checking: a UTF-8 BOM, CRLF line endings, blank lines,

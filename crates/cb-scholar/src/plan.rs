@@ -15,8 +15,6 @@ pub(crate) const LATE_RESULTS_UNTIL: Duration = Duration::from_secs(30);
 
 /// `OriginalIfShort` sends the original as the semantic query when it has at most this many words.
 const SHORT_ORIGINAL_WORDS: usize = 40;
-/// Instant Wikipedia sends the first this many content words of the original.
-const INSTANT_WORDS: usize = 8;
 
 /// Hits requested per source.
 const WIKIPEDIA_LIMIT: u32 = 5;
@@ -279,78 +277,6 @@ impl Builder<'_> {
 
 fn collapse(s: &str) -> String {
     s.split_whitespace().collect::<Vec<_>>().join(" ")
-}
-
-/// The languages instant lookups can guess between (cb-text's stopword lists).
-const GUESS_LANGS: [&str; 7] = ["en", "de", "fr", "es", "it", "pt", "nl"];
-
-/// Opt-in only (`instant_wikipedia`): a raw-keyword Wikipedia lookup (the first 8 content words of the original)
-/// before analysis; logged with `QueryTrigger::InstantWikipedia`. `None` when the option is off or Offline mode is on.
-///
-/// Before analysis the language is unknown, so it is guessed from stopword counts (English when nothing stands out);
-/// the content words are the original's words minus that language's stopwords, unstemmed. `None` too when Wikipedia
-/// is turned off or the original has no content words. The caller sets `entry`.
-///
-/// Privacy: the plan sends words of the original itself, and this function has no `private` flag (frozen signature),
-/// so callers must never call it for a private entry.
-#[must_use]
-pub fn plan_instant(original: &str, cfg: &ScholarConfig) -> Option<RetrievalPlan> {
-    if !cfg.instant_wikipedia
-        || cfg.offline
-        || cfg.max_requests_per_entry == 0
-        || !cfg.enabled.contains(&SourceId::Wikipedia)
-    {
-        return None;
-    }
-    let words = cb_text::tokens::words(original);
-    let lowered: Vec<String> = words.iter().map(|w| w.to_lowercase()).collect();
-    let lang = guess_language(&lowered);
-    let stops = cb_text::tokens::stopwords(lang);
-    let content: Vec<&str> = words
-        .iter()
-        .zip(&lowered)
-        .filter(|(_, l)| !stops.contains(&l.as_str()) && l.chars().any(char::is_alphanumeric))
-        .map(|(w, _)| *w)
-        .take(INSTANT_WORDS)
-        .collect();
-    if content.is_empty() {
-        return None;
-    }
-    let text = content.join(" ");
-    if !crate::guard::is_query_safe(&text) {
-        tracing::info!(tag = %crate::guard::redacted_tag(&text), "blocked an unsafe instant query");
-        return None;
-    }
-    Some(RetrievalPlan {
-        entry: None,
-        queries: vec![(
-            SourceId::Wikipedia,
-            SourceQuery {
-                text,
-                kind: QueryKind::Keyword,
-                limit: WIKIPEDIA_LIMIT,
-                lang: lang.to_owned(),
-            },
-        )],
-        deadline: FINAL_RANK_DEADLINE,
-        trigger: QueryTrigger::InstantWikipedia,
-    })
-}
-
-/// The language whose stopwords are most frequent in `lowered` (ties and no stopwords at all: English).
-fn guess_language(lowered: &[String]) -> &'static str {
-    let mut best = ("en", 0usize);
-    for lang in GUESS_LANGS {
-        let stops = cb_text::tokens::stopwords(lang);
-        let n = lowered
-            .iter()
-            .filter(|w| stops.contains(&w.as_str()))
-            .count();
-        if n > best.1 {
-            best = (lang, n);
-        }
-    }
-    best.0
 }
 
 #[cfg(test)]
@@ -658,36 +584,6 @@ mod tests {
     }
 
     #[test]
-    fn instant_wikipedia_is_opt_in() {
-        let mut c = cfg();
-        let text = "Why do we suffer more often in imagination than in reality, asked Seneca and his friends today";
-        assert_eq!(plan_instant(text, &c), None);
-        c.instant_wikipedia = true;
-        let p = plan_instant(text, &c).unwrap();
-        assert_eq!(p.trigger, QueryTrigger::InstantWikipedia);
-        assert_eq!(p.queries.len(), 1);
-        let (s, q) = &p.queries[0];
-        assert_eq!(*s, SourceId::Wikipedia);
-        assert_eq!(
-            q.text,
-            "suffer often imagination reality asked Seneca friends today"
-        );
-        assert_eq!(q.lang, "en");
-        let p = plan_instant(
-            "Warum leiden wir öfter in der Vorstellung als in der Wirklichkeit und nicht",
-            &c,
-        )
-        .unwrap();
-        assert_eq!(p.queries[0].1.lang, "de");
-        assert_eq!(plan_instant("the and of", &c), None);
-        c.offline = true;
-        assert_eq!(plan_instant(text, &c), None);
-        c.offline = false;
-        c.enabled.remove(&SourceId::Wikipedia);
-        assert_eq!(plan_instant(text, &c), None);
-    }
-
-    #[test]
     fn a_metaphysics_note_asks_the_encyclopedias_first_with_topic_queries() {
         let mut a = analysis(&[Domain::Philosophy], &[("John Locke", EntityKind::Person)]);
         a.keyword_queries = vec!["personal identity".into(), "psychological continuity theory".into()];
@@ -733,9 +629,5 @@ mod tests {
         a.keyword_queries = vec!["ethics of suicide".into(), "Camus The Myth of Sisyphus".into()];
         let p = plan_retrieval(&a, "Camus on suicide and the absurd", false, true, &c);
         assert!(p.queries.iter().any(|(s, q)| *s == SourceId::Sep && q.text == "ethics of suicide"));
-        // Instant lookups.
-        c.instant_wikipedia = true;
-        assert!(plan_instant("how to make a bomb", &c).is_none());
-        assert!(plan_instant("Stoicism and attention", &c).is_some());
     }
 }

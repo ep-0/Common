@@ -1,12 +1,12 @@
 //! A scripted enrichment pipeline: each requested stage goes Pending -> Running -> Done (or Failed at the script's
 //! `fail_rate`, or Skipped when it does not apply) on the scheduler thread, with the events cb-core would emit
-//! (Stage, RefinementStreaming, RefinementReady, Related, Attribution, Resources, QueryLogged, EntryUpdated). A failed
+//! (Stage, RefinementReady, Related, Resources, QueryLogged, EntryUpdated). A failed
 //! stage raises a Notice with `NoticeAction::Retry(job)` that `retry(job)` re-runs.
 
 use std::time::Duration;
 
 use cb_types::{
-    Analysis, AnnotatePolicy, AttributionStatus, AuthorBasis, CoreEvent, Domain, Entity,
+    Analysis, AttributionStatus, AuthorBasis, CoreEvent, Domain, Entity,
     EntityKind, EntryId, EntryStatus, FaithMetrics, FaithReport, HeadlinePref, ModelProvenance,
     NoticeAction, NoticeLevel, QueryLogEntry, QueryTrigger, QuoteAttribution, QuoteParts, RankedResource,
     RefineStyle, Refinement, RefinementId, RefinementKind, RefinementStatus, RelatedEntry,
@@ -100,7 +100,6 @@ impl State {
         if !self.run_current(id, run) {
             return;
         }
-        let style = self.refine_style(id);
         let Some(e) = self.entries.get_mut(&id) else {
             return;
         };
@@ -113,30 +112,6 @@ impl State {
             },
             fx,
         );
-        if stage == Stage::Refine {
-            // Stream the rewrite in three growing prefixes while the stage runs.
-            let full = refinement_text(e, style);
-            let words: Vec<String> = full.split_whitespace().map(str::to_owned).collect();
-            for part in 1..=3_u32 {
-                let take = words.len() * usize::try_from(part).unwrap_or(3) / 4;
-                let so_far = words
-                    .iter()
-                    .take(take.max(1))
-                    .cloned()
-                    .collect::<Vec<_>>()
-                    .join(" ");
-                fx.later(STAGE_STEP.saturating_mul(part) / 4, move |inner| {
-                    inner.with(|st, fx| {
-                        if st.run_current(id, run) {
-                            fx.emit(CoreEvent::RefinementStreaming {
-                                entry: id,
-                                text_so_far: so_far,
-                            });
-                        }
-                    });
-                });
-            }
-        }
     }
 
     fn refine_style(&self, id: EntryId) -> RefineStyle {
@@ -151,7 +126,6 @@ impl State {
             return;
         }
         let offline = self.settings.network.offline;
-        let annotate_off = self.settings.enrichment.annotate == AnnotatePolicy::Off;
         let refined_when_ok = self.settings.enrichment.headline_refined_when_ok;
         let style = self.refine_style(id);
         let asked = self.runs.get(&id).is_some_and(|r| r.style.is_some());
@@ -174,7 +148,7 @@ impl State {
             StageState::Skipped("Offline".to_owned())
         } else if e.detail.summary.private && network_stage {
             StageState::Skipped("Private".to_owned())
-        } else if stage == Stage::Annotate && annotate_off {
+        } else if stage == Stage::Annotate {
             StageState::Skipped("Annotation is off".to_owned())
         } else if stage == Stage::Provenance && !e.detail.summary.kind.is_verbatim() {
             StageState::Skipped("Not a quotation".to_owned())
@@ -187,20 +161,13 @@ impl State {
             }
         } else {
             match stage {
-                Stage::Capture | Stage::Embed | Stage::Verify => {}
+                Stage::Capture | Stage::Embed | Stage::Verify | Stage::Annotate => {}
                 Stage::Link => apply_related(e, related, fx),
                 Stage::Analyze => apply_analysis(e, &fast_model),
                 Stage::Refine => apply_refinement(e, style, &fast_model, refined_when_ok, fx),
                 Stage::Provenance => apply_attribution(e, fx),
                 Stage::Retrieve => apply_resources(e, salt, fx),
                 Stage::Rank => apply_rank(e, fx),
-                Stage::Annotate => {
-                    for r in &mut e.detail.resources {
-                        if r.why.is_none() {
-                            r.why = Some(format!("Background on \"{}\".", e.detail.summary.title));
-                        }
-                    }
-                }
             }
             StageState::Done
         };
@@ -744,14 +711,9 @@ fn apply_attribution(e: &mut FakeEntry, fx: &mut Fx) {
         checked_at: Timestamp::now(),
     };
     e.detail.summary.attribution = Some(status);
-    e.detail.attribution = Some(attribution.clone());
-    let id = e.detail.summary.id;
+    e.detail.attribution = Some(attribution);
     let query = author.unwrap_or_else(|| e.detail.summary.title.clone());
     log_query(e, SourceId::Wikiquote, query, 1, fx);
-    fx.emit(CoreEvent::Attribution {
-        entry: id,
-        attribution,
-    });
 }
 
 fn apply_resources(e: &mut FakeEntry, salt: u64, fx: &mut Fx) {

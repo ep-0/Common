@@ -15,7 +15,6 @@ testing = []
 
 [dependencies]
 cb-types = { workspace = true }
-cb-settings = { workspace = true }
 cb-ollama = { workspace = true }
 tokio = { workspace = true }
 tokio-util = { workspace = true }
@@ -34,4 +33,3 @@ jiff = { workspace = true }
 cb-llm = { workspace = true, features = ["testing"] }
 cb-testkit = { workspace = true }
 tokio = { workspace = true, features = ["test-util"] }
-proptest = { workspace = true }

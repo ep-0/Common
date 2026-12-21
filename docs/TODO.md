@@ -193,7 +193,7 @@ reading.
 
 ## Proposed later on 2026-12-20
 
-Chosen the same day: 37, 38, 41 to 45; done, tested and installed on 2026-12-20, on branch `ideas-37-45` (see `RESUME.md`).
+Chosen the same day: 37, 38, 41 to 45; done, tested and installed on 2026-12-20, in `master` (see `RESUME.md`).
 Turned down, and not to be proposed again: 39 logic and Greek symbols, 40 honest
 quotations, 46 notes as plain files, 47 Zotero and BibTeX, 48 a book from essays, 49 LaTeX, 50 blind review. Already there, so not
 proposed: typewriter scrolling, citation styles.
@@ -208,7 +208,7 @@ proposed: typewriter scrolling, citation styles.
 42. [x] **Stephanus and Bekker numbers** (M): a quotation from Plato or Aristotle is cited as *Republic* 514a or *Metaphysics*
     1028a10–15 when the margin numbers are clear; otherwise by page.
 43. [x] **Scanned books** (M): pages that are only pictures get their words from Windows' own text recognition, on this PC, so they
-    can be selected, found and quoted. What was read is kept for the next opening. Tried on the made test book only so far.
+    can be selected, found and quoted. What was read is kept for the next opening. Tried on a real 1907 scan.
 44. [x] **EPUB beside the essay** (M): "Open a book…" takes .epub too; quoted with the book or chapter ("bk. VII", "bk. I, ch. 2").
     Not yet: the floating bar under a selection, "Discuss" and "Keep in Common Book" for EPUB words.
 45. [x] **Finish the book reader** (S): PDF and EPUB files dropped on the window open; a quoted book is a work like other sources,

@@ -2,8 +2,8 @@
 //! repositories, the capture journal, the CaptureBar draft and the FTS5 sanitizer (DESIGN §4.4, §5.1).
 //!
 //! [`Store`] is a cheap, cloneable handle; each repository ([`Entries`], [`Resources`], [`Stages`],
-//! [`SourceCacheRepo`], [`Vectors`], [`Dialogues`], [`Docs`], [`Search`], [`Audit`], [`Maintenance`],
-//! [`QueryLogRepo`], [`Collections`], [`Catalog`], [`AppMeta`]) is a borrowed view obtained from it. Every async
+//! [`SourceCacheRepo`], [`Vectors`], [`Dialogues`], [`Docs`], [`Search`], [`Maintenance`],
+//! [`QueryLogRepo`], [`Collections`], [`AppMeta`]) is a borrowed view obtained from it. Every async
 //! method completes on any executor; its future is `Send`. [`CaptureJournal`] and [`DraftStore`] do blocking file
 //! I/O and return `io::Result`. Feature `test-util` adds `Store::open_temp` for dependents' tests.
 
@@ -29,7 +29,7 @@ pub use import::{Added, prepare_import};
 pub use journal::CaptureJournal;
 pub use migrate::refuse_newer;
 pub use repo::{
-    AppMeta, Audit, Catalog, CitationRef, Collections, CourseRow, DialogueMetaPatch, DialogueRecord,
+    AppMeta, CitationRef, Collections, CourseRow, DialogueMetaPatch, DialogueRecord,
     Books, Dialogues, Docs, Entries, FoundDoc, Lessons, ListedDoc, Maintenance, NewDialogue, QueryLogRepo, ReadingList, Resources, Search, Shared,
     SourceCacheRepo, Stages, StoredWork, VecOwner, VecOwnerKind, Vectors,
 };
@@ -82,11 +82,9 @@ mod contract_tests {
         send(e.purge(val()));
         send(e.create_from_capture(val(), val(), val(), val()));
         send(e.set_headline(val(), val()));
-        send(e.same_normalized_text(val()));
         send(e.merge(val(), val()));
         send(e.touch_seen(val()));
-        send(e.count_llm_calls(val(), val()));
-        send(e.create_insight(val()));
+        send(e.create_insights(val()));
 
         let r = s.resources();
         send(r.upsert_ranked(val(), val(), val()));
@@ -127,7 +125,6 @@ mod contract_tests {
         send(d.supersede(val(), val(), val()));
         send(d.update_meta(val(), val()));
         send(d.save_state(val(), val(), val()));
-        send(d.save_ledger(val(), val(), val()));
         send(d.set_system_prompt(val(), val(), val(), val()));
         send(d.list(val()));
         send(d.repair_interrupted());
@@ -154,7 +151,6 @@ mod contract_tests {
         send(se.entries_bm25(val(), val()));
         send(se.idf(val()));
 
-        send(s.audit().record(val()));
         send(s.maint().backup_to(val()));
         send(s.maint().optimize());
 
@@ -171,11 +167,6 @@ mod contract_tests {
         send(co.remove_entry(val(), val()));
         send(co.reorder(val(), val(), val()));
         send(co.folio_for_doc(val()));
-
-        let ca = s.catalog();
-        send(ca.replace_all(val()));
-        send(ca.search(val(), val()));
-        send(ca.count());
 
         let m = s.meta();
         send(m.get(val()));

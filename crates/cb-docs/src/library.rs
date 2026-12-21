@@ -123,30 +123,10 @@ impl Library {
     /// in the editor, so it is local), or UTF-8 without a BOM and with LF line endings for a new file. A UTF-16 file
     /// is therefore saved as UTF-8 with a BOM. A file that exists but cannot be read is not saved over (the error is
     /// returned), so its encoding is never changed silently.
-    ///
-    /// Prefer [`Library::write_atomic_as`] with the [`ReadText::format`] kept since the document was opened: it is
-    /// right for Save As too (a new file has no format to detect), it does not pick up line endings another program
-    /// changed meanwhile, and it returns the hash of the bytes written. A caller of this function that needs
-    /// `last_saved_hash` must hash the file as written (`content_hash(&fs::read(p)?)`), not
-    /// `encode(text, format_at_open)`.
     pub fn write_atomic(&self, p: &Path, text: &str) -> io::Result<()> {
         let format = existing_format(p)?;
         fsx::atomic_write(p, &encoding::encode(text, format))
             .map_err(|e| context(e, format!("could not save {}", p.display())))
-    }
-
-    /// Saves `text` to `p` in `format` (`encode(text, format)` through `cb_settings::fsx::atomic_write`) and returns
-    /// [`crate::content_hash`] of the exact bytes written: the `last_saved_hash` for [`crate::external_change`].
-    ///
-    /// The save path for open documents: cb-core keeps each document's [`ReadText::format`] from open time (the
-    /// default format for a new document) and passes it on Save and Save As, so a Save As copy keeps the BOM and line
-    /// endings, and a "Keep mine" save after another program changed the line endings writes the document's own
-    /// format. Works for any path. Additive (§4.15 has only `write_atomic`).
-    pub fn write_atomic_as(&self, p: &Path, text: &str, format: TextFormat) -> io::Result<u64> {
-        let bytes = encoding::encode(text, format);
-        fsx::atomic_write(p, &bytes)
-            .map_err(|e| context(e, format!("could not save {}", p.display())))?;
-        Ok(crate::external::content_hash(&bytes))
     }
 
     /// Creates an empty document in `dir` with a unique name: `<title>.md`, `<title> 2.md`, ... Returns its path.
