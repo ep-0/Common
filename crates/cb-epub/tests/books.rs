@@ -148,10 +148,81 @@ fn contents_nested_deep_are_read_quickly() {
         let bytes = made::deep_contents(DEEP, ncx);
         let started = std::time::Instant::now();
         let book = from_bytes(&bytes).expect("the book is read");
-        assert_eq!(book.contents.len(), DEEP, "ncx {ncx}");
+        // No more lines than any book has.
+        let most = cb_epub::MOST_LINES;
+        assert_eq!(book.contents.len(), most, "ncx {ncx}");
         let depths: Vec<u8> = book.contents.iter().take(10).map(|e| e.depth).collect();
         assert_eq!(depths, [0, 1, 2, 3, 4, 5, 6, 7, 8, 8], "ncx {ncx}");
-        assert_eq!(book.contents[DEEP - 1].name, format!("Line {}", DEEP - 1));
+        assert_eq!(book.contents[most - 1].name, format!("Line {}", most - 1));
         assert!(started.elapsed() < std::time::Duration::from_secs(30), "ncx {ncx}: {:?}", started.elapsed());
     }
+}
+
+#[test]
+fn lines_inside_the_links_of_others_are_lines_of_their_own() {
+    // Before the fix each line took the words of up to a thousand nodes inside it, and all the lines were kept: a
+    // book of a few kilobytes made hundreds of thousands of lines and a hundred megabytes of names.
+    const COUNT: usize = 30_000;
+    for ncx in [false, true] {
+        let bytes = made::lines_in_links(COUNT, ncx);
+        assert!(bytes.len() < 200_000, "{}", bytes.len());
+        let started = std::time::Instant::now();
+        let book = from_bytes(&bytes).expect("the book is read");
+        assert_eq!(book.contents.len(), cb_epub::MOST_LINES, "ncx {ncx}");
+        for (ix, e) in book.contents.iter().enumerate() {
+            assert_eq!(e.name, format!("Line {ix}"), "ncx {ncx}");
+        }
+        assert!(started.elapsed() < std::time::Duration::from_secs(30), "ncx {ncx}: {:?}", started.elapsed());
+    }
+}
+
+#[test]
+fn every_place_under_a_work_names_the_work() {
+    let book = from_bytes(&made::collected()).expect("the book is read");
+    // The title page, the imprint, the preface, "Complete Works", the Republic, the Laws, the appendix, the colophon.
+    assert_eq!(book.chapters.len(), 8);
+    let at = |chapter: usize, words: &str| {
+        let block = book.chapters[chapter].blocks.iter().position(|b| b.text().starts_with(words)).expect(words);
+        book.place_name(chapter, block)
+    };
+    // The works are under a line that holds them all, and Jowett's introductions are told apart by their works.
+    assert_eq!(at(4, made::LONGEST_OF_HIS_WORKS), "Republic, Introduction and Analysis");
+    assert_eq!(at(5, "Words of the analysis"), "Laws, Introduction and Analysis");
+    assert_eq!(at(4, "And now, I said"), "Republic, bk. VII");
+    assert_eq!(at(5, "Of the nurture"), "Laws, bk. VII");
+    // A line too long to cite gives way to the line around it.
+    assert_eq!(at(5, "Words of the excursus"), "Laws, Introduction and Analysis");
+    // Works in an appendix.
+    assert_eq!(at(6, "Words of the introduction"), "Lesser Hippias, Introduction");
+    assert_eq!(at(6, "Words of the dialogue"), "Lesser Hippias");
+    assert_eq!(at(6, "Words of another"), "Menexenus");
+    // Front matter is not a work; a name too long is made shorter, never the number of its file ("ch. 3").
+    assert_eq!(at(2, "Words of the preface"), "Preface to the Second and Third\u{2026}");
+    assert_eq!(at(1, "Made for trials"), "Imprint");
+    assert_eq!(at(3, "Complete Works"), "Complete Works");
+}
+
+#[test]
+fn a_book_of_one_work_does_not_name_it() {
+    let book = from_bytes(&made::novel()).expect("the book is read");
+    assert_eq!(book.title.as_deref(), Some("Pride & Prejudice"));
+    // Not "Pride and Prejudice, ch. 1": the line is the book itself, written otherwise.
+    assert_eq!(book.place_name(2, 1), "ch. 2");
+    assert_eq!(book.place_name(1, 1), "ch. 1");
+    let contents: Vec<(u8, &str)> = book.contents.iter().map(|e| (e.depth, e.name.as_str())).collect();
+    assert_eq!(contents, [(0, "Title Page"), (0, "Pride and Prejudice"), (1, "Chapter 1"), (1, "Chapter 2")]);
+}
+
+#[test]
+fn letters_that_are_not_seen_are_not_in_the_words() {
+    let book = from_bytes(&made::novel()).expect("the book is read");
+    assert_eq!(texts(&book, 1), ["Chapter 1".to_owned(), made::TRUTH.to_owned()]);
+}
+
+#[test]
+fn a_chapter_title_under_its_number_is_cited_by_the_number() {
+    let book = from_bytes(&made::wonderland()).expect("the book is read");
+    assert!(book.contents.is_empty());
+    assert_eq!(texts(&book, 0)[..2], ["CHAPTER III.".to_owned(), "A Caucus-Race and a Long Tale".to_owned()]);
+    assert_eq!(book.place_name(0, 2), "ch. III");
 }

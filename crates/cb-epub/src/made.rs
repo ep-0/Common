@@ -241,6 +241,179 @@ pub fn dialogues() -> Vec<u8> {
     ])
 }
 
+/// The beginning of the Republic in Jowett's "Introduction and Analysis", which is his and not Plato's.
+pub const LONGEST_OF_HIS_WORKS: &str = "The Republic of Plato is the longest of his works with the exception of the Laws, \
+and is certainly the greatest of them.";
+
+/// Plato's works as a book of his complete works is made: front matter, a long preface, then a line that holds all the
+/// works, each with Jowett's introduction and its text in a file of its own, and an appendix of more works. The
+/// *Republic* and the *Laws* both have a "Book VII", and both an "Introduction and Analysis".
+pub fn collected() -> Vec<u8> {
+    let opf = r#"<?xml version="1.0" encoding="utf-8"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="3.0">
+  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>The Works of Plato</dc:title><dc:creator>Plato</dc:creator></metadata>
+  <manifest>
+    <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
+    <item id="t" href="titlepage.xhtml" media-type="application/xhtml+xml"/>
+    <item id="i" href="imprint.xhtml" media-type="application/xhtml+xml"/>
+    <item id="p" href="preface.xhtml" media-type="application/xhtml+xml"/>
+    <item id="w" href="works.xhtml" media-type="application/xhtml+xml"/>
+    <item id="r" href="republic.xhtml" media-type="application/xhtml+xml"/>
+    <item id="l" href="laws.xhtml" media-type="application/xhtml+xml"/>
+    <item id="a" href="appendix.xhtml" media-type="application/xhtml+xml"/>
+    <item id="c" href="colophon.xhtml" media-type="application/xhtml+xml"/>
+  </manifest>
+  <spine><itemref idref="t"/><itemref idref="i"/><itemref idref="p"/><itemref idref="w"/><itemref idref="r"/><itemref idref="l"/><itemref idref="a"/><itemref idref="c"/></spine>
+</package>"#;
+    let nav = r#"<?xml version="1.0" encoding="utf-8"?>
+<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><head><title>Contents</title></head>
+<body><nav epub:type="toc"><ol>
+  <li><a href="titlepage.xhtml">Titlepage</a></li>
+  <li><a href="imprint.xhtml">Imprint</a></li>
+  <li><a href="preface.xhtml">Preface to the Second and Third Editions</a></li>
+  <li><a href="works.xhtml">Complete Works</a><ol>
+    <li><a href="republic.xhtml">The Republic</a><ol>
+      <li><a href="republic.xhtml#intro">Introduction and Analysis</a></li>
+      <li><a href="republic.xhtml#text">The Republic</a><ol><li><a href="republic.xhtml#book-7">Book VII</a></li></ol></li>
+    </ol></li>
+    <li><a href="laws.xhtml">Laws</a><ol>
+      <li><a href="laws.xhtml#intro">Introduction and Analysis</a><ol>
+        <li><a href="laws.xhtml#excursus">Excursus on the Relation of the Laws of Plato to the Institutions of Crete</a></li>
+      </ol></li>
+      <li><a href="laws.xhtml#text">Laws</a><ol><li><a href="laws.xhtml#book-7">Book VII</a></li></ol></li>
+    </ol></li>
+  </ol></li>
+  <li><a href="appendix.xhtml">Appendix</a><ol>
+    <li><a href="appendix.xhtml#one">Appendix I</a><ol>
+      <li><a href="appendix.xhtml#hippias">Lesser Hippias</a><ol>
+        <li><a href="appendix.xhtml#hippias-intro">Introduction</a></li>
+        <li><a href="appendix.xhtml#hippias-text">Lesser Hippias</a></li>
+      </ol></li>
+      <li><a href="appendix.xhtml#menexenus">Menexenus</a></li>
+    </ol></li>
+  </ol></li>
+  <li><a href="colophon.xhtml">Colophon</a></li>
+</ol></nav></body></html>"#;
+    let titlepage = page("Titlepage", "<h1>The Works of Plato</h1><p>Translated by Benjamin Jowett</p>");
+    let imprint = page("Imprint", "<h2>Imprint</h2><p>Made for trials.</p>");
+    let preface = page("Preface", "<h2>Preface to the Second and Third Editions</h2><p>Words of the preface.</p>");
+    let works = page("Complete Works", "<h2>Complete Works</h2>");
+    let republic = page(
+        "The Republic",
+        &format!(
+            r#"<h2>The Republic</h2><h3 id="intro">Introduction and Analysis</h3><p>{LONGEST_OF_HIS_WORKS}</p>
+<h3 id="text">The Republic</h3><h4 id="book-7">Book VII</h4><p>{}</p>"#,
+            CAVE.replace('\u{2014}', "&#x2014;")
+        ),
+    );
+    let laws = page(
+        "Laws",
+        r#"<h2>Laws</h2><h3 id="intro">Introduction and Analysis</h3><p>Words of the analysis.</p>
+<h4 id="excursus">Excursus on the Relation of the Laws of Plato to the Institutions of Crete</h4><p>Words of the excursus.</p>
+<h3 id="text">Laws</h3><h4 id="book-7">Book VII</h4><p>Of the nurture and education of children.</p>"#,
+    );
+    let appendix = page(
+        "Appendix",
+        r#"<h2>Appendix</h2><h3 id="one">Appendix I</h3><h4 id="hippias">Lesser Hippias</h4>
+<h5 id="hippias-intro">Introduction</h5><p>Words of the introduction.</p>
+<h5 id="hippias-text">Lesser Hippias</h5><p>Words of the dialogue.</p>
+<h4 id="menexenus">Menexenus</h4><p>Words of another dialogue.</p>"#,
+    );
+    let colophon = page("Colophon", "<h2>Colophon</h2><p>Made for trials.</p>");
+    epub(&[
+        ("META-INF/container.xml", CONTAINER.as_bytes()),
+        ("OEBPS/content.opf", opf.as_bytes()),
+        ("OEBPS/nav.xhtml", nav.as_bytes()),
+        ("OEBPS/titlepage.xhtml", titlepage.as_bytes()),
+        ("OEBPS/imprint.xhtml", imprint.as_bytes()),
+        ("OEBPS/preface.xhtml", preface.as_bytes()),
+        ("OEBPS/works.xhtml", works.as_bytes()),
+        ("OEBPS/republic.xhtml", republic.as_bytes()),
+        ("OEBPS/laws.xhtml", laws.as_bytes()),
+        ("OEBPS/appendix.xhtml", appendix.as_bytes()),
+        ("OEBPS/colophon.xhtml", colophon.as_bytes()),
+    ])
+}
+
+/// The first words of *Pride and Prejudice*.
+pub const TRUTH: &str = "It is a truth universally acknowledged, that a single man in possession of a good fortune, \
+must be in want of a wife.";
+
+/// A novel whose title the book gives as "Pride & Prejudice" and its contents as "Pride and Prejudice", with the
+/// chapters under that line, and words with letters in them that are not seen (as many books have them): a
+/// zero-width no-break space, a word joiner, a zero-width space and a soft hyphen.
+pub fn novel() -> Vec<u8> {
+    let opf = r#"<?xml version="1.0" encoding="utf-8"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="3.0">
+  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Pride &amp; Prejudice</dc:title><dc:creator>Jane Austen</dc:creator></metadata>
+  <manifest>
+    <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
+    <item id="t" href="titlepage.xhtml" media-type="application/xhtml+xml"/>
+    <item id="c1" href="chapter-1.xhtml" media-type="application/xhtml+xml"/>
+    <item id="c2" href="chapter-2.xhtml" media-type="application/xhtml+xml"/>
+  </manifest>
+  <spine><itemref idref="t"/><itemref idref="c1"/><itemref idref="c2"/></spine>
+</package>"#;
+    let nav = "<?xml version=\"1.0\" encoding=\"utf-8\"?>
+<html xmlns=\"http://www.w3.org/1999/xhtml\" xmlns:epub=\"http://www.idpf.org/2007/ops\"><head><title>Contents</title></head>
+<body><nav epub:type=\"toc\"><ol>
+  <li><a href=\"titlepage.xhtml\">Title Page</a></li>
+  <li><a href=\"chapter-1.xhtml\">Pride and Prejudice</a><ol>
+    <li><a href=\"chapter-1.xhtml#c1\">Chapter\u{2060} 1\u{feff}</a></li>
+    <li><a href=\"chapter-2.xhtml\">Chapter 2</a></li>
+  </ol></li>
+</ol></nav></body></html>";
+    let titlepage = page("Title Page", "<h1>Pride and Prejudice</h1><p>By Jane Austen</p>");
+    let unseen = "It is a truth uni\u{ad}versally acknowledged,\u{feff} that a single man in possession of a good \
+fortune\u{2060}, must be in want of a\u{200b} wife.";
+    let chapter_1 = page("Chapter 1", &format!(r#"<h2 id="c1">Chapter 1</h2><p>{unseen}</p>"#));
+    let chapter_2 = page("Chapter 2", "<h2>Chapter 2</h2><p>Mr. Bennet was among the earliest of those who waited on Mr. Bingley.</p>");
+    epub(&[
+        ("META-INF/container.xml", CONTAINER.as_bytes()),
+        ("OEBPS/content.opf", opf.as_bytes()),
+        ("OEBPS/nav.xhtml", nav.as_bytes()),
+        ("OEBPS/titlepage.xhtml", titlepage.as_bytes()),
+        ("OEBPS/chapter-1.xhtml", chapter_1.as_bytes()),
+        ("OEBPS/chapter-2.xhtml", chapter_2.as_bytes()),
+    ])
+}
+
+/// A book without contents, whose chapter has a heading with its number and then one with its title, as *Alice's
+/// Adventures in Wonderland* has them.
+pub fn wonderland() -> Vec<u8> {
+    let opf = r#"<?xml version="1.0" encoding="utf-8"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="3.0">
+  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Alice's Adventures in Wonderland</dc:title><dc:creator>Lewis Carroll</dc:creator></metadata>
+  <manifest><item id="c3" href="chapter-3.xhtml" media-type="application/xhtml+xml"/></manifest>
+  <spine><itemref idref="c3"/></spine>
+</package>"#;
+    let chapter_3 = page(
+        "Chapter III",
+        "<h2>CHAPTER III.</h2><h3>A Caucus-Race and a Long Tale</h3><p>They were indeed a queer-looking party that \
+assembled on the bank&#x2014;the birds with draggled feathers, the animals with their fur clinging close to them, and all \
+dripping wet, cross, and uncomfortable.</p>",
+    );
+    epub(&[
+        ("META-INF/container.xml", CONTAINER.as_bytes()),
+        ("OEBPS/content.opf", opf.as_bytes()),
+        ("OEBPS/chapter-3.xhtml", chapter_3.as_bytes()),
+    ])
+}
+
+/// A book whose contents are `count` lines, each inside the link (in `nav.xhtml`) or the label (in `toc.ncx`) of the
+/// one before, as a hostile book could make them, so that each line would take in the words of all those inside it.
+pub fn lines_in_links(count: usize, ncx: bool) -> Vec<u8> {
+    let mut lines = String::new();
+    for ix in 0..count {
+        lines.push_str(&match ncx {
+            true => format!(r#"<navPoint id="p{ix}"><navLabel><text>Line {ix}</text>"#),
+            false => format!(r#"<ol><li><a href="c.xhtml">Line {ix} "#),
+        });
+    }
+    lines.push_str(&(if ncx { r#"</navLabel><content src="c.xhtml"/></navPoint>"# } else { "</a></li></ol>" }).repeat(count));
+    with_contents(&lines, ncx)
+}
+
 /// A book whose every part declares names that stand for others, and uses them: each is a quarter of a megabyte of
 /// laughter, and the chapter has four hundred, so that a reader of XML that unpacks them makes a hundred megabytes of
 /// a few kilobytes (and gigabytes of a part as large as a part may be). The names are not HTML's names for letters.
@@ -342,6 +515,11 @@ pub fn deep_contents(deep: usize, ncx: bool) -> Vec<u8> {
         });
     }
     lines.push_str(&(if ncx { "</navPoint>" } else { "</li></ol>" }).repeat(deep));
+    with_contents(&lines, ncx)
+}
+
+/// A book of one chapter whose contents are these lines, in `nav.xhtml` or in `toc.ncx`.
+fn with_contents(lines: &str, ncx: bool) -> Vec<u8> {
     let (item, toc, contents) = match ncx {
         true => (
             r#"<item id="toc" href="toc.ncx" media-type="application/x-dtbncx+xml"/>"#,

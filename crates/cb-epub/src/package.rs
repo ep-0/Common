@@ -7,7 +7,7 @@ use std::io::{Read, Seek};
 use roxmltree::Node;
 
 use crate::text::{self, words_of};
-use crate::{Book, Chapter, Entry, EpubError, MOST_CHAPTERS, Parts, damaged};
+use crate::{Book, Chapter, Entry, EpubError, MOST_CHAPTERS, MOST_LINES, Parts, damaged};
 
 const DC: &str = "http://purl.org/dc/elements/1.1/";
 const OPF: &str = "http://www.idpf.org/2007/opf";
@@ -223,6 +223,9 @@ fn from_nav(xhtml: &str, folder: &str) -> Vec<Line> {
         let Some(link) = li.children().find(|n| is(n, "a") || is(n, "span")) else { continue };
         let Some(href) = link.attribute("href") else { continue };
         lines.extend(line(depth, words_of(link), folder, href));
+        if lines.len() == MOST_LINES {
+            break;
+        }
     }
     lines
 }
@@ -245,6 +248,9 @@ fn from_ncx(xml: &str, folder: &str) -> Vec<Line> {
         let label = point.children().find(|n| is(n, "navLabel")).map(words_of).unwrap_or_default();
         let Some(src) = point.children().find(|n| is(n, "content")).and_then(|n| n.attribute("src")) else { continue };
         lines.extend(line(depth, label, folder, src));
+        if lines.len() == MOST_LINES {
+            break;
+        }
     }
     lines
 }
