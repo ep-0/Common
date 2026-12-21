@@ -64,6 +64,11 @@ pub struct Book {
     pub chapters: Vec<Chapter>,
     /// The contents, in the order of the book.
     pub contents: Vec<Entry>,
+    /// The line of the contents each line is in, as the book's own list has them one inside another. Empty in a book
+    /// made otherwise: its lines are in the one before them that is less deep.
+    pub(crate) parents: Vec<Option<usize>>,
+    /// The contents as a tree, with its works: found once, when the book is read.
+    pub(crate) outline: Outline,
 }
 
 /// A part of the book in a file of its own: mostly a chapter, sometimes several, sometimes a part of one.
@@ -201,17 +206,24 @@ impl Book {
     /// book gives no name at all is given the number of its file.
     #[must_use]
     pub fn place_name(&self, chapter: usize, block: usize) -> String {
-        let outline = self.outline();
-        let under = self.contents.iter().enumerate().filter(|(_, e)| (e.chapter, e.block) <= (chapter, block));
-        let under = under.max_by_key(|(ix, e)| (e.chapter, e.block, *ix)).map(|(ix, _)| ix);
+        let made;
+        let outline = if self.outline.parent.len() == self.contents.len() {
+            &self.outline
+        } else {
+            made = self.outline_of();
+            &made
+        };
+        // The last line at or before the place: the lines are in the order of the book.
+        let under = self.contents.partition_point(|e| (e.chapter, e.block) <= (chapter, block)).checked_sub(1);
         let work = under.and_then(|ix| outline.work_of(ix));
         // "The Republic" is cited as "Republic", as footnotes do.
         let work_name = work.and_then(|w| shortened(&self.contents[w].name)).map(|name| match name.strip_prefix("The ") {
             Some(rest) if !rest.is_empty() => rest.to_owned(),
             _ => name,
         });
-        // Headings before the beginning of the work are of another work.
-        let from = work.map(|w| &self.contents[w]).filter(|e| e.chapter == chapter).map_or(0, |e| e.block);
+        // Headings before the beginning of the work are of another work. It begins where the first line in it goes,
+        // which can be before its own line goes ("Introduction and Analysis" before "The Republic").
+        let from = work.map(|w| outline.begins[w]).filter(|(c, _)| *c == chapter).map_or(0, |(_, b)| b.min(block));
         let local = match under {
             Some(ix) if Some(ix) == work => None,
             _ => under
@@ -297,58 +309,75 @@ impl Book {
         blocks.rev().find(|b| matches!(b.kind, Kind::Heading(_))).and_then(|b| shortened(&b.text()))
     }
 
-    /// The contents as a tree, with its works. From the top down, the first level with several lines that are not the
-    /// book's own title, front or back matter ("Contents", "Imprint", "Preface"), or numbered parts holds the works. A
-    /// line alone at its level, the title, an appendix, a volume and a part are looked into for them: so the dialogues
-    /// are found under "Dialogues" and under "Appendix I", and the works of a book of "Complete Works" under that line.
-    /// A book of one work has none.
-    fn outline(&self) -> Outline {
+    /// The contents as a tree, with its works. From the top down, a line that is not the book's own title, front or back
+    /// matter ("Contents", "Imprint", "Preface") or a numbered part, and that has lines in it, is a work; unless works
+    /// with parts of their own are in it, two or more, as in "Complete Works", "Middle Dialogues" or "Old Testament":
+    /// then it is looked into for them, as are the title, an appendix, a volume and a part. A line of the same name in
+    /// a work ("Laws" in "Laws") and an introduction are of the work, not works of their own. A work without lines in it
+    /// is named by its own line. A book with fewer than two works, an introduction aside, has none: a book of one work
+    /// never names it, whatever its title.
+    pub(crate) fn outline_of(&self) -> Outline {
         let count = self.contents.len();
-        let (mut parent, mut children, mut top) = (vec![None; count], vec![Vec::new(); count], Vec::new());
-        // The lines that later lines can be in: each deeper than the one before.
-        let mut open: Vec<usize> = Vec::new();
-        for (ix, e) in self.contents.iter().enumerate() {
-            while open.last().is_some_and(|o| self.contents[*o].depth >= e.depth) {
-                open.pop();
+        let mut parent = vec![None; count];
+        if self.parents.len() == count {
+            parent.clone_from(&self.parents);
+        } else {
+            // The lines that later lines can be in: each deeper than the one before.
+            let mut open: Vec<usize> = Vec::new();
+            for (ix, e) in self.contents.iter().enumerate() {
+                while open.last().is_some_and(|o| self.contents[*o].depth >= e.depth) {
+                    open.pop();
+                }
+                parent[ix] = open.last().copied();
+                open.push(ix);
             }
-            parent[ix] = open.last().copied();
-            match parent[ix] {
-                Some(p) => children[p].push(ix),
-                None => top.push(ix),
-            }
-            open.push(ix);
         }
+        let (mut children, mut top) = (vec![Vec::new(); count], Vec::new());
+        for (ix, p) in parent.iter().enumerate() {
+            match p {
+                Some(p) if *p < count && *p != ix => children[*p].push(ix),
+                _ => top.push(ix),
+            }
+        }
+        let role: Vec<Role> = (0..count).map(|ix| self.role(ix)).collect();
+        let names: Vec<String> = self.contents.iter().map(|e| bare(&e.name)).collect();
+        let introduction = |ix: usize| names[ix].starts_with("introduction");
+        let of_its_work = |line: usize, inner: usize| names[inner] == names[line] || introduction(inner);
+        let holds_works = |ix: usize| {
+            let works = children[ix].iter().filter(|c| role[**c] == Role::Work && !children[**c].is_empty() && !of_its_work(ix, **c));
+            works.count() > 1
+        };
         let mut work = vec![false; count];
+        let mut works = 0;
         let mut levels = vec![top];
+        // Each line is looked at once at most: a tree has no line in two others.
         while let Some(level) = levels.pop() {
-            let mut works = Vec::new();
             for ix in level {
-                match self.role(ix) {
-                    Role::Work => works.push(ix),
-                    Role::Around => levels.push(std::mem::take(&mut children[ix])),
+                match role[ix] {
                     Role::Other => {}
+                    Role::Around => levels.push(children[ix].clone()),
+                    Role::Work if holds_works(ix) => levels.push(children[ix].clone()),
+                    Role::Work => {
+                        work[ix] = !children[ix].is_empty();
+                        works += usize::from(work[ix] || !introduction(ix));
+                    }
                 }
-            }
-            // A line that is alone is around the works, if there are any; and so is one with lines in it beside lines
-            // without, when those in it are works with parts of their own, as "Complete Works" beside "Introduction".
-            // Only a work with lines in it is named before them: one without is named by its own line.
-            let holding: Vec<usize> = works.iter().copied().filter(|ix| !children[*ix].is_empty()).collect();
-            let works_in = |ix: usize| children[ix].iter().filter(|c| !children[**c].is_empty() && self.role(**c) == Role::Work).count();
-            let around = match (works.as_slice(), holding.as_slice()) {
-                ([one], _) => Some(*one),
-                (_, [one]) if works_in(*one) > 1 => Some(*one),
-                _ => None,
-            };
-            if works.len() > 1 {
-                for ix in works.iter().filter(|ix| Some(**ix) != around && !children[**ix].is_empty()) {
-                    work[*ix] = true;
-                }
-            }
-            if let Some(ix) = around {
-                levels.push(std::mem::take(&mut children[ix]));
             }
         }
-        Outline { parent, work }
+        if works < 2 {
+            work.fill(false);
+        }
+        // Where each line's part of the book begins: where it goes, or where a line in it goes, if that is before.
+        let mut begins: Vec<(usize, usize)> = self.contents.iter().map(|e| (e.chapter, e.block)).collect();
+        for ix in 0..count {
+            let (mut up, mut steps) = (parent[ix], 0);
+            while let Some(p) = up.filter(|p| *p < count && steps < count) {
+                begins[p] = begins[p].min(begins[ix]);
+                up = parent[p];
+                steps += 1;
+            }
+        }
+        Outline { parent, work, begins }
     }
 
     /// What a line of the contents is, when the works of the book are looked for.
@@ -373,28 +402,35 @@ impl Book {
         const MORE: [&str; 12] = [":", ",", ";", ".", " (", " by ", " of ", " or ", " -", " \u{2013}", " \u{2014}", "\u{2014}"];
         let Some(title) = self.title.as_deref().map(bare) else { return false };
         let line = bare(name);
-        let begins = |long: &str, short: &str| {
-            !short.is_empty() && long.strip_prefix(short).is_some_and(|rest| rest.is_empty() || MORE.iter().any(|m| rest.starts_with(m)))
+        let begins = |long: &str, short: &str, more: &[&str]| {
+            !short.is_empty() && long.strip_prefix(short).is_some_and(|rest| rest.is_empty() || more.iter().any(|m| rest.starts_with(m)))
         };
-        begins(&title, &line) || begins(&line, &title)
+        // A title that goes on after a comma or a semicolon names more than the line: "Gorgias, Menexenus, Protagoras"
+        // is not the work "Gorgias".
+        let fewer: Vec<&str> = MORE.iter().copied().filter(|m| ![",", ";"].contains(m)).collect();
+        begins(&title, &line, &fewer) || begins(&line, &title, &MORE)
     }
 }
 
-/// The contents as a tree: the line each line is in, and which lines are works of a book of several.
-struct Outline {
+/// The contents as a tree: the line each line is in, which lines are works of a book of several, and where each line's
+/// part of the book begins.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Outline {
     parent: Vec<Option<usize>>,
     work: Vec<bool>,
+    begins: Vec<(usize, usize)>,
 }
 
 impl Outline {
     /// The work a line is in, or is.
     fn work_of(&self, ix: usize) -> Option<usize> {
-        let mut at = Some(ix);
-        while let Some(line) = at {
+        let (mut at, mut steps) = (Some(ix), 0);
+        while let Some(line) = at.filter(|l| *l < self.work.len() && steps <= self.work.len()) {
             if self.work[line] {
                 return Some(line);
             }
             at = self.parent[line];
+            steps += 1;
         }
         None
     }
@@ -701,6 +737,76 @@ mod tests {
         assert_eq!(complete.place_name(1, 0), "Republic, Introduction and Analysis");
         assert_eq!(complete.place_name(2, 0), "Republic, bk. VII");
         assert_eq!(complete.place_name(3, 0), "Laws, bk. VII");
+    }
+
+    #[test]
+    fn works_are_found_in_groups_and_a_book_of_one_never_names_it() {
+        let book = |title: &str, contents: Vec<Entry>| Book {
+            title: Some(title.to_owned()),
+            chapters: (0..8).map(|_| chapter(vec![block(Kind::Paragraph, "a")])).collect(),
+            contents,
+            ..Book::default()
+        };
+        // Works in groups of works.
+        let grouped = book(
+            "Plato",
+            vec![
+                entry(0, "Early Dialogues", 0),
+                entry(1, "Euthyphro", 0),
+                entry(2, "Introduction", 0),
+                entry(2, "Euthyphro", 1),
+                entry(1, "Apology", 2),
+                entry(2, "Introduction", 2),
+                entry(0, "Middle Dialogues", 3),
+                entry(1, "The Republic", 3),
+                entry(2, "Introduction", 3),
+                entry(2, "Book VII", 4),
+                entry(1, "Phaedrus", 5),
+                entry(2, "Introduction", 5),
+            ],
+        );
+        assert_eq!(grouped.place_name(0, 0), "Euthyphro, Introduction");
+        assert_eq!(grouped.place_name(1, 0), "Euthyphro");
+        assert_eq!(grouped.place_name(3, 0), "Republic, Introduction");
+        assert_eq!(grouped.place_name(4, 0), "Republic, bk. VII");
+        assert_eq!(grouped.place_name(5, 0), "Phaedrus, Introduction");
+        // Works beside an introduction to them all, and a work alone in an appendix.
+        let beside = book(
+            "Plato",
+            vec![
+                entry(0, "Introduction", 0),
+                entry(1, "The Author", 0),
+                entry(0, "Complete Works", 1),
+                entry(1, "The Republic", 1),
+                entry(2, "Book VII", 1),
+                entry(1, "Laws", 2),
+                entry(2, "Book VII", 2),
+                entry(0, "Appendix II", 3),
+                entry(1, "Eryxias", 3),
+                entry(2, "Introduction", 3),
+                entry(2, "Eryxias", 4),
+            ],
+        );
+        assert_eq!(beside.place_name(1, 0), "Republic, bk. VII");
+        assert_eq!(beside.place_name(2, 0), "Laws, bk. VII");
+        assert_eq!(beside.place_name(3, 0), "Eryxias, Introduction");
+        assert_eq!(beside.place_name(4, 0), "Eryxias");
+        // A book of one work, whatever its title says; and a title that names several works.
+        let odyssey = book("Homer's Odyssey", vec![entry(0, "Introduction", 0), entry(0, "The Odyssey", 1), entry(1, "Book IX", 2)]);
+        assert_eq!(odyssey.place_name(2, 0), "bk. IX");
+        let three = book(
+            "Gorgias, Menexenus, Protagoras",
+            vec![
+                entry(0, "Gorgias", 0),
+                entry(1, "Introduction", 0),
+                entry(0, "Menexenus", 1),
+                entry(1, "Introduction", 1),
+                entry(0, "Protagoras", 2),
+                entry(1, "Introduction", 2),
+            ],
+        );
+        assert_eq!(three.place_name(0, 0), "Gorgias, Introduction");
+        assert_eq!(three.place_name(2, 0), "Protagoras, Introduction");
     }
 
     #[test]

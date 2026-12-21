@@ -6,7 +6,7 @@ use std::io::{Read, Seek};
 
 use roxmltree::Node;
 
-use crate::text::{self, words_of};
+use crate::text::{self, title_of, words_of};
 use crate::{Book, Chapter, Entry, EpubError, MOST_CHAPTERS, MOST_LINES, Parts, damaged};
 
 const DC: &str = "http://purl.org/dc/elements/1.1/";
@@ -40,13 +40,13 @@ pub(crate) fn read<R: Read + Seek>(parts: &mut Parts<R>) -> Result<Book, EpubErr
         let named = |n: &Node<'_, '_>| n.is_element() && n.tag_name().name() == name && n.tag_name().namespace() == Some(DC);
         metadata.map(|m| m.descendants().filter(named).collect::<Vec<_>>()).unwrap_or_default()
     };
-    let title = dc("title").into_iter().map(words_of).find(|t| !t.is_empty());
+    let title = dc("title").into_iter().map(title_of).find(|t| !t.is_empty());
     let creators = dc("creator");
     // In older books the authors are marked as such; translators and editors are creators too there.
     let marked: Vec<_> = creators.iter().filter(|n| n.attribute((OPF, "role")) == Some("aut")).collect();
     let authors: Vec<String> = match marked.is_empty() {
-        true => creators.iter().map(|n| words_of(*n)).filter(|a| !a.is_empty()).collect(),
-        false => marked.into_iter().map(|n| words_of(*n)).filter(|a| !a.is_empty()).collect(),
+        true => creators.iter().map(|n| title_of(*n)).filter(|a| !a.is_empty()).collect(),
+        false => marked.into_iter().map(|n| title_of(*n)).filter(|a| !a.is_empty()).collect(),
     };
     let author = match authors.as_slice() {
         [] => None,
@@ -109,7 +109,7 @@ pub(crate) fn read<R: Read + Seek>(parts: &mut Parts<R>) -> Result<Book, EpubErr
     {
         lines = parts.text(&ncx.path)?.map(|t| from_ncx(&t, &folder_of(&ncx.path))).unwrap_or_default();
     }
-    let contents = placed(lines, &chapters);
+    let (contents, parents) = placed(lines, &chapters);
     // The first line of the contents that goes to each chapter, found in one pass.
     let mut named: Vec<Option<&str>> = vec![None; chapters.len()];
     for e in &contents {
@@ -119,7 +119,9 @@ pub(crate) fn read<R: Read + Seek>(parts: &mut Parts<R>) -> Result<Book, EpubErr
         let heading = || chapter.blocks.iter().find(|b| matches!(b.kind, crate::Kind::Heading(_))).map(crate::Block::text);
         chapter.name = named.map(str::to_owned).or_else(heading);
     }
-    Ok(Book { title, author, chapters, contents })
+    let mut book = Book { title, author, chapters, contents, parents, ..Book::default() };
+    book.outline = book.outline_of();
+    Ok(book)
 }
 
 /// Files whose words are locked (DRM), as `META-INF/encryption.xml` names them.
@@ -255,25 +257,68 @@ fn from_ncx(xml: &str, folder: &str) -> Vec<Line> {
     lines
 }
 
-/// The lines of the contents that go to a chapter, with the block they go to.
-fn placed(lines: Vec<Line>, chapters: &[Chapter]) -> Vec<Entry> {
+/// The lines of the contents that go to a chapter, with the block they go to, in the order of the book; and the line
+/// each is in, as the book's own list has them one inside another. A line that goes to no chapter (a page of only a
+/// picture) goes where the first line in it goes, else it is left out; the lines in a line left out are in the line
+/// around it. So a line that comes before the line it is in, in the order of the book, is still in it.
+fn placed(lines: Vec<Line>, chapters: &[Chapter]) -> (Vec<Entry>, Vec<Option<usize>>) {
     // The chapters by their files, found once rather than for every line.
     let mut files: HashMap<String, usize> = HashMap::new();
     for (ix, c) in chapters.iter().enumerate() {
         files.entry(c.path.to_ascii_lowercase()).or_insert(ix);
     }
-    let mut entries: Vec<Entry> = lines
-        .into_iter()
-        .filter_map(|(depth, name, path, fragment)| {
+    let mut at: Vec<Option<(usize, usize)>> = lines
+        .iter()
+        .map(|(_, _, path, fragment)| {
             let chapter = *files.get(&path.to_ascii_lowercase())?;
-            let block = fragment.and_then(|f| chapters[chapter].anchors.get(&f).copied()).unwrap_or(0);
-            let block = block.min(chapters[chapter].blocks.len().saturating_sub(1));
-            Some(Entry { depth, name, chapter, block })
+            let block = fragment.as_ref().and_then(|f| chapters[chapter].anchors.get(f).copied()).unwrap_or(0);
+            Some((chapter, block.min(chapters[chapter].blocks.len().saturating_sub(1))))
         })
         .collect();
+    // The line each is in, and where the lines in it end, by their depths.
+    let count = lines.len();
+    let (mut parent, mut end, mut open) = (vec![None; count], vec![count; count], Vec::<usize>::new());
+    for (ix, (depth, ..)) in lines.iter().enumerate() {
+        while let Some(o) = open.pop_if(|o| lines[*o].0 >= *depth) {
+            end[o] = ix;
+        }
+        parent[ix] = open.last().copied();
+        open.push(ix);
+    }
+    // From the last line back, so that the lines in a line have their places first; each line in it is looked at once.
+    for ix in (0..count).rev() {
+        let mut inner = ix + 1;
+        while at[ix].is_none() && inner < end[ix] {
+            at[ix] = at[inner];
+            inner = end[inner];
+        }
+    }
+    let kept = |ix: &usize| at[*ix].is_some();
+    let mut order: Vec<usize> = (0..count).filter(kept).collect();
     // In the order of the book, which is mostly the order they came in already.
-    entries.sort_by_key(|e| (e.chapter, e.block));
-    entries
+    order.sort_by_key(|ix| (at[*ix], *ix));
+    let mut new = vec![usize::MAX; count];
+    for (to, from) in order.iter().enumerate() {
+        new[*from] = to;
+    }
+    let around = |ix: usize| {
+        let mut up = parent[ix];
+        while let Some(p) = up.filter(|p| !kept(p)) {
+            up = parent[p];
+        }
+        up.map(|p| new[p])
+    };
+    let parents = order.iter().map(|ix| around(*ix)).collect();
+    let mut lines: Vec<Option<Line>> = lines.into_iter().map(Some).collect();
+    let entries = order
+        .iter()
+        .map(|ix| {
+            let (depth, name, ..) = lines[*ix].take().expect("each line once");
+            let (chapter, block) = at[*ix].expect("a kept line has its place");
+            Entry { depth, name, chapter, block }
+        })
+        .collect();
+    (entries, parents)
 }
 
 #[cfg(test)]
@@ -287,5 +332,58 @@ mod tests {
         assert_eq!(resolved("", "/a/./b.html"), "a/b.html");
         assert_eq!(resolved("a/", "../../../x"), "x");
         assert_eq!(folder_of("content.opf"), "");
+    }
+
+    #[test]
+    fn lines_are_in_the_lines_the_contents_put_them_in() {
+        let paragraphs = vec![crate::Block { kind: crate::Kind::Paragraph, spans: Vec::new() }; 6];
+        let chapter = |path: &str, anchors: &[(&str, usize)]| Chapter {
+            path: path.to_owned(),
+            anchors: anchors.iter().map(|(a, b)| ((*a).to_owned(), *b)).collect(),
+            blocks: paragraphs.clone(),
+            ..Chapter::default()
+        };
+        // The Republic's line goes to its words, after its introduction; the Laws' line goes to a page of only a
+        // picture, which is not a chapter.
+        let chapters = vec![
+            chapter("euthyphro.xhtml", &[]),
+            chapter("republic.xhtml", &[("intro", 1), ("text", 3), ("book-7", 5)]),
+            chapter("laws.xhtml", &[]),
+        ];
+        let line = |depth: u8, name: &str, path: &str, fragment: Option<&str>| {
+            (depth, name.to_owned(), path.to_owned(), fragment.map(str::to_owned))
+        };
+        let lines = vec![
+            line(0, "Euthyphro", "euthyphro.xhtml", None),
+            line(1, "Introduction", "euthyphro.xhtml", None),
+            line(0, "The Republic", "republic.xhtml", Some("text")),
+            line(1, "Introduction and Analysis", "republic.xhtml", Some("intro")),
+            line(1, "Book VII", "republic.xhtml", Some("book-7")),
+            line(0, "Laws", "laws-opener.xhtml", None),
+            line(1, "Book VII", "laws.xhtml", None),
+            line(0, "Nowhere", "missing.xhtml", None),
+        ];
+        let (entries, parents) = placed(lines, &chapters);
+        let named: Vec<(&str, usize, usize, Option<&str>)> =
+            entries.iter().zip(&parents).map(|(e, p)| (e.name.as_str(), e.chapter, e.block, p.map(|p| entries[p].name.as_str()))).collect();
+        assert_eq!(
+            named,
+            [
+                ("Euthyphro", 0, 0, None),
+                ("Introduction", 0, 0, Some("Euthyphro")),
+                ("Introduction and Analysis", 1, 1, Some("The Republic")),
+                ("The Republic", 1, 3, None),
+                ("Book VII", 1, 5, Some("The Republic")),
+                ("Laws", 2, 0, None),
+                ("Book VII", 2, 0, Some("Laws")),
+            ]
+        );
+        // So the introduction is the Republic's, and the Laws are named, though their line went to no chapter.
+        let mut book = Book { title: Some("Plato".to_owned()), chapters, contents: entries, parents, ..Book::default() };
+        book.outline = book.outline_of();
+        assert_eq!(book.place_name(1, 1), "Republic, Introduction and Analysis");
+        assert_eq!(book.place_name(1, 5), "Republic, bk. VII");
+        assert_eq!(book.place_name(2, 0), "Laws, bk. VII");
+        assert_eq!(book.place_name(0, 0), "Euthyphro, Introduction");
     }
 }

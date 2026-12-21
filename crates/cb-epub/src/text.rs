@@ -355,14 +355,23 @@ fn is_space(c: char) -> bool {
 /// put one inside another, as a hostile book could, would each take the words of those inside them: a book of a few
 /// kilobytes could make hundreds of megabytes of names.
 pub(crate) fn words_of(node: Node<'_, '_>) -> String {
+    words_within(node, 200)
+}
+
+/// The same for a title or an author, which can be longer than a line of the contents: up to a thousand bytes.
+pub(crate) fn title_of(node: Node<'_, '_>) -> String {
+    words_within(node, 1_000)
+}
+
+/// The words under an element, as `words_of` takes them, up to so many bytes. Words cut short end at a word, with "…".
+fn words_within(node: Node<'_, '_>, most: usize) -> String {
     const MOST_NODES: usize = 1_000;
-    const MOST_BYTES: usize = 200;
     let a_line = |n: &Node<'_, '_>| n.is_element() && ["ol", "ul", "li", "navPoint"].iter().any(|l| n.tag_name().name().eq_ignore_ascii_case(l));
     let mut all = String::new();
     let (mut next, mut nodes) = (node.first_child(), 0);
     while let Some(at) = next {
         nodes += 1;
-        if nodes > MOST_NODES || all.len() >= MOST_BYTES {
+        if nodes > MOST_NODES || all.len() > most {
             break;
         }
         for c in at.text().filter(|_| at.is_text()).unwrap_or_default().chars() {
@@ -375,7 +384,7 @@ pub(crate) fn words_of(node: Node<'_, '_>) -> String {
                 }
                 c => all.push(c),
             }
-            if all.len() >= MOST_BYTES {
+            if all.len() > most {
                 break;
             }
         }
@@ -391,8 +400,18 @@ pub(crate) fn words_of(node: Node<'_, '_>) -> String {
             }
         });
     }
-    while all.len() > MOST_BYTES {
-        all.pop();
+    // There were more words than room for them.
+    if all.len() > most {
+        let room = most - '\u{2026}'.len_utf8();
+        while all.len() > room {
+            all.pop();
+        }
+        if let Some(space) = all.rfind(' ').filter(|s| *s > room / 2) {
+            all.truncate(space);
+        }
+        let mut cut = all.trim_end().to_owned();
+        cut.push('\u{2026}');
+        return cut;
     }
     all.trim_end().to_owned()
 }
@@ -444,6 +463,12 @@ mod tests {
         let words = words_of(doc.root_element());
         assert!(words.len() <= 200 && words.len() > 190, "{}", words.len());
         assert!(words.starts_with("\u{e9}t\u{e9} \u{e9}t\u{e9}"), "{words}");
+        assert!(words.ends_with("\u{e9}t\u{e9}\u{2026}"), "at the end of a word, and said to be cut: {words}");
+        // A title has more room; a name that fits is not cut.
+        let title = format!("<a>{}</a>", "word ".repeat(150));
+        let doc = crate::xml(&title).expect("it is read");
+        assert_eq!(title_of(doc.root_element()), "word ".repeat(150).trim_end());
+        assert_eq!(words_of(doc.root_element()).chars().last(), Some('\u{2026}'));
         // Lines of the contents inside a line are not part of its name, and letters that are not seen are left out.
         let xml = "<li><a href=\"c.xhtml\">Book\u{2060} <i>VII</i>\u{feff} <ol><li><a>Book VIII</a></li></ol></a></li>";
         let doc = crate::xml(xml).expect("it is read");
