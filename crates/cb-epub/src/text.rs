@@ -10,6 +10,10 @@ use crate::{Block, Kind, Span};
 
 /// Elements deeper than this are left out: a hostile book could nest them until the stack runs out.
 const DEEPEST: usize = 200;
+/// Letters that are not seen and would only be in the way in a quotation or a search: the zero-width no-break space
+/// (books have thousands of them, before dashes), the word joiner, the zero-width space and the soft hyphen. A space
+/// that does not break is kept.
+const UNSEEN: [char; 4] = ['\u{feff}', '\u{2060}', '\u{200b}', '\u{ad}'];
 const OPS: &str = "http://www.idpf.org/2007/ops";
 
 /// The bytes of a part as text: UTF-8 mostly, UTF-16 sometimes.
@@ -278,8 +282,16 @@ impl Walker {
         }
     }
 
-    /// Words, with their spaces made single.
+    /// Words, with their spaces made single and the letters that are not seen left out.
     fn add(&mut self, text: &str) {
+        // Each is looked for by itself, as that is quicker than looking at every letter; none is in plain ASCII.
+        let mut seen = Cow::Borrowed(text);
+        for unseen in UNSEEN {
+            if !seen.is_ascii() && seen.contains(unseen) {
+                seen = Cow::Owned(seen.replace(unseen, ""));
+            }
+        }
+        let text = seen.as_ref();
         let italic = self.italic > 0;
         let mut words = String::with_capacity(text.len());
         let mut space = text.starts_with(is_space) && self.spans.last().is_some_and(|s| !s.text.ends_with(' '));
@@ -338,22 +350,51 @@ fn is_space(c: char) -> bool {
 }
 
 /// All the words under an element, with single spaces: a title, an author, a line of the contents. Those are short, so
-/// no more than the first thousand nodes and letters under it are taken; else lines put one inside another, as a
-/// hostile book could, would each take all the words of those inside them, and the work would grow as its square.
+/// no more than the first thousand nodes under it and two hundred bytes of words are taken, and the lines of the
+/// contents in it (lists, list items, the points of `toc.ncx`) are left out, as they are lines of their own. Else lines
+/// put one inside another, as a hostile book could, would each take the words of those inside them: a book of a few
+/// kilobytes could make hundreds of megabytes of names.
 pub(crate) fn words_of(node: Node<'_, '_>) -> String {
-    const MOST: usize = 1_000;
+    const MOST_NODES: usize = 1_000;
+    const MOST_BYTES: usize = 200;
+    let a_line = |n: &Node<'_, '_>| n.is_element() && ["ol", "ul", "li", "navPoint"].iter().any(|l| n.tag_name().name().eq_ignore_ascii_case(l));
     let mut all = String::new();
-    for text in node.descendants().take(MOST).filter(Node::is_text).filter_map(|n| n.text()) {
-        let mut room = MOST.saturating_sub(all.len()).min(text.len());
-        while !text.is_char_boundary(room) {
-            room -= 1;
-        }
-        all.push_str(&text[..room]);
-        if all.len() >= MOST {
+    let (mut next, mut nodes) = (node.first_child(), 0);
+    while let Some(at) = next {
+        nodes += 1;
+        if nodes > MOST_NODES || all.len() >= MOST_BYTES {
             break;
         }
+        for c in at.text().filter(|_| at.is_text()).unwrap_or_default().chars() {
+            match c {
+                c if UNSEEN.contains(&c) => {}
+                c if is_space(c) => {
+                    if !all.is_empty() && !all.ends_with(' ') {
+                        all.push(' ');
+                    }
+                }
+                c => all.push(c),
+            }
+            if all.len() >= MOST_BYTES {
+                break;
+            }
+        }
+        // The next node in the order of the text: the first inside this one, unless it is a line; else the next
+        // after it, or after the nearest element around it, within the element.
+        next = at.first_child().filter(|_| !a_line(&at)).or_else(|| {
+            let mut from = at;
+            loop {
+                if let Some(after) = from.next_sibling() {
+                    return Some(after);
+                }
+                from = from.parent().filter(|p| p.id() != node.id())?;
+            }
+        });
     }
-    all.split(is_space).filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" ")
+    while all.len() > MOST_BYTES {
+        all.pop();
+    }
+    all.trim_end().to_owned()
 }
 
 #[cfg(test)]
@@ -396,7 +437,30 @@ mod tests {
         let doc = crate::xml(&xml).expect("it is read");
         let words = words_of(doc.root_element());
         assert!(words.starts_with("Line 0 Line 1 Line 2 "), "{words}");
-        assert!(words.len() <= 1_000, "{}", words.len());
+        assert!(words.len() <= 200, "{}", words.len());
+        // A name of many words is cut short, between letters.
+        let xml = format!("<a>  {}</a>", "\u{e9}t\u{e9} ".repeat(5_000));
+        let doc = crate::xml(&xml).expect("it is read");
+        let words = words_of(doc.root_element());
+        assert!(words.len() <= 200 && words.len() > 190, "{}", words.len());
+        assert!(words.starts_with("\u{e9}t\u{e9} \u{e9}t\u{e9}"), "{words}");
+        // Lines of the contents inside a line are not part of its name, and letters that are not seen are left out.
+        let xml = "<li><a href=\"c.xhtml\">Book\u{2060} <i>VII</i>\u{feff} <ol><li><a>Book VIII</a></li></ol></a></li>";
+        let doc = crate::xml(xml).expect("it is read");
+        let link = doc.root_element().first_child().expect("the link");
+        assert_eq!(words_of(link), "Book VII");
+        let ncx = "<navLabel><text>Book VII</text><navPoint><navLabel><text>Book VIII</text></navLabel></navPoint> </navLabel>";
+        let doc = crate::xml(ncx).expect("it is read");
+        assert_eq!(words_of(doc.root_element()), "Book VII");
+    }
+
+    #[test]
+    fn letters_that_are_not_seen_are_left_out() {
+        let xhtml = "<html><body><p>enlightened or unenlightened:\u{feff}\u{2014}Behold! un\u{ad}der\u{200b}ground \u{2060}den\u{a0}here</p>\
+            <p>\u{feff}</p><p>a <i>\u{feff}</i> b</p></body></html>";
+        let (blocks, _) = chapter(xhtml).expect("it is read");
+        let texts: Vec<String> = blocks.iter().map(Block::text).collect();
+        assert_eq!(texts, ["enlightened or unenlightened:\u{2014}Behold! underground den\u{a0}here", "a b"]);
     }
 
     #[test]
