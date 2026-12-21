@@ -19,6 +19,7 @@ mod recovery;
 mod review_fixes;
 mod schema;
 mod sorting;
+mod stopped;
 mod supervision;
 
 use cb_types::{Capture, EntryId, EntryKind, EntryOrigin, EntrySummary};

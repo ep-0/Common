@@ -27,9 +27,15 @@ impl About {
             .get::<Stream<'_>>("Metadata")
             .and_then(|s| s.decoded().ok().map(|b| String::from_utf8_lossy(&b).into_owned()))
             .unwrap_or_default();
-        let title = said.title.as_deref().and_then(|b| title(&words(b))).or_else(|| title(&xmp_value(&xmp, "dc:title")));
-        let author =
-            said.author.as_deref().and_then(|b| author(&words(b))).or_else(|| author(&xmp_value(&xmp, "dc:creator")));
+        // The title as the file gives it: its catalogue description may say who translated or edited the book.
+        let titles = [said.title.as_deref().map(words).unwrap_or_default(), xmp_value(&xmp, "dc:title")];
+        let told = titles.into_iter().find(|t| title(t).is_some()).unwrap_or_default();
+        let title = title(&told);
+        let author = said
+            .author
+            .as_deref()
+            .and_then(|b| author(&words(b), &told))
+            .or_else(|| author(&xmp_value(&xmp, "dc:creator"), &told));
         About { labels: labels(&catalog, sizes.len()), contents: contents(pdf, &catalog), sizes, title, author }
     }
 }
@@ -103,14 +109,152 @@ fn title(said: &str) -> Option<String> {
         || ENDS.iter().any(|end| low.ends_with(end))
         || (!said.contains(' ') && (said.contains('_') || said.contains('\\') || digits > 4));
     let empty = letters == 0 && !(1..=4).contains(&digits);
-    (!empty && !a_file && !placeholders.contains(&low.as_str())).then(|| said.to_owned())
+    (!empty && !a_file && !placeholders.contains(&low.as_str())).then(|| catalogued_title(said))
 }
 
-fn author(said: &str) -> Option<String> {
+/// A library catalogue's title, as scanned books carry it ("Aristotle on his predecessors; being the first book of
+/// his Metaphysics. Translated from ..."), up to where its long description begins: the first ' : ', or a ';' where
+/// what follows says what was done to the book, or who wrote it ("; by Karl Marx and Frederick Engels"). Another ';'
+/// goes on with another work ("Fear and Trembling; Repetition"), and stays.
+fn catalogued_title(said: &str) -> String {
+    let describes = |part: &str| catalogue_matter(part) || part.trim_start().to_lowercase().starts_with("by ");
+    let described = said.match_indices(';').map(|(i, _)| i).find(|i| describes(said[i + 1..].split(';').next().unwrap_or("")));
+    let end = [described, said.find(" : ")].into_iter().flatten().min().unwrap_or(said.len());
+    let short = said[..end].trim().trim_end_matches([',', '.', ':']).trim();
+    (if short.is_empty() { said.trim() } else { short }).to_owned()
+}
+
+/// Whether a part of a catalogue's title or of its names says what was done to the book, or by whom, rather than naming
+/// a work or an author (as `done_at`).
+fn catalogue_matter(part: &str) -> bool {
+    done_at(part).is_some()
+}
+
+/// Where a part of a catalogue's title or of its names first says what was done to the book, or by whom ("Translated
+/// from the text ...", "done into English prose by ...", "with an introduction by ...", "Jowett, Benjamin, 1817-1893,
+/// tr."): the place in it of the word that begins to say so. Introductions, notes and versions count only with "by" or
+/// "with": "The Double; Notes from Underground" names two works. "Done" and "rendered" count only before "into".
+/// "Ed." with a capital may be a name, and is not taken for "edited".
+fn done_at(part: &str) -> Option<usize> {
+    const DONE: &[&str] = &[
+        "translated", "translator", "translators", "translation", "translations", "edited", "editor", "editors", "illustrated",
+        "illustrator", "illustrators", "illustrations", "compiled", "compiler", "compilers", "annotated", "annotations",
+        "englished", "revised", "abridged",
+    ];
+    const SHORT: &[&str] = &["tr.", "trans.", "ed.", "eds.", "comp.", "ill.", "illus.", "introd."];
+    const ADDED: &[&str] =
+        &["introduction", "introductions", "notes", "commentary", "commentaries", "preface", "foreword", "version"];
+    let words = catalogue_words(part);
+    let low: Vec<String> = words.iter().map(|(_, w)| w.trim_end_matches('.').to_lowercase()).collect();
+    let by = low.iter().any(|w| w == "by" || w == "with");
+    let says = |i: usize| {
+        let (word, low_word) = (words[i].1, low[i].as_str());
+        let next = low.get(i + 1).map(String::as_str);
+        (word != "Ed." && SHORT.contains(&word.to_lowercase().as_str()))
+            || DONE.contains(&low_word)
+            || (matches!(low_word, "done" | "rendered") && next == Some("into"))
+            || (by && ADDED.contains(&low_word))
+    };
+    (0..words.len()).find(|i| says(*i)).map(|i| words[i].0)
+}
+
+/// The words of a catalogue's text, each with its place in it: commas, brackets, colons and ';' part words too.
+fn catalogue_words(text: &str) -> Vec<(usize, &str)> {
+    let apart = |c: char| c.is_whitespace() || matches!(c, ',' | '(' | ')' | '[' | ']' | ':' | ';');
+    let mut words = Vec::new();
+    let mut begun: Option<usize> = None;
+    // A space after the last character ends the last word.
+    for (i, c) in text.char_indices().chain([(text.len(), ' ')]) {
+        match (begun, apart(c)) {
+            (Some(from), true) => {
+                words.push((from, &text[from..i]));
+                begun = None;
+            }
+            (None, false) => begun = Some(i),
+            _ => {}
+        }
+    }
+    words
+}
+
+/// The author, from what the file says, beside the title as it gives it (which may say who translated the book).
+fn author(said: &str, title: &str) -> Option<String> {
     const NOBODY: [&str; 9] =
         ["unknown", "anonymous", "(anonymous)", "administrator", "admin", "user", "owner", "author", "none"];
+    let said = catalogued_author(said, title);
     let known = said.chars().any(char::is_alphabetic) && !NOBODY.contains(&said.to_lowercase().as_str());
-    known.then(|| said.to_owned())
+    known.then_some(said)
+}
+
+/// The names in a library catalogue's form ("Marx, Karl, 1818-1883; Engels, Friedrich, 1820-1895"), each without the
+/// fuller name in brackets or the years of a life. A catalogue lists translators and editors with the authors, so a
+/// name given with what the person did ("Jowett, Benjamin, 1817-1893, tr.") is left out, and so is a later name that
+/// the title's own description gives after what was done ("Aristotle; Taylor, A. E." where the title ends "with
+/// introduction and notes by A.E. Taylor"), unless the title names it before, as an author's ("by Karl Marx and
+/// Frederick Engels. Authorized English translation, edited and annotated by Frederick Engels"). When no name would be
+/// left, the first is. One name stays as the catalogue gives it ("Kant, Immanuel"); several are each written as they
+/// are said and joined by "and" ("Karl Marx and Friedrich Engels"): a comma between them would make the footnote take
+/// them for one name ("Marx, Karl and Engels" as surname and given name).
+fn catalogued_author(said: &str, title: &str) -> String {
+    let names: Vec<&str> = said.split(';').map(str::trim).filter(|a| !a.is_empty()).collect();
+    // Where the title's description (after the title itself, from the first ';' or ' : ') first says what was done to
+    // the book. " : " is put as " ; ", of the same length, so the places are the title's.
+    let marked = title.replace(" : ", " ; ");
+    let starts = std::iter::once(0).chain(marked.match_indices(';').map(|(i, _)| i + 1));
+    let done = starts.zip(marked.split(';')).skip(1).find_map(|(from, part)| Some(from + done_at(part)?));
+    let (before, after) = title.split_at(done.unwrap_or(title.len()));
+    let names_in = |text: &str, surname: &str| text.split(|c: char| !c.is_alphabetic()).any(|w| !w.is_empty() && w.to_lowercase() == surname);
+    let done_by = |name: &str| {
+        let surname = surname(name);
+        !surname.is_empty() && names_in(after, surname.as_str()) && !names_in(before, surname.as_str())
+    };
+    let kept = names.iter().enumerate().filter(|(i, n)| !catalogue_matter(n) && (*i == 0 || !done_by(n)));
+    let mut kept: Vec<String> = kept.map(|(_, n)| plain_name(n)).collect();
+    if kept.is_empty() {
+        kept.extend(names.first().map(|n| plain_name(n)));
+    }
+    match kept.as_slice() {
+        [one] => one.clone(),
+        several => several.iter().map(|n| said_name(n)).collect::<Vec<_>>().join(" and "),
+    }
+}
+
+/// A name in a catalogue's form as it is said: "Marx, Karl" is "Karl Marx", and "King, Martin Luther, Jr." is
+/// "Martin Luther King Jr.". A name without a comma is as it is.
+fn said_name(name: &str) -> String {
+    let parts: Vec<&str> = name.split(',').map(str::trim).filter(|p| !p.is_empty()).collect();
+    match parts.as_slice() {
+        [family, given, rest @ ..] => {
+            let mut said = vec![*given, *family];
+            said.extend_from_slice(rest);
+            said.join(" ")
+        }
+        _ => name.to_owned(),
+    }
+}
+
+/// A name without the fuller name in brackets, or the years of a life ("Taylor, A. E. (Alfred Edward), 1869-1945").
+fn plain_name(name: &str) -> String {
+    let mut plain = String::new();
+    let mut depth = 0;
+    for c in name.chars() {
+        match c {
+            '(' | '[' => depth += 1,
+            ')' | ']' => depth = (depth - 1).max(0),
+            c if depth == 0 => plain.push(c),
+            _ => {}
+        }
+    }
+    let parts: Vec<&str> = plain.split(',').map(str::trim).filter(|p| !p.is_empty() && !p.contains(|c: char| c.is_ascii_digit())).collect();
+    let tidy = parts.join(", ");
+    if tidy.is_empty() { name.to_owned() } else { tidy }
+}
+
+/// The surname of a name as a catalogue gives it ("Taylor, A. E.") or as it is said ("A. E. Taylor"), in small letters.
+fn surname(name: &str) -> String {
+    let name = name.split(['(', '[']).next().unwrap_or(name);
+    let family = if name.contains(',') { name.split(',').next().unwrap_or("") } else { name };
+    family.rsplit(|c: char| !c.is_alphabetic()).find(|w| !w.is_empty()).unwrap_or("").to_lowercase()
 }
 
 /// The numbers printed on the pages, from the file's page labels.
@@ -275,6 +419,11 @@ fn contents(pdf: &Pdf, catalog: &Dict<'_>) -> Vec<(u8, String, usize)> {
 mod tests {
     use super::*;
 
+    /// The author, as a file that gives no title names it.
+    fn author(said: &str) -> Option<String> {
+        super::author(said, "")
+    }
+
     #[test]
     fn numbers_are_written_as_books_write_them() {
         assert_eq!([roman(4), roman(14), roman(199)], ["iv", "xiv", "cxcix"]);
@@ -289,6 +438,75 @@ mod tests {
         for good in ["The Republic", "Catch-22", "1984", "Documents of Vatican II", "Über das Erhabene"] {
             assert_eq!(title(good).as_deref(), Some(good));
         }
+    }
+
+    #[test]
+    fn catalogue_titles_and_names_are_tidied() {
+        let long = "Aristotle on his predecessors; being the first book of his Metaphysics. Translated from the text ed. of \
+                    W. Christ with introduction and notes by A.E. Taylor";
+        assert_eq!(title(long).as_deref(), Some("Aristotle on his predecessors"));
+        assert_eq!(title("The prince : a new translation").as_deref(), Some("The prince"));
+        assert_eq!(title("Being and Time").as_deref(), Some("Being and Time"));
+        assert_eq!(title("Ethics: Book One").as_deref(), Some("Ethics: Book One"));
+        // The trial's book: its title's description says Taylor translated it, so he is no author of it.
+        let taylor = "Aristotle; Taylor, A. E. (Alfred Edward), 1869-1945";
+        assert_eq!(super::author(taylor, long).as_deref(), Some("Aristotle"));
+        assert_eq!(author("Taylor, A. E. (Alfred Edward), 1869-1945").as_deref(), Some("Taylor, A. E."));
+        assert_eq!(author("Hannah Arendt").as_deref(), Some("Hannah Arendt"));
+        assert_eq!(author("Kant, Immanuel, 1724-1804").as_deref(), Some("Kant, Immanuel"));
+        assert_eq!(author("Unknown"), None);
+    }
+
+    #[test]
+    fn several_authors_and_several_works_in_a_catalogue_stay() {
+        // Several names are each written as they are said, with no comma between them that would make them one name.
+        assert_eq!(author("Marx, Karl, 1818-1883; Engels, Friedrich, 1820-1895").as_deref(), Some("Karl Marx and Friedrich Engels"));
+        let three = "Adorno, Theodor W., 1903-1969; Horkheimer, Max, 1895-1973; Jephcott, Edmund, translator";
+        assert_eq!(author(three).as_deref(), Some("Theodor W. Adorno and Max Horkheimer"));
+        assert_eq!(author("Plato; Jowett, Benjamin, 1817-1893, tr.").as_deref(), Some("Plato"));
+        assert_eq!(author("Hong, Howard V., ed.; Kierkegaard, Soren, 1813-1855").as_deref(), Some("Kierkegaard, Soren"));
+        // Without a title that says otherwise, a name is not taken out on a guess.
+        assert_eq!(author("Aristotle; Taylor, A. E. (Alfred Edward), 1869-1945").as_deref(), Some("Aristotle and A. E. Taylor"));
+        assert_eq!(author("Hegel; Marx; Engels").as_deref(), Some("Hegel and Marx and Engels"));
+        // A name the title's description gives only as an author's stays.
+        let manifesto = "Manifesto of the Communist Party; by Karl Marx and Frederick Engels";
+        assert_eq!(super::author("Marx, Karl; Engels, Friedrich", manifesto).as_deref(), Some("Karl Marx and Friedrich Engels"));
+        assert_eq!(title(manifesto).as_deref(), Some("Manifesto of the Communist Party"));
+        assert_eq!(title("Fear and Trembling; Repetition").as_deref(), Some("Fear and Trembling; Repetition"));
+        assert_eq!(title("The Double; Notes from Underground").as_deref(), Some("The Double; Notes from Underground"));
+        assert_eq!(title("Hamlet; edited with notes by A. W. Verity").as_deref(), Some("Hamlet"));
+        let two = "Fear and Trembling; Repetition; translated with introduction and notes by Howard V. Hong";
+        assert_eq!(title(two).as_deref(), Some("Fear and Trembling; Repetition"));
+        let hongs = "Kierkegaard, Soren, 1813-1855; Hong, Howard V.; Hong, Edna H.";
+        assert_eq!(super::author(hongs, two).as_deref(), Some("Kierkegaard, Soren"));
+    }
+
+    #[test]
+    fn translators_named_in_the_title_are_no_authors_but_authors_named_there_are() {
+        // Translators the catalogue lists without saying what they did, whom the title names after "done into English".
+        let odyssey = "The Odyssey of Homer; done into English prose by S. H. Butcher and A. Lang";
+        let names = "Homer; Butcher, S. H. (Samuel Henry), 1850-1910; Lang, Andrew, 1844-1912";
+        assert_eq!(title(odyssey).as_deref(), Some("The Odyssey of Homer"));
+        assert_eq!(super::author(names, odyssey).as_deref(), Some("Homer"));
+        for done in ["rendered into English verse by A. Lang", "Englished by A. Lang", "an English version by A. Lang", "annotated by A. Lang"] {
+            let told = format!("The Odyssey of Homer; {done}");
+            assert_eq!(title(&told).as_deref(), Some("The Odyssey of Homer"), "{done}");
+            assert_eq!(super::author("Homer; Lang, Andrew, 1844-1912", &told).as_deref(), Some("Homer"), "{done}");
+        }
+        // One who wrote the book and edited this edition of it: the title names him as an author before it says so.
+        let manifesto = "Manifesto of the Communist Party; by Karl Marx and Frederick Engels. Authorized English translation, \
+                         edited and annotated by Frederick Engels";
+        let names = "Marx, Karl, 1818-1883; Engels, Friedrich, 1820-1895";
+        assert_eq!(super::author(names, manifesto).as_deref(), Some("Karl Marx and Friedrich Engels"));
+        assert_eq!(title(manifesto).as_deref(), Some("Manifesto of the Communist Party"));
+        // A translator the title names is no author; a co-author it does not name stays.
+        let dialectic = "Dialectic of Enlightenment; translated by John Cumming";
+        let names = "Horkheimer, Max, 1895-1973; Adorno, Theodor W., 1903-1969; Cumming, John";
+        assert_eq!(super::author(names, dialectic).as_deref(), Some("Max Horkheimer and Theodor W. Adorno"));
+        // "Done" or "rendered" not before "into" says nothing of what was done to the book.
+        assert_eq!(title("Things Done; Things Rendered").as_deref(), Some("Things Done; Things Rendered"));
+        assert_eq!(said_name("King, Martin Luther, Jr."), "Martin Luther King Jr.");
+        assert_eq!(said_name("Homer"), "Homer");
     }
 
     #[test]

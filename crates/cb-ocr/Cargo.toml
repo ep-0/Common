@@ -1,0 +1,17 @@
+[package]
+name = "cb-ocr"
+description = "The words of a picture of a page, read by Windows itself on this PC"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows = { workspace = true }
+
+[dev-dependencies]
+# A page of the made book, drawn, to be read.
+cb-pdf = { workspace = true }

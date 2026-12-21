@@ -582,6 +582,14 @@ impl CoreApi for FakeCore {
         })
     }
 
+    fn where_stopped(&self, doc: DocId) -> Pending<Option<String>> {
+        self.call(move |st, _| Ok(st.library.where_stopped(doc)))
+    }
+
+    fn set_where_stopped(&self, doc: DocId, note: Option<String>) -> Pending<()> {
+        self.call(move |st, _| st.library.set_where_stopped(doc, note))
+    }
+
     fn record_insertion(&self, doc: DocId, payload: InsertPayload) -> Pending<()> {
         self.call(move |st, fx| st.record_insertion(doc, &payload, fx))
     }
@@ -847,7 +855,10 @@ impl CoreApi for FakeCore {
     }
 
     fn name_book(&self, id: cb_types::BookId, title: Option<String>, author: Option<String>) -> Pending<()> {
-        self.call(move |st, _| st.books.name(id, title, author))
+        self.call(move |st, _| {
+            st.books.name(id, title, author)?;
+            st.book_named(id)
+        })
     }
 
     fn leave_book(&self, id: cb_types::BookId, page: u32, place: f32, zoom: f32) -> Pending<()> {
@@ -868,6 +879,17 @@ impl CoreApi for FakeCore {
 
     fn restore_book_mark(&self, id: cb_types::BookMarkId) -> Pending<()> {
         self.call(move |st, _| st.books.delete_mark(id, false))
+    }
+
+    fn cite_book(&self, id: cb_types::BookId, place: String, before: Vec<String>) -> Pending<String> {
+        self.call(move |st, _| {
+            let book = st.books.one(id).cloned()?;
+            Ok(st.cite_book(&book, &place, &before))
+        })
+    }
+
+    fn cited_book(&self, key: String) -> Pending<Option<cb_types::BookId>> {
+        self.call(move |st, _| Ok(st.readings.get(&key).and_then(cb_types::book_of)))
     }
 
     // ---- lessons ----

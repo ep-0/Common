@@ -227,6 +227,37 @@ impl RichTextView {
         cx.notify();
     }
 
+    /// Shows `doc` in place of the text, for a view that only shows what is written elsewhere and has no history of its
+    /// own. The numbers of notes and premises are counted again, what is found is looked for again, and the view stays
+    /// about where it was: if the paragraph at its top is gone, the one that is now in its place is at the top.
+    pub fn show_document(&mut self, doc: cb_richtext::Document, cx: &mut Context<Self>) {
+        let top = self.shared.borrow().scroll.map(|s| (s.block, self.editor.doc.blocks.iter().position(|b| b.id == s.block)));
+        let old = std::mem::replace(&mut self.editor.doc, doc);
+        // Its version does not change with a document put in whole: what a screen reader is given is made again.
+        self.spoken = None;
+        {
+            let mut sh = self.shared.borrow_mut();
+            sh.numbers.forget();
+            let blocks = &self.editor.doc.blocks;
+            if let (Some(scroll), Some((block, Some(ix)))) = (&mut sh.scroll, top)
+                && !blocks.iter().any(|b| b.id == block)
+            {
+                // The paragraph at the top went (merged, cut, or deleted with others): the first one after it that is still
+                // there, which the reader had not reached; else the last one before it; else the one now at its place.
+                let still: std::collections::HashSet<cb_richtext::BlockId> = blocks.iter().map(|b| b.id).collect();
+                let after = old.blocks.get(ix + 1..).and_then(|rest| rest.iter().find(|b| still.contains(&b.id)));
+                let before = || old.blocks[..ix.min(old.blocks.len())].iter().rev().find(|b| still.contains(&b.id));
+                let at = || blocks.get(ix.min(blocks.len().saturating_sub(1))).map(|b| b.id);
+                if let Some(now) = after.or_else(before).map(|b| b.id).or_else(at) {
+                    scroll.block = now;
+                    scroll.offset = scroll.offset.min(gpui_kit::px(0.));
+                }
+            }
+        }
+        self.refresh_find(cx);
+        cx.notify();
+    }
+
     /// Takes the selection out of the text, as one undo step.
     pub fn delete_selection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.commit_composition();

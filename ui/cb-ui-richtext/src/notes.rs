@@ -59,6 +59,16 @@ impl Numbers {
         self.by_key.get(&note_key(label)).copied()
     }
 
+    /// The number the page shows for the footnote `label`, as last counted.
+    pub fn number_of(&self, label: &str) -> Option<usize> {
+        self.of(label)
+    }
+
+    /// Whether the rule above the notes is drawn above `id`, as last counted.
+    pub fn rule_above(&self, id: BlockId) -> bool {
+        self.first.contains(&id)
+    }
+
     /// The room above `b` that is there for the rule.
     pub(crate) fn above(&self, b: &Block, t: &Typography) -> Pixels {
         px(if self.first.contains(&b.id) { (ABOVE * t.zoom).round() } else { 0. })

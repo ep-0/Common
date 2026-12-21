@@ -81,10 +81,15 @@ pub(crate) const MIGRATIONS: &[Migration] = &[
         sql: include_str!("../migrations/0011_no_paragraph_lines.sql"),
         post: None,
     },
+    Migration {
+        version: 12,
+        sql: include_str!("../migrations/0012_where_stopped.sql"),
+        post: None,
+    },
 ];
 
 /// The newest schema version this build knows.
-pub(crate) const HEAD: u32 = 11;
+pub(crate) const HEAD: u32 = 12;
 
 /// Migration 3 post-step: Unicode comparison keys for documents and tags (merging rows that are the same document
 /// or the same tag), and resource dedupe keys that keep the case of URL paths.

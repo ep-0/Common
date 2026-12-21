@@ -34,7 +34,7 @@ use gpui_kit::{
 use crate::export::GoingOut;
 use crate::insert::InsertPicker;
 use crate::{essay_look, spelling};
-use crate::{AddBibliography, ExportToPdf, ExportToWord, InsertFromBook, NARROW, PrintEssay, PutAside, RenameEssay, SaveEssay, ToggleSpelling, WriteObjection, WriteRemark, WrittenBefore, kind_icon, set_status, thousands, with_workspace};
+use crate::{AddBibliography, ExportToPdf, ExportToWord, InsertFromBook, NARROW, PrintEssay, PutAside, RenameEssay, SaveEssay, ToggleSpelling, WriteObjection, WriteRemark, WrittenBefore, LeaveNote, ShowEssayBeside, kind_icon, set_status, thousands, with_workspace};
 
 mod argument;
 mod aside;
@@ -48,7 +48,10 @@ mod outline;
 mod passages;
 mod place;
 mod saving;
+pub mod second;
 mod stands;
+pub mod stopped;
+mod to_book;
 mod written;
 
 pub(crate) use asking::bar as asking_for;
@@ -75,10 +78,13 @@ pub(crate) fn palette_commands() -> Vec<PageCommand> {
         command("Put aside", Rc::new(PutAside)),
         command("Write a remark", Rc::new(WriteRemark)),
         command("Write an objection", Rc::new(WriteObjection)),
+        command("Leave a note for next time", Rc::new(LeaveNote)),
+        command("Show this essay beside", Rc::new(ShowEssayBeside)),
         command("What have I written about this?", Rc::new(WrittenBefore)),
         spelling("Turn off spell check", |s, cx| essay(s, cx) && spelling::is_on(cx)),
         spelling("Turn on spell check", |s, cx| essay(s, cx) && !spelling::is_on(cx)),
         command("Add bibliography", Rc::new(AddBibliography)),
+        command("Open the quoted book at its page", Rc::new(cb_ui_richtext::OpenCitedBook)),
         command("Export to Word", Rc::new(ExportToWord)),
         command("Export to PDF", Rc::new(ExportToPdf)),
         command("Print", Rc::new(PrintEssay)),
@@ -183,6 +189,8 @@ pub struct EssayScreen {
     pub stands: Entity<stands::Stands>,
     pub argument: Entity<argument::Argument>,
     pub margin: Entity<margin::Margin>,
+    /// The line left for next time.
+    pub stopped: stopped::Stopped,
     pub critic: Entity<critic::Critic>,
     pub discuss: Entity<TextareaState>,
     dialogues: Vec<DialogueSummary>,
@@ -229,6 +237,7 @@ impl EssayScreen {
         });
         let checked = spelling::follow(&editor, cx);
         let look = essay_look::follow(&editor, cx);
+        let note = stopped::follow(&editor, cx);
         // One line that grows with the question. Enter asks, Shift+Enter begins a new line.
         let discuss = cx.new(|cx| {
             TextareaState::new(window, cx).auto_grow(1, 16).submit_on_enter(true).placeholder("Ask about this section…")
@@ -366,13 +375,14 @@ impl EssayScreen {
             stands,
             argument,
             margin,
+            stopped: stopped::Stopped::default(),
             critic,
             discuss,
             dialogues: Vec::new(),
             autosave: None,
             suggest: None,
             _sources: None,
-            _subs: [sub, sub2, moved, woken, in_front, closed, checked, look, beside].into_iter().chain(in_sight).collect(),
+            _subs: [sub, sub2, moved, woken, in_front, closed, checked, look, beside, note].into_iter().chain(in_sight).collect(),
         }
     }
 
@@ -391,6 +401,7 @@ impl EssayScreen {
         self.refresh_suggestions(cx);
         self.load_ignored(id, cx);
         self.look_for_chapter(cx);
+        self.look_for_note(id, cx);
         self.go_where_asked(window, cx);
         self.ask_what_is_left(o.recovery.map(|r| r.journal_text), window, cx);
     }
@@ -1201,6 +1212,8 @@ impl Render for EssayScreen {
                             .item(item("Move to…", Self::move_to))
                             .item(item("Version history", Self::open_history))
                             .item(PopupMenuItem::new("Focus mode").action(Box::new(cb_ui_kit::ToggleFocusMode)))
+                            .item(item("Show this essay beside", Self::show_beside))
+                            .item(item("Leave a note for next time", Self::leave_note))
                             .separator()
                             .item(item(if listed { "Update bibliography" } else { "Add bibliography" }, Self::add_bibliography))
                             .item(item("Export to Word…", Self::export_to_word))
@@ -1341,7 +1354,8 @@ impl Render for EssayScreen {
             .justify_center()
             .child(div().w_full().max_w(px(width)).h_full().child(self.editor.clone()))
             // After the text: they look for its lines.
-            .children(beside);
+            .children(beside)
+            .children(self.note_box());
         let text = cb_ui_kit::around("essay-text", &self.editor.read(cx).scroll_handle(), text).free(top).shy(alone);
         div()
             .id("essay")
@@ -1355,9 +1369,12 @@ impl Render for EssayScreen {
             .on_action(cx.listener(|s, _: &crate::GoToChapter, window, cx| s.go_to_chapter(window, cx)))
             .on_action(cx.listener(|s, _: &PutAside, window, cx| s.put_aside(window, cx)))
             .on_action(cx.listener(|s, _: &WriteRemark, window, cx| s.write_remark(window, cx)))
+            .on_action(cx.listener(|s, _: &LeaveNote, window, cx| s.leave_note(window, cx)))
+            .on_action(cx.listener(|s, _: &ShowEssayBeside, window, cx| s.show_beside(window, cx)))
             .on_action(cx.listener(|s, _: &WriteObjection, window, cx| s.write_objection(window, cx)))
             .on_action(cx.listener(|s, _: &WrittenBefore, window, cx| s.written_before(window, cx)))
             .on_action(cx.listener(|s, _: &AddBibliography, window, cx| s.add_bibliography(window, cx)))
+            .on_action(cx.listener(|s, _: &cb_ui_richtext::OpenCitedBook, window, cx| s.open_cited_book(window, cx)))
             .on_action(cx.listener(|s, _: &ExportToWord, window, cx| s.export_to_word(window, cx)))
             .on_action(cx.listener(|s, _: &ExportToPdf, window, cx| s.export_to_pdf(window, cx)))
             .on_action(cx.listener(|s, _: &PrintEssay, window, cx| s.print(window, cx)))
@@ -1368,6 +1385,7 @@ impl Render for EssayScreen {
             .children(self.asking_bar(cx))
             .children(self.gaps_bar(cx))
             .children(following_bar(&self.editor, cx))
+            .children(self.note_line(width, around, cx))
             .child(
                 div()
                     .relative()

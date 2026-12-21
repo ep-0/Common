@@ -26,6 +26,7 @@ mod search;
 pub(crate) mod shared;
 mod shelf;
 mod stages;
+mod stopped;
 mod vectors;
 mod versions;
 mod written;

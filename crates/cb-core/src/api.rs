@@ -1267,6 +1267,14 @@ impl CoreApi for CoreImpl {
         })
     }
 
+    fn where_stopped(&self, doc: DocId) -> Pending<Option<String>> {
+        self.go(move |c| async move { c.store.docs().where_stopped(doc).await.ce("Could not read the note") })
+    }
+
+    fn set_where_stopped(&self, doc: DocId, note: Option<String>) -> Pending<()> {
+        self.go(move |c| async move { c.store.docs().set_where_stopped(doc, note).await.ce("Could not keep the note") })
+    }
+
     fn spell_config(&self) -> Pending<SpellConfig> {
         self.go(|c| async move {
             Ok(SpellConfig {
@@ -1486,7 +1494,10 @@ impl CoreApi for CoreImpl {
     }
 
     fn name_book(&self, id: cb_types::BookId, title: Option<String>, author: Option<String>) -> Pending<()> {
-        self.go(move |c| async move { c.store.books().name(id, title, author).await.ce("Could not keep the title") })
+        self.go(move |c| async move {
+            c.store.books().name(id, title, author).await.ce("Could not keep the title")?;
+            crate::citing::book_named(&c, id).await
+        })
     }
 
     fn leave_book(&self, id: cb_types::BookId, page: u32, place: f32, zoom: f32) -> Pending<()> {
@@ -1507,6 +1518,14 @@ impl CoreApi for CoreImpl {
 
     fn restore_book_mark(&self, id: cb_types::BookMarkId) -> Pending<()> {
         self.go(move |c| async move { c.store.books().delete_mark(id, false).await.ce("Could not bring it back") })
+    }
+
+    fn cite_book(&self, id: cb_types::BookId, place: String, before: Vec<String>) -> Pending<String> {
+        self.go(move |c| async move { crate::citing::book(&c, id, &place, &before).await })
+    }
+
+    fn cited_book(&self, key: String) -> Pending<Option<cb_types::BookId>> {
+        self.go(move |c| async move { crate::citing::cited_book(&c, &key).await })
     }
 
     // ---- lessons ----

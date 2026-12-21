@@ -7,12 +7,15 @@
 
 mod about;
 mod find;
+mod given;
 mod glyphs;
+mod lexicon;
 pub mod made;
 mod reading;
+mod reference;
 mod words;
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::panic::AssertUnwindSafe;
 use std::path::Path;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, mpsc};
@@ -23,7 +26,10 @@ use hayro::{PixmapSettings, RenderCache, RenderSettings};
 use hayro_interpret::InterpreterSettings;
 use hayro_syntax::{DecryptionError, LoadPdfError, Pdf};
 
-pub use find::find;
+pub use find::{find, find_on};
+pub use given::GivenWord;
+pub use lexicon::{Lexicon, Words};
+pub use reference::joined;
 pub use words::{CharBox, PageText};
 
 /// Larger files are not read: the whole file is held in memory.
@@ -75,6 +81,10 @@ struct Inner {
     searched: Vec<OnceLock<Arc<str>>>,
     /// Pages that took too long to draw: they are not tried again.
     slow: Mutex<HashSet<usize>>,
+    /// Words of pages that have none of their own, given from elsewhere (`given.rs`).
+    given: Mutex<HashMap<usize, Arc<PageText>>>,
+    /// The words of the whole book, once they were gathered.
+    lexicon: OnceLock<Arc<Lexicon>>,
 }
 
 /// A page's picture.
@@ -121,7 +131,8 @@ impl Book {
             None => return Err(PdfError::Damaged("reading it failed".to_owned())),
         };
         let searched = (0..about.sizes.len()).map(|_| OnceLock::new()).collect();
-        Ok(Book { inner: Arc::new(Inner { pdf, about, searched, slow: Mutex::new(HashSet::new()) }) })
+        let (slow, given) = (Mutex::new(HashSet::new()), Mutex::new(HashMap::new()));
+        Ok(Book { inner: Arc::new(Inner { pdf, about, searched, slow, given, lexicon: OnceLock::new() }) })
     }
 
     /// How many pages there are: at least one.
@@ -166,8 +177,36 @@ impl Book {
         if page >= self.pages() || slow().contains(&page) {
             return white(width, height);
         }
+        match self.render(page, width, height) {
+            Some(Some(bgra)) => Drawn { width, height, bgra },
+            failed => {
+                if failed.is_none() {
+                    slow().insert(page);
+                }
+                white(width, height)
+            }
+        }
+    }
+
+    /// The page drawn on white for its words to be read in it (as `draw`); None when it could not be drawn, so that
+    /// nothing is read in a blank picture. A page that takes too long here is not counted slow, and is still drawn to
+    /// be seen: a picture this large may take longer than one on the screen.
+    pub fn draw_to_read(&self, page: usize, scale: f32) -> Option<Drawn> {
+        let (wide, high) = self.size(page);
+        let (width, height) = pixels(wide, high, scale);
+        let slow = self.inner.slow.lock().unwrap_or_else(PoisonError::into_inner).contains(&page);
+        if page >= self.pages() || slow {
+            return None;
+        }
+        let bgra = self.render(page, width, height)??;
+        Some(Drawn { width, height, bgra })
+    }
+
+    /// Draws a page this many pixels across and down, apart: None when it panicked or took too long, Some(None) when
+    /// it is not there or came out another size.
+    fn render(&self, page: usize, width: u32, height: u32) -> Option<Option<Vec<u8>>> {
         let pdf = self.inner.pdf.clone();
-        let bgra = apart(DRAWING, move || {
+        apart(DRAWING, move || {
             let page = pdf.pages().get(page)?;
             let (wide, high) = page.render_dimensions();
             // The renderer cuts the pixels off to whole ones; the hundredth keeps it from losing one to rounding.
@@ -184,22 +223,16 @@ impl Book {
                 bytes.chunks_exact_mut(4).for_each(|p| p.swap(0, 2));
                 bytes
             })
-        });
-        match bgra {
-            Some(Some(bgra)) => Drawn { width, height, bgra },
-            failed => {
-                if failed.is_none() {
-                    slow().insert(page);
-                }
-                white(width, height)
-            }
-        }
+        })
     }
 
-    /// Its text in reading order. Empty for a scanned page without text.
+    /// Its text in reading order. Empty for a scanned page without text, unless it was given words.
     pub fn text(&self, page: usize) -> PageText {
         if page >= self.pages() {
             return PageText::default();
+        }
+        if let Some(given) = self.given(page) {
+            return (*given).clone();
         }
         let pdf = self.inner.pdf.clone();
         apart(TELLING * 2, move || {
@@ -208,8 +241,41 @@ impl Book {
         .unwrap_or_default()
     }
 
+    /// The same, shared: words given to a page are not copied.
+    pub fn text_shared(&self, page: usize) -> Arc<PageText> {
+        self.given(page).unwrap_or_else(|| Arc::new(self.text(page)))
+    }
+
+    /// The classical reference that holds this place of a page's text (a byte offset into `self.text(page).text`):
+    /// Stephanus "514a" or Bekker "1028a10". None when the page has no clear system of margin numbers.
+    pub fn reference_at(&self, page: usize, offset: usize) -> Option<String> {
+        reference::at(self, page, offset)
+    }
+
+    /// From one place to another (each a page and a byte offset in its text, the second after the last letter):
+    /// "514a", "514a–b", "514a–515c", "1028a10", "1028a10–15", "1028a10–b3". None if either end has none.
+    pub fn reference_between(&self, from: (usize, usize), to: (usize, usize)) -> Option<String> {
+        // The end of a passage is after its last letter: that letter says where it ends.
+        let to = if to > from { (to.0, to.1.saturating_sub(1)) } else { to };
+        let (from, to) = (self.reference_at(from.0, from.1)?, self.reference_at(to.0, to.1)?);
+        Some(reference::joined(&from, &to))
+    }
+
+    /// The words of the whole book, gathered the first time (which reads every page: not on the window's thread).
+    pub fn lexicon(&self) -> Arc<Lexicon> {
+        self.inner.lexicon.get_or_init(|| Arc::new(Lexicon::of((0..self.pages()).map(|p| self.searched(p)).collect::<Vec<_>>().iter().map(|t| &**t)))).clone()
+    }
+
+    /// The words of the whole book, if they were gathered.
+    pub fn lexicon_ready(&self) -> Option<Arc<Lexicon>> {
+        self.inner.lexicon.get().cloned()
+    }
+
     /// The text alone, kept for the next search.
     fn searched(&self, page: usize) -> Arc<str> {
+        if let Some(given) = self.given(page) {
+            return given.text.as_str().into();
+        }
         match self.inner.searched.get(page) {
             Some(kept) => kept.get_or_init(|| self.text(page).text.into()).clone(),
             None => "".into(),

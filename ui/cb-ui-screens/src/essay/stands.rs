@@ -453,6 +453,7 @@ impl EssayScreen {
                 last.push(Beside { id, ..Beside::new(doc, kind, text, about, stands.next_place(kind)) });
             }
         }
-        last.into_iter().map(|of| cb_ui_kit::core(cx).keep_beside(of)).collect()
+        let note = self.note_at_the_end(cx);
+        last.into_iter().map(|of| cb_ui_kit::core(cx).keep_beside(of)).chain(note).collect()
     }
 }

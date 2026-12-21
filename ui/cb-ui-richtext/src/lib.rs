@@ -48,7 +48,7 @@ actions!(
         CopySelection, CutSelection, PasteClipboard, PastePlainText, PasteAsMarkdown, ToggleQuote, EditLink,
         ToggleChecked, Find, FindNext, FindPrevious, Replace, ReplaceAll, CloseBar, MoveDocStart, MoveDocEnd,
         InsertFootnote, TogglePremise, MarkGap, NextGap, FollowWord, FollowedNext, FollowedBefore, OpenFollowed,
-        BackFromFollowed
+        BackFromFollowed, OpenCitedBook
     ]
 );
 
@@ -299,6 +299,8 @@ pub struct RichTextView {
     pub read_only: bool,
     /// What a right click offers besides cut, copy and paste while something is selected.
     pub selection_commands: Vec<(gpui_kit::SharedString, Box<dyn gpui_kit::Action>)>,
+    /// The selection commands act on what is read, not on the text: they are offered also where it can only be read.
+    pub reading_commands: bool,
     /// A right click offers to mark a gap and to follow a word: this is a text someone works on.
     pub is_essay: bool,
     /// Straight quotation marks, "--" and "..." become the proper marks while one types.
@@ -320,6 +322,8 @@ pub struct RichTextView {
     /// The words last looked for, offered again when the find bar opens.
     last_find: String,
     saved_version: u64,
+    /// The whole text as a screen reader is given it, and the document it was made of: made again only when that changed.
+    spoken: Option<((u64, usize, usize), SharedString)>,
     idle: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
@@ -349,6 +353,11 @@ fn from_utf16(s: &str, u: usize) -> usize {
 
 impl RichTextView {
     pub fn new(markdown: &str, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        Self::with_editor(Editor::from_markdown(markdown), window, cx)
+    }
+
+    /// A view of a text that was read already, perhaps away from the window (a long book is parsed once, elsewhere).
+    pub fn with_editor(editor: Editor, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let focus = cx.focus_handle();
         // Losing focus commits an open composition (the text stays as composed).
         let blur = cx.on_blur(&focus, window, |this, _window, cx| {
@@ -356,7 +365,7 @@ impl RichTextView {
             cx.notify();
         });
         RichTextView {
-            editor: Editor::from_markdown(markdown),
+            editor,
             focus,
             shared: Rc::new(RefCell::new(Shared {
                 cache: HashMap::new(),
@@ -383,6 +392,7 @@ impl RichTextView {
             selecting: false,
             read_only: false,
             selection_commands: Vec::new(),
+            reading_commands: false,
             is_essay: false,
             smart_punctuation: false,
             keep_in_middle: false,
@@ -396,6 +406,7 @@ impl RichTextView {
             find_options: FindOptions::default(),
             last_find: String::new(),
             saved_version: 0,
+            spoken: None,
             idle: None,
             _subscriptions: vec![blur],
         }
@@ -403,6 +414,21 @@ impl RichTextView {
 
     pub fn markdown(&self) -> String {
         self.editor.to_markdown()
+    }
+
+    /// The whole text for a screen reader. It is kept for as long as the document is the same one at the same version:
+    /// a book of millions of words is not put together again at every frame.
+    fn spoken_text(&mut self) -> SharedString {
+        let doc = &self.editor.doc;
+        let which = (self.editor.version(), std::sync::Arc::as_ptr(&doc.source) as *const u8 as usize, doc.blocks.len());
+        match &self.spoken {
+            Some((made, text)) if *made == which => text.clone(),
+            _ => {
+                let text: SharedString = doc.plain_text().into();
+                self.spoken = Some((which, text.clone()));
+                text
+            }
+        }
     }
 
     pub fn focus_editor(&self, window: &mut Window, cx: &mut App) {
@@ -880,8 +906,8 @@ impl Render for RichTextView {
             .role(Role::MultilineTextInput)
             .aria_label(self.name.clone())
             .size_full();
-        // The whole text is only put together while a screen reader is connected.
-        let root = if window.is_a11y_active() { root.aria_value(self.editor.doc.plain_text()) } else { root };
+        // The whole text is only put together while a screen reader is connected, and again only once it changed.
+        let root = if window.is_a11y_active() { root.aria_value(self.spoken_text()) } else { root };
         let root = simple!(cx, root,
             MoveLeft => |this, window, cx| { this.editor.move_left(false); this.moved(false, window, cx) },
             MoveRight => |this, window, cx| { this.editor.move_right(false); this.moved(false, window, cx) },

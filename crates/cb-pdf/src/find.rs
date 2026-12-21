@@ -19,6 +19,16 @@ pub fn find(book: &Book, words: &str, on: &mut dyn FnMut(usize, Vec<Range<usize>
     }
 }
 
+/// Where the words stand on one page, as [`find`] finds them there: for a page whose words came after the book was
+/// searched.
+pub fn find_on(book: &Book, words: &str, page: usize) -> Vec<Range<usize>> {
+    let sought = Folded::of(words.trim(), Breaks::Kept).text;
+    if sought.is_empty() || page >= book.pages() {
+        return Vec::new();
+    }
+    places(&book.searched(page), &sought)
+}
+
 /// Where the words stand in a text.
 fn places(text: &str, sought: &str) -> Vec<Range<usize>> {
     let mut found = Vec::new();

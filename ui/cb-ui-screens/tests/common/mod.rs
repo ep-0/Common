@@ -195,6 +195,16 @@ pub fn click(h: &mut H, x: f32, y: f32) {
     h.render();
 }
 
+/// Opens the menu of the button `button` and clicks the item called `item` in it, as with the mouse.
+pub fn choose_in_menu(h: &mut H, button: &'static str, item: &str) {
+    use gpui_kit::test::TestQueryExt as _;
+    let any = h.any();
+    h.cx.update_window(any, |_, window, cx| window.click(button, cx)).unwrap();
+    h.render();
+    let at = h.cx.update_window(any, |_, window, _| window.find_by_label(item).bounds().center()).unwrap();
+    click(h, at.x.into(), at.y.into());
+}
+
 pub fn type_text(h: &mut H, text: &str) {
     let any = h.any();
     h.cx.update_window(any, |_, window, cx| window.input(text, cx)).unwrap();

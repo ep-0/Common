@@ -369,3 +369,72 @@ fn a_quotation_brings_its_source_and_the_works_are_listed_once() {
     assert!(later.works.is_empty() && later.written.len() == 2);
     app.stop();
 }
+
+#[test]
+fn a_book_read_beside_the_essay_is_cited_as_a_work() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let app = app(tmp.path());
+    let file = tmp.path().join("scan_12.pdf");
+    std::fs::write(&file, b"%PDF-1.7").expect("a file");
+    let book = block_on(app.api.open_book(file)).expect("opened");
+    block_on(app.api.name_book(book.id, Some("Metaphysics".into()), Some("Aristotle".into()))).expect("named");
+
+    let full = block_on(app.api.cite_book(book.id, "p. 214".into(), vec![])).expect("cited");
+    assert_eq!(full, "[^aristotle-metaphysics_b]\n\n[^aristotle-metaphysics_b]: Aristotle, *Metaphysics*, 214.");
+    let short = block_on(app.api.cite_book(book.id, "1028a10\u{2013}15".into(), vec!["aristotle-metaphysics_b".into()]))
+        .expect("cited");
+    assert!(short.ends_with(": Aristotle, *Metaphysics* 1028a10\u{2013}15."), "{short}");
+    assert_eq!(block_on(app.api.cited_book("aristotle-metaphysics_b".into())).expect("looked up"), Some(book.id));
+    assert_eq!(block_on(app.api.cited_book("aristotle-metaphysics".into())).expect("looked up"), None);
+
+    // Another file with the same title is another work.
+    let other = tmp.path().join("other.pdf");
+    std::fs::write(&other, b"%PDF-1.7").expect("a file");
+    let second = block_on(app.api.open_book(other)).expect("opened");
+    block_on(app.api.name_book(second.id, Some("Metaphysics".into()), Some("Aristotle".into()))).expect("named");
+    let again = block_on(app.api.cite_book(second.id, "p. 3".into(), vec![])).expect("cited");
+    assert!(again.starts_with("[^aristotle-metaphysics_b2]"), "{again}");
+
+    let text = format!("\u{201c}All men by nature\u{201d}{full}\n");
+    let essay = app.essay("On knowing", &text);
+    let made = block_on(app.api.bibliography(essay.id, text)).expect("made");
+    let works: Vec<&str> = made.works.iter().map(|w| w.text.as_str()).collect();
+    assert_eq!(works, ["Aristotle. *Metaphysics*."], "{works:?}");
+    app.stop();
+}
+
+#[test]
+fn a_book_named_after_it_was_cited_stays_one_work() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let app = app(tmp.path());
+    let file = tmp.path().join("scan_12.pdf");
+    std::fs::write(&file, b"%PDF-1.7").expect("a file");
+    let book = block_on(app.api.open_book(file)).expect("opened");
+    let first = block_on(app.api.cite_book(book.id, "p. 3".into(), vec![])).expect("cited");
+    assert!(first.ends_with("]: *scan\\_12*, 3."), "unnamed, it is cited by the name of its file: {first}");
+    let key = first.trim_start_matches("[^").split(']').next().unwrap_or_default().to_owned();
+
+    // Named afterwards, the bibliography has the name it has now.
+    block_on(app.api.name_book(book.id, Some("Metaphysics".into()), Some("Aristotle".into()))).expect("named");
+    let text = format!("One{first}\n");
+    let essay = app.essay("On first things", &text);
+    let named = block_on(app.api.bibliography(essay.id, text)).expect("made");
+    let works: Vec<&str> = named.works.iter().map(|w| w.text.as_str()).collect();
+    assert_eq!(works, ["Aristotle. *Metaphysics*."], "{works:?}");
+
+    // Cited again, it keeps its key, and the two footnotes are one work.
+    let second = block_on(app.api.cite_book(book.id, "p. 4".into(), vec![])).expect("cited");
+    assert!(second.starts_with(&format!("[^{key}]")), "{second}");
+    assert!(second.ends_with("]: Aristotle, *Metaphysics*, 4."), "{second}");
+    let text = format!("One{first}\n\nTwo{second}\n");
+    let both = block_on(app.api.bibliography(essay.id, text)).expect("made");
+    assert_eq!(both.works.len(), 1, "{:?}", both.works);
+    assert_eq!(block_on(app.api.cited_book(key)).expect("looked up"), Some(book.id));
+
+    // The places of an EPUB, which has no pages, stay as they are.
+    for (place, note) in [("bk. VII", "Aristotle, *Metaphysics*, bk. VII."), ("bk. I, ch. 2", "Aristotle, *Metaphysics*, bk. I, ch. 2.")] {
+        let cited = block_on(app.api.cite_book(book.id, place.into(), vec![])).expect("cited");
+        assert!(cited.ends_with(&format!("]: {note}")), "{place}: {cited}");
+    }
+    app.stop();
+}

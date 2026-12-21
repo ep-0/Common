@@ -2,9 +2,12 @@
 //! a passage becomes a quotation in the essay with its page in a footnote (`words.rs`). The pages are drawn by cb-pdf on
 //! a background thread (`pictures.rs`); the slim bar on top is in `bar.rs`.
 
+pub(crate) mod back;
 mod bar;
+mod epub;
 mod pages;
 mod pictures;
+mod recognised;
 mod words;
 
 use std::collections::HashMap;
@@ -28,6 +31,8 @@ use gpui_kit::{
 use self::bar::{Finding, GoTo, Naming};
 use self::pages::Laid;
 use self::pictures::Pictures;
+pub use self::recognised::keep_read_pages_in;
+use self::recognised::Reading;
 use crate::{page_width, set_status, with_workspace};
 
 actions!(
@@ -87,6 +92,8 @@ pub enum Problem {
     Gone,
     Locked,
     Damaged,
+    /// An EPUB whose words are locked against copying (DRM).
+    Protected,
 }
 
 impl Problem {
@@ -95,6 +102,7 @@ impl Problem {
             Problem::Gone => "The file is not where it was.",
             Problem::Locked => "This file asks for a password, so it can't be read here.",
             Problem::Damaged => "This file can't be read. It may be damaged.",
+            Problem::Protected => "This book is protected against copying, so it can't be read here.",
         }
     }
 }
@@ -152,6 +160,8 @@ pub struct ReaderScreen {
     texts: HashMap<usize, Arc<PageText>>,
     reading_texts: bool,
     pictures: Pictures,
+    /// The words of pages that are only pictures (`recognised.rs`).
+    reading: Reading,
     /// From where the mouse was pressed to where it is.
     pub selected: Option<(Spot, Spot)>,
     selecting: bool,
@@ -165,6 +175,10 @@ pub struct ReaderScreen {
     finding: Option<Finding>,
     naming: Option<Naming>,
     going: Option<GoTo>,
+    /// A quotation in the essay whose page is to be shown once the pages are there.
+    quoted: Option<back::Quoted>,
+    /// The book is an EPUB: its text, not pages (`epub.rs`).
+    epub: Option<epub::Epub>,
     _subs: Vec<Subscription>,
 }
 
@@ -208,6 +222,7 @@ impl ReaderScreen {
             texts: HashMap::new(),
             reading_texts: false,
             pictures: Pictures::default(),
+            reading: Reading::default(),
             selected: None,
             selecting: false,
             marks: Vec::new(),
@@ -217,6 +232,8 @@ impl ReaderScreen {
             finding: None,
             naming: None,
             going: None,
+            quoted: None,
+            epub: None,
             _subs: vec![closed],
         }
     }
@@ -237,6 +254,9 @@ impl ReaderScreen {
 
     fn read(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(path) = self.row.as_ref().map(|r| r.path.clone()) else { return };
+        if epub::is_epub(&path) {
+            return self.read_epub(path, window, cx);
+        }
         self.problem = None;
         let reading = cx.background_executor().spawn(async move { read_file(&path) });
         cx.spawn_in(window, async move |this, cx| {
@@ -261,8 +281,12 @@ impl ReaderScreen {
         if unnamed && (opened.title.is_some() || opened.author.is_some()) {
             self.name(opened.title.clone(), opened.author.clone(), window, cx);
         }
+        // The words of the whole book tell, when words are quoted, whether a line's end divides a word.
+        let book = opened.book.clone();
+        cx.background_executor().spawn(async move { book.lexicon() }).detach();
         self.open = Some(opened);
         self.laid = Laid::default();
+        self.show_quoted_now(cx);
     }
 
     fn show_title(&self, window: &mut Window, cx: &mut Context<Self>) {
@@ -401,6 +425,9 @@ impl ReaderScreen {
 
     /// Keeps where one is in the book, if that changed.
     fn leave(&self, cx: &App) -> Option<cb_api::Pending<()>> {
+        if self.epub.is_some() {
+            return self.leave_epub(cx);
+        }
         let (page, place, zoom) = self.left_at();
         let changed = self.is_open() && (page, place, zoom) != self.stored;
         changed.then(|| cb_ui_kit::core(cx).leave_book(self.id, page, place, zoom))
@@ -428,7 +455,7 @@ impl ReaderScreen {
         if let Some(text) = self.texts.get(&page) {
             return text.clone();
         }
-        let text = Arc::new(self.open.as_ref().map(|o| o.book.text(page)).unwrap_or_default());
+        let text = self.open.as_ref().map(|o| o.book.text_shared(page)).unwrap_or_default();
         self.texts.insert(page, text.clone());
         text
     }
@@ -447,7 +474,7 @@ impl ReaderScreen {
         self.reading_texts = true;
         let book = open.book.clone();
         let read = cx.background_executor().spawn(async move {
-            missing.into_iter().map(|page| (page, Arc::new(book.text(page)))).collect::<Vec<_>>()
+            missing.into_iter().map(|page| (page, book.text_shared(page))).collect::<Vec<_>>()
         });
         cx.spawn(async move |this, cx| {
             let read = read.await;
@@ -518,6 +545,9 @@ impl ReaderScreen {
 
 impl Render for ReaderScreen {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.epub.is_some() || self.row.as_ref().is_some_and(|r| epub::is_epub(&r.path)) {
+            return self.render_epub(window, cx);
+        }
         let width = page_width(cx.entity_id(), window, cx);
         let body = match self.problem {
             Some(problem) => self.render_problem(problem, cx),
@@ -551,5 +581,6 @@ impl Render for ReaderScreen {
             .children(self.render_finding(cx))
             .children(self.render_naming(cx))
             .child(body)
+            .into_any_element()
     }
 }

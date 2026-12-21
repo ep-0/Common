@@ -44,6 +44,11 @@ impl Dictionary {
         let speller = speller.map_err(|e| e.to_string())?;
         Ok(Self { speller: Arc::new(speller), learned: Arc::default() })
     }
+
+    /// Whether the word, as it is written, is one the dictionary or the person has.
+    pub fn knows(&self, word: &str) -> bool {
+        self.speller.knows(word)
+    }
 }
 
 /// A word the dictionary lacks.
@@ -321,7 +326,7 @@ impl RichTextView {
             .menu_with_enable("Cut", Box::new(CutSelection), selected && !v.locked())
             .menu_with_enable("Copy", Box::new(CopySelection), selected)
             .menu_with_enable("Paste", Box::new(PasteClipboard), !v.locked());
-        if selected && !v.locked() && !v.selection_commands.is_empty() {
+        if selected && (!v.locked() || v.reading_commands) && !v.selection_commands.is_empty() {
             menu = menu.separator();
             for (label, action) in &v.selection_commands {
                 menu = menu.menu(label.clone(), action.boxed_clone());
@@ -331,6 +336,11 @@ impl RichTextView {
             return menu;
         }
         menu = menu.separator();
+        // A quotation taken from a book read beside the essay, or its footnote: the screen opens the book there.
+        let book = v.editor.note_near_caret().is_some_and(|(label, ..)| cb_text::cite::label_keys(&label).any(cb_text::cite::is_book_key));
+        if book {
+            menu = menu.menu("Open the book at this page", Box::new(crate::OpenCitedBook));
+        }
         if !v.locked() {
             menu = menu.menu("Mark a gap", Box::new(crate::MarkGap));
         }

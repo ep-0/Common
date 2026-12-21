@@ -201,7 +201,7 @@ async fn an_older_copy_without_lessons_is_brought_in() {
     let theirs = add(&old, "haecceity is thisness").await.id;
     write(&old, |c| {
         // Brought back to version 5: what later versions added goes.
-        c.execute_batch("DROP TABLE course_essays; DROP TABLE courses; DROP TABLE beside; DROP TABLE gathered; DROP TABLE book_marks; DROP TABLE books;")?;
+        c.execute_batch("DROP TABLE course_essays; DROP TABLE courses; DROP TABLE beside; DROP TABLE gathered; DROP TABLE book_marks; DROP TABLE books; DROP TABLE where_stopped;")?;
         c.pragma_update(None, "user_version", 5)
     })
     .await

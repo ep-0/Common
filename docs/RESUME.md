@@ -1,14 +1,35 @@
 # Common — where the build stopped (2026-12-16)
 
 Everything below is committed to git: the work up to the scroll bars on 2026-12-20 as `57ea690` (on top of `3cca9bf`), and
-ideas 20 to 36 the same day as `3d0ff8e`. Where a paragraph says "uncommitted", that was true when it was written.
+ideas 20 to 36 the same day as `3d0ff8e`, ideas 37 to 45 merged in from branch `ideas-37-45`. Where a paragraph says "uncommitted", that was true when it was written.
 All workflow progress is journaled: resuming re-uses every finished agent and only re-runs unfinished ones.
 
 **What to build next: [`TODO.md`](TODO.md)** (2026-12-18).
 
-**Ideas 37 to 45 (2026-12-20) are done and installed in `dist\Common.exe`, from branch `ideas-37-45`, which is not merged
-into `master` yet:** the branch's own `docs/RESUME.md` says what was done and what is left. The app before them is
-`target\paused\Common-before-37.exe`; `master` is that app's source.
+**Ideas 37 to 45 (2026-12-20): done and installed** in `dist\Common.exe` (21:00); the one before is
+`target\paused\Common-before-37.exe`. Chosen: 37 where I stopped, 38 the same essay on both sides, 41 from the quotation back to
+the book, 42 Stephanus and Bekker numbers, 43 scanned books (Windows' own text recognition), 44 EPUB beside the essay, 45
+dropped files and books in the bibliography (`TODO.md`, "Proposed later on 2026-12-20"). Built on branch `ideas-37-45` and merged into
+`master` the same night, at the person's word. Database step 12 (`where_stopped`) is new.
+- Four builders; two reviews (6 essay-side, 18 book-side faults); a trial on two real books, Plato's complete Dialogues
+  (Standard Ebooks EPUB) and Taylor's 1907 Metaphysics I (Internet Archive scan), kept in `target\paused\real-books`. Every fix
+  was checked by a reader of its own, and the faults those found were fixed too: EPUB Find's starting place, EPUB footnotes
+  naming the work (groups of works, the contents' own nesting, one-work books), and seven in quotations from scans (text told
+  from notes by line spacing, running heads, columns, drop caps, short marks found back, covers, co-authors). Words divided at
+  a line's end without a hyphen are mended with the essays' dictionary too ("intelli / gent" over a page break).
+- All 2,482 tests passed at 20:35 (35 ignored); the four crates changed after it, 484 tests, at 20:50. The real-book trials
+  are `#[ignore]` tests that take the book's path from an environment variable; `target\paused\lanes-tools\trials.ps1` runs them
+  all (logs `real-*.log` beside it). They pass, and the footnotes read "Republic, bk. VII", "Laws, bk. VII".
+- Memory with the Dialogues open (debug): private 45 MB before, 97 MB after opening, 87 MB at the end; the book's parsed text
+  alone is about 32 MB of it. Not measured again in release.
+- Left, none of it found to do harm: the book's word list is gathered once when a book opens, so a picture-only scan's is
+  empty until reopened (the dictionary and the pages near make up for it); a lone line of figures at a page's foot ("1907.")
+  is still taken for its page number; a single-line note below double-spaced text is not found; a smaller line at the left
+  edge below the notes is taken for the notes; translators listed with no role in a catalogue record stay as co-authors.
+- **Disk and memory:** the build folder `target\p1` reached 471 GB on 2026-12-20 when many copies built side by side; at most
+  two copies at once, and delete it (`rd /s /q target\p1`) after each round. Builds that fail with "memory allocation failed"
+  and odd rlib errors while RAM is free: Windows is out of committed memory; the ASUS AURA SYNC lighting service
+  (`LightingService`) leaks a handle for every program started; restarting it (as administrator) freed 90 GB.
 
 **Renamed (2026-12-18):** the product is **Common**; "Common Book" is now only the notes section inside it. The name lives
 in `crates/cb-types/src/brand.rs` (that file says what else to change next time). On the first start the app copies notes,
