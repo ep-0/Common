@@ -56,9 +56,15 @@ fn mem() -> String {
 
 /// A window on FakeCore without its scripted question. The question comes 2 s after FakeCore starts, from FakeCore's
 /// own thread, and the test's scheduler then writes down where it came from with the names of the test's code: that
-/// reads in some 600 MB, which a trial on a long book would take for the book's.
+/// reads in some 600 MB, which a trial on a long book would take for the book's. With CB_WITH_QUESTION the question is
+/// left in, to see what it costs.
 fn quiet(first: Screen) -> H {
-    common::open_with(first, |script| script.questions.clear())
+    let keep = std::env::var_os("CB_WITH_QUESTION").is_some();
+    common::open_with(first, |script| {
+        if !keep {
+            script.questions.clear();
+        }
+    })
 }
 
 fn path() -> String {
