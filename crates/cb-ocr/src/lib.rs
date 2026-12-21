@@ -50,7 +50,8 @@ impl std::fmt::Display for Unread {
 impl std::error::Error for Unread {}
 
 /// Reads the words of a picture: `bgra` holds 4 bytes a pixel (blue, green, red, alpha; the colours may be multiplied by
-/// the alpha), `width` pixels a row, `height` rows. The lines come from top to bottom.
+/// the alpha), `width` pixels a row, `height` rows. The lines come in the order Windows finds them, region by region:
+/// not always from the top down, and a line may come in parts (`cb_pdf::PageText::of_lines` puts them in order).
 pub fn read(bgra: &[u8], width: u32, height: u32) -> Result<Vec<Line>, Unread> {
     if width == 0 || height == 0 || bgra.len() < width as usize * height as usize * 4 {
         return Err(Unread::Failed("the picture is not whole".to_owned()));

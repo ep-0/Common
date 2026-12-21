@@ -20,12 +20,18 @@ fn bare(text: &str) -> String {
     text.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect()
 }
 
-/// The fewest letters of a mark that is found inside a longer quotation: a word or two is in many quotations.
+/// The fewest letters of the opening of a mark that is found inside a longer quotation: a word or two is in many.
 const LEAST: usize = 12;
 
-/// The mark the words were quoted from: the one whose words are the quotation's; else the longest whose words are in
-/// the quotation, or whose opening is. The first in the book when two are as good.
+/// The mark the words were quoted from (as `quoted_from_page`), when no page is named.
 pub(super) fn quoted_from<'a>(marks: &'a [BookMark], words: &str) -> Option<&'a BookMark> {
+    quoted_from_page(marks, words, None)
+}
+
+/// The mark the words were quoted from: the one whose words are the quotation's; else the longest whose words are in
+/// it, however short (the words may be a whole paragraph that quotes a mark of two words), first among those on the
+/// page the footnote names; else the longest whose opening is in it. The first in the book when two are as good.
+pub(super) fn quoted_from_page<'a>(marks: &'a [BookMark], words: &str, page: Option<&str>) -> Option<&'a BookMark> {
     let words = bare(words);
     if words.is_empty() {
         return None;
@@ -34,9 +40,16 @@ pub(super) fn quoted_from<'a>(marks: &'a [BookMark], words: &str) -> Option<&'a 
     let mut marks: Vec<&BookMark> = marks.iter().collect();
     marks.sort_by_key(|m| (m.page, m.start));
     let exact = marks.iter().find(|m| bare(&m.words) == words);
-    let inside = |b: String| (b.len() >= LEAST && words.contains(&b)).then_some(b.len());
-    let whole = || marks.iter().filter_map(|m| Some((m, inside(bare(&m.words))?))).min_by_key(|(_, n)| Reverse(*n));
-    let begun = || marks.iter().filter_map(|m| Some((m, inside(opening(m))?))).min_by_key(|(_, n)| Reverse(*n));
+    let named = |m: &BookMark| page.is_some_and(|p| m.label == p);
+    let inside = |b: String| (!b.is_empty() && words.contains(&b)).then_some(b.len());
+    let whole = || {
+        let found = marks.iter().filter_map(|m| Some((m, inside(bare(&m.words))?)));
+        found.min_by_key(|(m, n)| (Reverse(named(m)), Reverse(*n)))
+    };
+    let begun = || {
+        let found = marks.iter().filter_map(|m| Some((m, inside(opening(m)).filter(|n| *n >= LEAST)?)));
+        found.min_by_key(|(_, n)| Reverse(*n))
+    };
     exact.or_else(|| whole().or_else(begun).map(|(m, _)| m)).copied()
 }
 
@@ -66,7 +79,7 @@ impl ReaderScreen {
         }
         let Some(open) = &self.open else { return };
         let Some(asked) = self.quoted.take() else { return };
-        let found = quoted_from(&self.marks, &asked.words).map(|m| (m.page as usize, m.start as usize));
+        let found = quoted_from_page(&self.marks, &asked.words, asked.label.as_deref()).map(|m| (m.page as usize, m.start as usize));
         let by_label = || asked.label.as_ref().and_then(|l| open.labels.iter().position(|x| x == l)).map(|p| (p, usize::MAX));
         let Some((page, start)) = found.or_else(by_label) else { return };
         let page = page.min(open.sizes.len().saturating_sub(1));
@@ -139,10 +152,24 @@ mod tests {
         let marks = [mark(0, "virtue"), mark(1, "activity of the soul"), mark(3, whole)];
         assert_eq!(quoted_from(&marks, &format!("\u{201c}{whole}\u{201d}")).map(|m| m.page), Some(3));
         assert_eq!(quoted_from(&marks, "virtue").map(|m| m.page), Some(0));
-        // Inside a longer quotation, the longest mark in it; a single word is not enough.
+        // Inside a longer quotation, the longest mark in it.
         let longer = format!("{whole}, and if there are more than one virtue, in accordance with the best");
         assert_eq!(quoted_from(&marks, &longer).map(|m| m.page), Some(3));
-        assert_eq!(quoted_from(&marks, "Courage is a virtue of the soul").map(|m| m.page), None);
+        assert_eq!(quoted_from(&marks, "Courage is a virtue of the soul").map(|m| m.page), Some(0));
+    }
+
+    #[test]
+    fn a_short_mark_quoted_in_a_paragraph_is_found() {
+        // The words asked for are the whole paragraph that holds the footnote's mark.
+        let marks = [mark(0, "virtue"), mark(2, "Know thyself"), mark(5, "Know thyself")];
+        let paragraph = "The oracle said \u{201c}Know thyself\u{201d}, and Socrates took it as his task.";
+        assert_eq!(quoted_from(&marks, paragraph).map(|m| m.page), Some(2));
+        // The page the footnote names chooses between marks of the same words.
+        assert_eq!(quoted_from_page(&marks, paragraph, Some("219")).map(|m| m.page), Some(5));
+        // There, even a shorter one wins.
+        let marks = [mark(1, "Know thyself"), mark(3, "thyself")];
+        assert_eq!(quoted_from_page(&marks, paragraph, Some("217")).map(|m| m.page), Some(3));
+        assert_eq!(quoted_from_page(&marks, paragraph, Some("300")).map(|m| m.page), Some(1));
     }
 
     #[test]

@@ -72,6 +72,9 @@ impl Row {
 /// The numbers in a page's margin, read as one system.
 struct Margin {
     system: System,
+    /// Bekker's columns alone, some of them, as a translation prints them ("980a 21.", "981 b."), without the lines
+    /// numbered by fives.
+    sparse: bool,
     /// The lines of text from the top down.
     body: Vec<Row>,
     /// The lines of the margin, each with the line of text it stands beside (it holds from there down) and what it
@@ -119,8 +122,9 @@ fn stephanus(item: &str) -> Option<Said> {
     (page.is_some() || part.is_some()).then_some(Said::Part { page, part })
 }
 
-/// "1028a", "1028b", "1028a10", or a line number: "5", "10", "15".
+/// "1028a", "1028b", "1028a10", or a line number: "5", "10", "15"; a full stop after it says nothing ("981b.").
 fn bekker(item: &str) -> Option<Said> {
+    let item = item.strip_suffix('.').unwrap_or(item);
     let digits = item.bytes().take_while(u8::is_ascii_digit).count();
     let (number, rest) = item.split_at(digits);
     let n: u32 = number.parse().ok()?;
@@ -162,7 +166,8 @@ impl Margin {
         high.sort_by(f32::total_cmp);
         // A letter's box is a little higher than its size.
         let size = high[high.len() / 2] / 1.02;
-        let aside = |r: &Row| r.count <= SHORT && (r.x1 < left - 0.3 * size || r.x0 > right + 0.3 * size);
+        // Some editions set their numbers a fraction of a letter beside the column (`reading.rs` keeps them apart).
+        let aside = |r: &Row| r.count <= SHORT && (r.x1 < left - 0.15 * size || r.x0 > right + 0.15 * size);
         let (mut beside, mut body): (Vec<Row>, Vec<Row>) = rows.into_iter().partition(aside);
         if beside.is_empty() {
             return None;
@@ -172,9 +177,13 @@ impl Margin {
         let items: Vec<String> =
             beside.iter().map(|r| text.text[r.range.clone()].split_whitespace().collect::<String>()).collect();
         let read = |read: fn(&str) -> Option<Said>| items.iter().map(|i| read(i)).collect::<Option<Vec<Said>>>();
-        let (system, said) = match (read(bekker), read(stephanus)) {
-            (Some(said), _) if Self::is_bekker(&said) => (System::Bekker, said),
-            (_, Some(said)) if said.iter().any(|s| matches!(s, Said::Part { part: Some(_), .. })) => (System::Stephanus, said),
+        let (system, sparse, said) = match (read(bekker), read(stephanus)) {
+            (Some(said), _) if Self::is_bekker(&said) => (System::Bekker, false, said),
+            (_, Some(said)) if said.iter().any(|s| matches!(s, Said::Part { part: Some(_), .. })) => {
+                (System::Stephanus, false, said)
+            }
+            // Columns alone are Bekker's only if the pages near say so too (`sparse`).
+            (Some(said), _) if said.iter().all(|s| matches!(s, Said::Column { .. })) => (System::Bekker, true, said),
             _ => return None,
         };
         if system == System::Stephanus && !Self::one_page(&said) {
@@ -184,8 +193,45 @@ impl Margin {
         let line_at = |row: &Row| body.partition_point(|b| b.middle() < row.middle() - 0.5 * size);
         let said = beside.into_iter().zip(said).map(|(row, said)| (line_at(&row), row, said));
         let said: Vec<(Row, usize, Said)> = said.map(|(at, row, said)| (row, at, said)).collect();
-        let margin = Margin { system, body, said };
+        let margin = Margin { system, sparse, body, said };
         margin.in_order().then_some(margin)
+    }
+
+    /// Bekker's columns marked on the page, from the top down, each with its line when one is given.
+    fn columns(&self) -> Vec<(usize, Known)> {
+        let column = |(_, from, said): &(Row, usize, Said)| match *said {
+            Said::Column { page, column, line } => Some((*from, Known { page: Some(page), part: Some(column), line })),
+            _ => None,
+        };
+        self.said.iter().filter_map(column).collect()
+    }
+
+    /// Where only some columns are marked: what holds at a line of text. A line takes the last mark at or above it, as
+    /// printed (with its line, when one is given). Above the first mark, a mark that begins a column ("981 b.") says the
+    /// column before it; one further down a column says nothing, unless the last mark before the page is in the same
+    /// column. Where the next mark on the page is another column further down it ("980b 21." after "980a 21."), that
+    /// column began somewhere between, unmarked: there nothing is known but the line of the mark itself.
+    fn sparse_at(&self, at: usize, carried: Known) -> Option<Known> {
+        let marks = self.columns();
+        match marks.iter().rposition(|(from, _)| *from <= at) {
+            Some(i) => {
+                let (from, mark) = marks[i];
+                let unclear = marks.get(i + 1).is_some_and(|(_, next)| {
+                    next.line.is_some_and(|l| l > 1) && (next.page, next.part) != (mark.page, mark.part)
+                });
+                (from == at || !unclear).then_some(mark)
+            }
+            None => {
+                let (_, first) = marks.first()?;
+                match first.line {
+                    None | Some(1) => {
+                        let (page, part) = column_before(first.page?, first.part?);
+                        Some(Known { page: Some(page), part: Some(part), line: None })
+                    }
+                    Some(_) => Some(carried).filter(|c| c.page.is_some() && (c.page, c.part) == (first.page, first.part)),
+                }
+            }
+        }
     }
 
     /// Line numbers make it Bekker's: two of them, or one and a column.
@@ -205,10 +251,12 @@ impl Margin {
         !lines && most.zip(least).is_none_or(|(most, least)| most - least <= 1)
     }
 
-    /// Whether the page's Stephanus numbers go on from the page the pages before it ended at: the same one, or the next.
+    /// Whether the page's Stephanus numbers go on from the page the pages before it ended at: the first page it prints
+    /// is the same one, or the next. (`one_page` keeps the rest of its pages to one more.)
     fn goes_on_from(&self, carried: Known) -> bool {
-        let far = |s: &Said| matches!(s, Said::Part { page: Some(p), .. } if carried.page.is_some_and(|c| p.abs_diff(c) > 1));
-        self.system != System::Stephanus || !self.said.iter().any(|(_, _, said)| far(said))
+        let page = |(_, _, s): &(Row, usize, Said)| if let Said::Part { page, .. } = s { *page } else { None };
+        let first = self.said.iter().filter_map(page).min();
+        self.system != System::Stephanus || first.zip(carried.page).is_none_or(|(p, c)| p == c || p == c + 1)
     }
 
     /// Whether the numbers follow each other down the page, as they do in an edition.
@@ -338,6 +386,10 @@ impl Margin {
 
     /// The reference at a place of the page's text, written as it is cited.
     fn reference(&self, offset: usize, carried: Known) -> Option<String> {
+        if self.sparse {
+            let now = self.sparse_at(self.line_of(offset)?, carried)?;
+            return Some(format!("{}{}{}", now.page?, now.part?, now.line.map(|l| l.to_string()).unwrap_or_default()));
+        }
         let now = self.known(self.line_of(offset)?, carried);
         let (page, part) = (now.page?, now.part?);
         match self.system {
@@ -350,14 +402,50 @@ impl Margin {
 /// The reference at a place of a page of the book: what the pages before it said carries over.
 pub(crate) fn at(book: &Book, page: usize, offset: usize) -> Option<String> {
     let margin = Margin::of(&book.text_shared(page))?;
+    if margin.sparse {
+        return sparse(book, page, &margin, offset);
+    }
     let mut carried = Known::default();
     for before in page.saturating_sub(BACK)..page {
         carried = match Margin::of(&book.text_shared(before)) {
-            Some(m) if m.system == margin.system && m.goes_on_from(carried) => m.end(carried),
+            Some(m) if m.system == margin.system && !m.sparse && m.goes_on_from(carried) => m.end(carried),
             _ => Known::default(),
         };
     }
     margin.goes_on_from(carried).then(|| margin.reference(offset, carried))?
+}
+
+/// The reference on a page where only some of Bekker's columns are marked. A column or two alone might be anything, so
+/// they count only when they follow on from the marks of the page before that has some (a few pages back at most), or
+/// lead on to those of the page after: the same column further down, or one of the next two.
+fn sparse(book: &Book, page: usize, margin: &Margin, offset: usize) -> Option<String> {
+    let near = |mut pages: Box<dyn Iterator<Item = usize>>| {
+        let margin = pages.find_map(|p| Margin::of(&book.text_shared(p)))?;
+        (margin.system == System::Bekker).then(|| margin.columns())
+    };
+    let ours = margin.columns();
+    let (first, last) = (ours.first()?.1, ours.last()?.1);
+    let before = near(Box::new((page.saturating_sub(BACK)..page).rev()))
+        .and_then(|marks| marks.last().map(|m| m.1))
+        .filter(|b| follows(b, &first));
+    let after = || {
+        let ahead = Box::new(page + 1..(page + 1 + BACK).min(book.pages()));
+        near(ahead).and_then(|marks| marks.first().map(|m| m.1)).filter(|a| follows(&last, a))
+    };
+    if before.is_none() && after().is_none() {
+        return None;
+    }
+    margin.reference(offset, before.unwrap_or_default())
+}
+
+/// Whether one Bekker mark comes after another: further down the same column, or in one of the next two columns.
+fn follows(a: &Known, b: &Known) -> bool {
+    let index = |k: &Known| Some(k.page? * 2 + u32::from(k.part? == 'b'));
+    match (index(a), index(b)) {
+        (Some(i), Some(j)) if j == i => a.line.unwrap_or(1) <= b.line.unwrap_or(1),
+        (Some(i), Some(j)) => j > i && j - i <= 2,
+        _ => false,
+    }
 }
 
 /// Two references as one span, with what they share said once: "514a–b", "514a–515c", "1028a10–15", "1028a10–b3".
@@ -427,6 +515,9 @@ mod tests {
         assert_eq!(bekker("15"), Some(Said::Line(15)));
         assert_eq!(bekker("17"), None);
         assert_eq!(bekker("b"), None);
+        assert_eq!(bekker("980a21."), Some(Said::Column { page: 980, column: 'a', line: Some(21) }));
+        assert_eq!(bekker("981b."), Some(Said::Column { page: 981, column: 'b', line: None }));
+        assert_eq!(bekker("981b.."), None);
     }
 
     #[test]
@@ -505,6 +596,67 @@ mod tests {
         let book = margined(&[&[(0, "514"), (8, "c")], &[(3, "515"), (9, "b")]], true);
         assert_eq!(at(&book, 1, "page 1 line 10").as_deref(), Some("515b"));
         assert_eq!(at(&book, 1, "page 1 line 01").as_deref(), Some("514c"));
+    }
+
+    #[test]
+    fn a_dense_page_that_prints_the_next_two_pages_goes_on() {
+        let book = margined(&[&[(0, "514"), (5, "c"), (10, "e")], &[(2, "515"), (6, "c"), (10, "516"), (13, "b")]], true);
+        assert_eq!(at(&book, 1, "page 1 line 03").as_deref(), Some("515a"));
+        assert_eq!(at(&book, 1, "page 1 line 07").as_deref(), Some("515c"));
+        assert_eq!(at(&book, 1, "page 1 line 14").as_deref(), Some("516b"));
+        assert_eq!(at(&book, 1, "page 1 line 00").as_deref(), Some("514e"));
+    }
+
+    /// A book of made pages with these numbers set just right of the column (half a letter beyond its end), as a
+    /// translation sets Bekker's.
+    fn close_beside(margins: &[&[(usize, &str)]]) -> Book {
+        let lines: Vec<Vec<String>> = (0..margins.len()).map(long_lines).collect();
+        let pages: Vec<(Vec<&str>, &[(usize, &str)])> =
+            lines.iter().zip(margins).map(|(l, m)| (l.iter().map(String::as_str).collect(), *m)).collect();
+        let pages: Vec<(&[&str], &[(usize, &str)])> = pages.iter().map(|(l, m)| (l.as_slice(), *m)).collect();
+        let end = made::LEFT + made::WIDE * long_lines(0)[0].len() as f32;
+        Book::from_bytes(made::margined(&pages, end + 5.0)).expect("it opens")
+    }
+
+    #[test]
+    fn columns_marked_now_and_then_are_bekker_when_they_follow_each_other() {
+        let book = close_beside(&[&[(2, "980a 21.")], &[], &[(4, "980b 21.")], &[(3, "981 b.")]]);
+        // The numbers are kept out of the lines they stand beside.
+        let text = book.text(0).text;
+        assert!(text.contains("page 0 line 02 of the made book, long enough\npage 0 line 03"), "{text:?}");
+        assert!(text.ends_with("\n980a 21."), "{text:?}");
+        // Above the first mark nothing is known; from it down, the mark as it is printed.
+        assert_eq!(at(&book, 0, "page 0 line 01"), None);
+        assert_eq!(at(&book, 0, "page 0 line 02").as_deref(), Some("980a21"));
+        assert_eq!(at(&book, 0, "page 0 line 09").as_deref(), Some("980a21"));
+        // A page without marks has none.
+        assert_eq!(at(&book, 1, "page 1 line 09"), None);
+        // Above "980b 21.", column b began somewhere unmarked.
+        assert_eq!(at(&book, 2, "page 2 line 02"), None);
+        assert_eq!(at(&book, 2, "page 2 line 06").as_deref(), Some("980b21"));
+        // A column's beginning says that the column before it ends there.
+        assert_eq!(at(&book, 3, "page 3 line 01").as_deref(), Some("981a"));
+        assert_eq!(at(&book, 3, "page 3 line 05").as_deref(), Some("981b"));
+        let (from, to) = (place(&book, 2, "page 2 line 05"), place(&book, 3, "page 3 line 04"));
+        assert_eq!(book.reference_between((2, from.0), (3, to.1)).as_deref(), Some("980b21\u{2013}981b"));
+    }
+
+    #[test]
+    fn columns_marked_alone_or_out_of_order_are_not_read() {
+        // One mark, with nothing near to follow or lead on to.
+        let book = close_beside(&[&[(2, "980a 21.")], &[], &[]]);
+        assert_eq!(at(&book, 0, "page 0 line 05"), None);
+        // Marks that go back, or leap ahead.
+        let book = close_beside(&[&[(2, "981a 21.")], &[(4, "980b 21.")]]);
+        assert_eq!(at(&book, 1, "page 1 line 05"), None);
+        let book = close_beside(&[&[(2, "980a 21.")], &[(4, "990b 21.")]]);
+        assert_eq!(at(&book, 0, "page 0 line 05"), None);
+        assert_eq!(at(&book, 1, "page 1 line 05"), None);
+        // Between two columns on one page where the second is marked further down, only the marks' own lines are known.
+        let book = close_beside(&[&[(1, "980a 21."), (8, "980b 21.")], &[(5, "981 b.")]]);
+        assert_eq!(at(&book, 0, "page 0 line 01").as_deref(), Some("980a21"));
+        assert_eq!(at(&book, 0, "page 0 line 04"), None);
+        assert_eq!(at(&book, 0, "page 0 line 09").as_deref(), Some("980b21"));
     }
 
     #[test]

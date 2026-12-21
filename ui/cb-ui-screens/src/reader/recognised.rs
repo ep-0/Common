@@ -21,6 +21,8 @@ use crate::set_status;
 const SHARP: f32 = 300. / 72.;
 /// No side of the picture is longer than this, in pixels: the reader takes no more.
 const LONGEST: f32 = 8000.;
+/// Pixels to a point for a first look at a page, as on the screen.
+const GLANCE: f32 = 1.;
 
 /// The folder of a book not opened for this long is taken away, and so are all but this many of the newest.
 const UNUSED: Duration = Duration::from_secs(90 * 24 * 60 * 60);
@@ -163,7 +165,7 @@ impl ReaderScreen {
             let kept = folder_of(folder, &path)?;
             // It is used now: it is not taken away for a while.
             if kept.is_dir() {
-                let _ = std::fs::write(kept.join("used"), "");
+                used_now(&kept);
             }
             // A page with words was kept: some page of the book is a picture. (A blank page is kept as "words" alone.)
             let words = |f: std::fs::DirEntry| {
@@ -197,6 +199,15 @@ fn read_page(book: &Book, page: usize, (wide, high): (f32, f32), kept: Option<&P
     if !book.text_shared(page).chars.is_empty() {
         return Ok(Seen::Own);
     }
+    // A blank leaf or a cover is not read: there are no words in it, and drawing it large enough to read costs much.
+    if book.draw_to_read(page, GLANCE).is_some_and(|glance| bare(&glance)) {
+        if let Some(kept) = kept {
+            keep(kept, page, &[]);
+        }
+        let text = Arc::new(PageText::default());
+        book.give_text(page, text.clone());
+        return Ok(Seen::Read(text));
+    }
     let scale = SHARP.min(LONGEST / wide.max(high).max(1.));
     // A page that could not be drawn is not read: in a blank picture nothing would be found, and kept as its words.
     let Some(drawn) = book.draw_to_read(page, scale) else { return Err(Unread::Other) };
@@ -217,6 +228,26 @@ fn read_page(book: &Book, page: usize, (wide, high): (f32, f32), kept: Option<&P
     let text = Arc::new(PageText::of_lines(&lines));
     book.give_text(page, text.clone());
     Ok(Seen::Read(text))
+}
+
+/// Whether a picture of a page has no words to read in it: next to no ink on it (a blank leaf), or nearly all of it near
+/// one dark colour (a cover of cloth). Ink is what stands well apart from the page's own shade, the one most of its
+/// pixels are near.
+fn bare(drawn: &cb_pdf::Drawn) -> bool {
+    let all = (drawn.width as usize * drawn.height as usize).max(1);
+    let mut shades = [0usize; 256];
+    for p in drawn.bgra.chunks_exact(4) {
+        let light = (u32::from(p[0]) * 114 + u32::from(p[1]) * 587 + u32::from(p[2]) * 299) / 1000;
+        shades[light.min(255) as usize] += 1;
+    }
+    let mut seen = 0;
+    let ground = (0..256).find(|s| {
+        seen += shades[*s];
+        seen * 2 >= all
+    });
+    let ground = ground.unwrap_or(255);
+    let apart = |far: usize| shades.iter().enumerate().filter(|(s, _)| s.abs_diff(ground) > far).map(|(_, n)| n).sum::<usize>();
+    apart(64) * 1000 < all || (ground < 160 && apart(48) * 10 < all)
 }
 
 /// The folder for a book's pages: named for the file's size, the time it was last changed, and a hash of where it is
@@ -275,6 +306,17 @@ fn prune(folder: &Path, now: SystemTime) {
         if newer >= FOLDERS || now.duration_since(*used).is_ok_and(|unused| unused > UNUSED) {
             let _ = std::fs::remove_dir_all(path);
         }
+    }
+}
+
+/// Says that a book's folder is used now. Writing the same empty file again would not change its time on Windows, so
+/// the time is written into it, and set.
+fn used_now(book: &Path) {
+    let now = SystemTime::now();
+    let since = now.duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs();
+    let file = book.join("used");
+    if std::fs::write(&file, since.to_string()).is_ok() {
+        let _ = std::fs::File::options().write(true).open(&file).and_then(|f| f.set_modified(now));
     }
 }
 
@@ -359,6 +401,25 @@ mod tests {
     }
 
     #[test]
+    fn covers_and_blank_leaves_are_not_read() {
+        let book = Book::from_bytes(cb_pdf::made::covers()).expect("it opens");
+        let glance = |page: usize| book.draw_to_read(page, GLANCE).expect("drawn");
+        assert!(bare(&glance(0)), "the cover");
+        assert!(bare(&glance(1)), "the blank leaf");
+        assert!(!bare(&glance(2)), "the page of text");
+        let pictures = Book::from_bytes(cb_pdf::made::pictures()).expect("it opens");
+        assert!((0..3).all(|p| !bare(&pictures.draw_to_read(p, GLANCE).expect("drawn"))), "pictures of pages");
+        let scanned = Book::from_bytes(cb_pdf::made::scanned()).expect("it opens");
+        assert!(!bare(&scanned.draw_to_read(0, GLANCE).expect("drawn")), "a scanned page");
+        // A blank leaf is kept as read, with no words.
+        let folder = std::env::temp_dir().join(format!("cb-read-blank-{}", std::process::id()));
+        let read = read_page(&book, 1, (420., 595.), Some(&folder));
+        assert!(matches!(read, Ok(Seen::Read(text)) if text.text.is_empty()));
+        assert_eq!(kept_page(&folder.join("1.txt")), Some(Vec::new()));
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[test]
     fn a_page_kept_before_is_read_back_when_it_is_wanted() {
         let folder = std::env::temp_dir().join(format!("cb-read-again-{}", std::process::id()));
         keep(&folder, 1, &[vec![("Wonder".to_owned(), [50., 62., 86., 70.])]]);
@@ -408,6 +469,22 @@ mod tests {
         prune(&root, now);
         assert!(!old.exists() && new.exists(), "only the old one goes");
         assert!(other.exists(), "what is not a book's folder stays");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_folder_used_again_is_kept_again() {
+        let root = std::env::temp_dir().join(format!("cb-read-used-{}", std::process::id()));
+        let book = root.join("12-36-ef");
+        std::fs::create_dir_all(&book).expect("a folder");
+        std::fs::write(book.join("used"), "").expect("written");
+        let long_ago = SystemTime::now() - Duration::from_secs(120 * 24 * 60 * 60);
+        std::fs::File::options().write(true).open(book.join("used")).and_then(|f| f.set_modified(long_ago)).expect("the time");
+        used_now(&book);
+        let used = last_used(&book);
+        assert!(SystemTime::now().duration_since(used).is_ok_and(|ago| ago < Duration::from_secs(600)), "{used:?}");
+        prune(&root, SystemTime::now());
+        assert!(book.exists(), "a book opened today stays");
         let _ = std::fs::remove_dir_all(&root);
     }
 }

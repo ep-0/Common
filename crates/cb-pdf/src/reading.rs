@@ -297,8 +297,81 @@ fn margins(all: Vec<Stretch>, usual: f32) -> (Vec<Stretch>, Vec<Stretch>) {
         return (all, Vec::new());
     }
     let (mut beside, body): (Vec<_>, Vec<_>) = all.into_iter().partition(aside);
+    let (body, cut) = cut_off(body, usual);
+    beside.extend(cut);
     beside.sort_by(|a, b| a.base.total_cmp(&b.base));
     (body, beside)
+}
+
+/// Cuts the numbers printed just outside the column ("980a 21." a fraction of a letter beyond the line's end) off the
+/// lines they were joined to: a run of at most eight letters with a figure among them, at the start or the end of a
+/// line, wholly past the edge that most long lines keep to. Lines that keep to no edge (ragged ones) are left whole.
+fn cut_off(body: Vec<Stretch>, usual: f32) -> (Vec<Stretch>, Vec<Stretch>) {
+    let long: Vec<(f32, f32)> = body.iter().filter(|s| s.count >= 25).map(|s| (s.x0, s.x1)).collect();
+    if long.len() < 8 {
+        return (body, Vec::new());
+    }
+    let middle = |mut at: Vec<f32>| {
+        at.sort_by(f32::total_cmp);
+        at[at.len() / 2]
+    };
+    let (left, right) = (middle(long.iter().map(|s| s.0).collect()), middle(long.iter().map(|s| s.1).collect()));
+    let even = |edge: f32, at: fn(&(f32, f32)) -> f32| long.iter().filter(|s| (at(s) - edge).abs() <= 0.5 * usual).count() * 2 >= long.len();
+    let (left, right) = (even(left, |s| s.0).then_some(left), even(right, |s| s.1).then_some(right));
+    let past = 0.15 * usual;
+    let number = |run: &[Letter]| run.len() <= 8 && run.iter().any(|l| l.ch.is_ascii_digit());
+    let (mut kept, mut cut) = (Vec::with_capacity(body.len()), Vec::new());
+    for s in body {
+        let mut seen: Vec<Letter> = s.pieces.iter().flat_map(|p| p.letters.iter().copied()).filter(|l| l.ch != ' ').collect();
+        seen.sort_by(|a, b| a.x0.total_cmp(&b.x0));
+        let behind = seen.iter().rev().take_while(|l| right.is_some_and(|r| l.x0 > r + past)).count();
+        let ahead = seen.iter().take_while(|l| left.is_some_and(|e| l.x1 < e - past)).count();
+        // A number on its own just outside the column: too near it for `margins`, but not of the text either.
+        if (behind == seen.len() || ahead == seen.len()) && !seen.is_empty() && number(&seen) {
+            cut.push(s);
+            continue;
+        }
+        let from = (behind > 0 && behind < seen.len() && number(&seen[seen.len() - behind..])).then(|| seen[seen.len() - behind].x0);
+        let to = (ahead > 0 && ahead + behind < seen.len() && number(&seen[..ahead])).then(|| seen[ahead].x0);
+        if from.is_none() && to.is_none() {
+            kept.push(s);
+            continue;
+        }
+        // Each letter, a space as much as any, goes where it stands: before the run at the start, in the line, or
+        // after the run at the end.
+        let (mut start, mut end) = (Vec::new(), Vec::new());
+        let mut pieces = Vec::new();
+        for piece in s.pieces {
+            let mut line = Vec::new();
+            for l in piece.letters {
+                if to.is_some_and(|x| l.x0 < x) {
+                    start.push(l);
+                } else if from.is_some_and(|x| l.x0 >= x) {
+                    end.push(l);
+                } else {
+                    line.push(l);
+                }
+            }
+            pieces.extend(piece_of(line));
+        }
+        if !pieces.is_empty() {
+            kept.push(stretch(pieces));
+        }
+        for mut run in [start, end] {
+            run.sort_by(|a, b| a.x0.total_cmp(&b.x0));
+            cut.extend(piece_of(run).map(|p| stretch(vec![p])));
+        }
+    }
+    (kept, cut)
+}
+
+/// A piece of these letters, which follow each other; None when they are only spaces.
+fn piece_of(mut letters: Vec<Letter>) -> Option<Piece> {
+    let first = letters.iter().position(|l| l.ch != ' ')?;
+    letters.drain(..first);
+    let x1 = letters.iter().filter(|l| l.ch != ' ').fold(f32::MIN, |m, l| m.max(l.x1));
+    let l = letters[0];
+    Some(Piece { x0: l.x0, x1, base: l.base, size: l.size, letters })
 }
 
 /// Reads the columns one after the other; what crosses them (a title, a wide note) stands between.
@@ -403,7 +476,7 @@ fn rows(all: Vec<Stretch>, usual: f32) -> Vec<Vec<Piece>> {
     let (loose, mut main): (Vec<_>, Vec<_>) = all.into_iter().partition(|s| s.count <= 3 && s.size < 0.85 * usual || initial(s));
     main.sort_by(|a, b| a.base.total_cmp(&b.base));
     let mut rows: Vec<Vec<Stretch>> = Vec::new();
-    let clear = |row: &[Stretch], s: &Stretch| row.iter().all(|o| s.x0.max(o.x0) - s.x1.min(o.x1) > -0.3 * s.size);
+    let clear = |row: &[Stretch], s: &Stretch| row.iter().all(|o| s.x0.max(o.x0) - s.x1.min(o.x1) > -0.3 * s.size || in_gap(o, s));
     for s in main {
         let place = rows.iter().rev().take(4).position(|row| {
             let (base, size) = (row[0].base, row[0].size.max(s.size));
@@ -425,7 +498,11 @@ fn rows(all: Vec<Stretch>, usual: f32) -> Vec<Vec<Piece>> {
                 // An initial belongs to the first of the lines it stands beside.
                 o.x1 > s.x1 && o.base > s.base - 0.75 * s.size && o.base <= s.base + 0.3 * usual && o.size * INITIAL <= s.size
             } else {
-                (-0.3 * o.size..=0.65 * o.size).contains(&(o.base - s.base)) && s.size < 0.85 * o.size && clear(row, &s)
+                // A raised or lowered sign at a line of larger type; or a short word of a line in type as small as its
+                // own (a note's "of", a running head's "ON" and its page's number), set apart by wide spaces.
+                let sign = (-0.3 * o.size..=0.65 * o.size).contains(&(o.base - s.base)) && s.size < 0.85 * o.size;
+                let word = (o.base - s.base).abs() <= 0.12 * o.size && s.size >= 0.85 * o.size && o.size >= 0.85 * s.size;
+                (sign || word) && clear(row, &s)
             }
         });
         match place {
@@ -437,9 +514,56 @@ fn rows(all: Vec<Stretch>, usual: f32) -> Vec<Vec<Piece>> {
     let across = |row: Vec<Stretch>| {
         let mut pieces: Vec<Piece> = row.into_iter().flat_map(|s| s.pieces).collect();
         pieces.sort_by(|a, b| a.x0.total_cmp(&b.x0));
+        // A short piece that stands where another has only a space goes in among that one's letters, where it stands.
+        let mut i = 0;
+        while i < pieces.len() {
+            let host = (0..pieces.len()).find(|&j| {
+                let (p, h) = (&pieces[i], &pieces[j]);
+                let short = p.letters.iter().filter(|l| l.ch != ' ').count() <= 3;
+                j != i && short && h.x0 < p.x0 && p.x1 < h.x1 && !covered(h, p.x0, p.x1, p.size)
+            });
+            match host {
+                Some(j) => {
+                    let p = pieces.remove(i);
+                    let host = &mut pieces[if j > i { j - 1 } else { j }];
+                    let at = host.letters.iter().position(|l| l.x0 >= p.x0).unwrap_or(host.letters.len());
+                    host.letters.splice(at..at, p.letters);
+                }
+                None => i += 1,
+            }
+        }
         pieces
     };
     rows.into_iter().map(across).collect()
+}
+
+/// Whether a letter of the piece (not a space) stands across this stretch of its line.
+fn covered(piece: &Piece, x0: f32, x1: f32, size: f32) -> bool {
+    piece.letters.iter().any(|l| l.ch != ' ' && l.x0 < x1 - 0.05 * size && l.x1 > x0 + 0.05 * size)
+}
+
+/// Whether a short word was drawn on its own where the line of another stretch has only a space: the hidden words of
+/// some scans draw a space over the place of a word, and the word apart ("The remainder the sentence" and "of").
+fn in_gap(o: &Stretch, s: &Stretch) -> bool {
+    let level = (o.base - s.base).abs() <= 0.12 * o.size.max(s.size);
+    s.count <= 3 && level && o.x0 < s.x0 && s.x1 < o.x1 && !o.pieces.iter().any(|p| covered(p, s.x0, s.x1, s.size))
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{Book, made};
+
+    #[test]
+    fn short_words_set_apart_stay_in_their_lines() {
+        let book = Book::from_bytes(made::drawn_apart()).expect("it opens");
+        let text = book.text(0).text;
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines[0], "70 ARISTOTLE ON HIS PREDECESSORS.", "{text:?}");
+        assert_eq!(lines[7], "2 The remainder of the sentence, which is not commented", "{text:?}");
+        assert_eq!(lines[8], "The remainder of the sentence, which is not", "{text:?}");
+        assert_eq!(lines[9], "upon by Alexander.", "{text:?}");
+        assert_eq!(lines.len(), 10, "{text:?}");
+    }
 }
 
 /// Writes a line: its characters with their boxes, and spaces where the file has one or where a gap is wide enough.

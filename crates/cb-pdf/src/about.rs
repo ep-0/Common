@@ -103,14 +103,42 @@ fn title(said: &str) -> Option<String> {
         || ENDS.iter().any(|end| low.ends_with(end))
         || (!said.contains(' ') && (said.contains('_') || said.contains('\\') || digits > 4));
     let empty = letters == 0 && !(1..=4).contains(&digits);
-    (!empty && !a_file && !placeholders.contains(&low.as_str())).then(|| said.to_owned())
+    (!empty && !a_file && !placeholders.contains(&low.as_str())).then(|| catalogued_title(said))
+}
+
+/// A library catalogue's title, as scanned books carry it ("Aristotle on his predecessors; being the first book of
+/// his Metaphysics. Translated from ..."), up to where its long description begins: the first ';' or ' : '.
+fn catalogued_title(said: &str) -> String {
+    let end = [said.find(';'), said.find(" : ")].into_iter().flatten().min().unwrap_or(said.len());
+    let short = said[..end].trim().trim_end_matches([',', '.', ':']).trim();
+    (if short.is_empty() { said.trim() } else { short }).to_owned()
 }
 
 fn author(said: &str) -> Option<String> {
     const NOBODY: [&str; 9] =
         ["unknown", "anonymous", "(anonymous)", "administrator", "admin", "user", "owner", "author", "none"];
+    let said = catalogued_author(said);
     let known = said.chars().any(char::is_alphabetic) && !NOBODY.contains(&said.to_lowercase().as_str());
-    known.then(|| said.to_owned())
+    known.then_some(said)
+}
+
+/// The first of the names in a library catalogue's form ("Aristotle; Taylor, A. E. (Alfred Edward), 1869-1945"),
+/// where the others are those of translators and editors: without the fuller name in brackets, or the years of a life.
+fn catalogued_author(said: &str) -> String {
+    let first = said.split(';').map(str::trim).find(|a| !a.is_empty()).unwrap_or("");
+    let mut plain = String::new();
+    let mut depth = 0;
+    for c in first.chars() {
+        match c {
+            '(' | '[' => depth += 1,
+            ')' | ']' => depth = (depth - 1).max(0),
+            c if depth == 0 => plain.push(c),
+            _ => {}
+        }
+    }
+    let parts: Vec<&str> = plain.split(',').map(str::trim).filter(|p| !p.is_empty() && !p.contains(|c: char| c.is_ascii_digit())).collect();
+    let tidy = parts.join(", ");
+    if tidy.is_empty() { first.to_owned() } else { tidy }
 }
 
 /// The numbers printed on the pages, from the file's page labels.
@@ -289,6 +317,21 @@ mod tests {
         for good in ["The Republic", "Catch-22", "1984", "Documents of Vatican II", "Über das Erhabene"] {
             assert_eq!(title(good).as_deref(), Some(good));
         }
+    }
+
+    #[test]
+    fn catalogue_titles_and_names_are_tidied() {
+        let long = "Aristotle on his predecessors; being the first book of his Metaphysics. Translated from the text ed. of \
+                    W. Christ with introduction and notes by A.E. Taylor";
+        assert_eq!(title(long).as_deref(), Some("Aristotle on his predecessors"));
+        assert_eq!(title("The prince : a new translation").as_deref(), Some("The prince"));
+        assert_eq!(title("Being and Time").as_deref(), Some("Being and Time"));
+        assert_eq!(title("Ethics: Book One").as_deref(), Some("Ethics: Book One"));
+        assert_eq!(author("Aristotle; Taylor, A. E. (Alfred Edward), 1869-1945").as_deref(), Some("Aristotle"));
+        assert_eq!(author("Taylor, A. E. (Alfred Edward), 1869-1945").as_deref(), Some("Taylor, A. E."));
+        assert_eq!(author("Hannah Arendt").as_deref(), Some("Hannah Arendt"));
+        assert_eq!(author("Kant, Immanuel, 1724-1804").as_deref(), Some("Kant, Immanuel"));
+        assert_eq!(author("Unknown"), None);
     }
 
     #[test]
