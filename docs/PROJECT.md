@@ -26,8 +26,9 @@ web view. The model is Qwen, run by [Ollama](https://ollama.com) on the same PC.
 model.
 
 **State:** working and in daily use by one person, installed as `dist\Common.exe` (built on 2026-12-20, before the clean-up of
-2026-12-21). Everything is on the git branch `master`; there is no remote, so this folder is the only copy: look at `git status`
-before any `stash`, `reset` or `clean`. Not on sale: no installer, signature or updates (§11).
+2026-12-21). Everything is on the git branch `master`, and since 2026-12-21 also in a private repository on GitHub. What is not
+pushed is only in this folder: look at `git status` before any `stash`, `reset` or `clean`. Not on sale: no installer, signature or
+updates (§11).
 
 **Names.** The product is *Common*. *Common Book* is only its notes section. The repository folder, some comments and
 `docs/DESIGN.md` still use "Common Book" for the whole. The product's name is set in one place, `crates/cb-types/src/brand.rs`.
