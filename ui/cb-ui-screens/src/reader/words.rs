@@ -25,6 +25,8 @@ const SHORT: usize = 40;
 const BAR: f32 = 330.;
 /// How many times a footnote is asked for, when what stands before the caret changes while it is being written.
 const ASKED: usize = 4;
+/// How many pages before and after a page tell, with their words, whether a line of it ends inside a word.
+const NEAR: usize = 4;
 
 /// Words of the book, and where they are.
 pub(super) struct Passage {
@@ -96,8 +98,6 @@ pub(crate) fn quotation(words: &str, source: &str) -> String {
     quotation_cited(words, &format!("[^1]\n\n[^1]: {source}"))
 }
 
-/// The words as a quotation with the footnote that cites their work: its mark, an empty line, and the note, as the
-/// core gives it (`cite_book`).
 /// Puts a quotation in the essay at its caret, its footnote citing the book at this place. The footnote is told from
 /// what was cited before the caret (a work cited before is cited shorter), so it is asked for with what stands before
 /// the caret when the words go in: the writer may type, or move the caret, while it is being written. When that changed
@@ -137,6 +137,8 @@ pub(super) async fn insert_cited(
     }
 }
 
+/// The words as a quotation with the footnote that cites their work: its mark, an empty line, and the note, as the
+/// core gives it (`cite_book`).
 pub(crate) fn quotation_cited(words: &str, footnote: &str) -> String {
     let words = words.trim();
     let short = words.split_whitespace().count() < SHORT && !words.contains('\n');
@@ -259,19 +261,46 @@ impl ReaderScreen {
             return Some(Passage { words: m.words.clone(), from: m.label.clone(), to: m.label.clone(), parts });
         }
         let (a, b) = self.selected?;
-        let on: Range<usize> = a.0.min(b.0)..a.0.max(b.0) + 1;
-        for page in on.clone() {
+        let (first, last) = (a.0.min(b.0), a.0.max(b.0));
+        for page in first..last + 1 {
             self.text_of(page);
         }
-        let there = on.filter_map(|page| Some((page, self.selected_on(page)?)));
+        // Where the words run on to the next page, what stands below the text (notes, the page's number) is left out,
+        // and so is what stands above it on the next (its running head and number).
+        let there = (first..last + 1).filter_map(|page| {
+            let (mut range, text) = (self.selected_on(page)?, self.texts.get(&page)?);
+            if page < last {
+                range.end = range.end.min(text.body_end()).max(range.start);
+            }
+            if page > first {
+                range.start = range.start.max(text.body_start()).min(range.end);
+            }
+            Some((page, range))
+        });
         let parts: Vec<_> = there.filter(|(page, range)| !self.words_on(*page, range.clone()).is_empty()).collect();
-        let words = parts.iter().map(|(page, range)| self.words_on(*page, range.clone())).collect::<Vec<_>>().join(" ");
+        let mut words = String::new();
+        let mut before: Option<usize> = None;
+        for (page, range) in &parts {
+            let these = self.words_on(*page, range.clone());
+            words = match before.and_then(|p| Some((p, self.texts.get(&p)?))) {
+                Some((p, text)) => text.quote_on(&words, &these, &self.near(p)),
+                None => these,
+            };
+            before = Some(*page);
+        }
         let (from, to) = (self.label(parts.first()?.0), self.label(parts.last()?.0));
         Some(Passage { words, from, to, parts })
     }
 
     fn words_on(&self, page: usize, range: Range<usize>) -> String {
-        self.texts.get(&page).map(|t| t.quote(range).trim().to_owned()).unwrap_or_default()
+        let near = self.near(page);
+        self.texts.get(&page).map(|t| t.quote_among(range, &near).trim().to_owned()).unwrap_or_default()
+    }
+
+    /// The words of the pages near one that are at hand, but not its own.
+    fn near(&self, page: usize) -> Vec<&cb_pdf::PageText> {
+        let pages = page.saturating_sub(NEAR)..page + NEAR + 1;
+        pages.filter(|p| *p != page).filter_map(|p| self.texts.get(&p).map(|t| &**t)).collect()
     }
 
     /// Puts the words in the essay used last, at its caret, and marks them in the book. The footnote cites the book as

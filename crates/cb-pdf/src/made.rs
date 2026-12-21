@@ -128,6 +128,71 @@ pub fn margined(pages: &[(&[&str], &[(usize, &str)])], x: f32) -> Vec<u8> {
     write_as(&pages, "", "", "<< /Title (Republic) /Author (Plato) >>")
 }
 
+/// Two pages of a printed book: a running head and the page's number at the top, the text, and below it a note in
+/// smaller type and the number. The last line of the first page ends in a word divided by a hyphen ("funda-"), which
+/// the second page goes on with.
+pub fn with_notes() -> Vec<u8> {
+    let at = |x: f32, top: f32, size: f32, words: &str| {
+        format!("BT /F1 {size} Tf {x} {} Td ({}) Tj ET\n", SIZE.1 - top, escaped(words))
+    };
+    let head = "ARISTOTLE ON HIS PREDECESSORS.";
+    let first = [
+        at(100.0, 40.0, 10.0, head),
+        at(LEFT, BASE, 10.0, "All mankind have an instinctive desire of"),
+        at(LEFT, BASE + LINE, 10.0, "knowledge. This is shown by the delight"),
+        at(LEFT, BASE + 2.0 * LINE, 10.0, "we take in our senses, which are loved"),
+        at(LEFT, BASE + 3.0 * LINE, 10.0, "both as to what its funda-"),
+        at(LEFT, BASE + 5.0 * LINE, 7.0, "1 i. e., The heavenly bodies, as below."),
+        at(200.0, BASE + 6.0 * LINE, 7.0, "24"),
+    ];
+    let second = [
+        at(LEFT, 40.0, 10.0, "25"),
+        at(100.0, 40.0, 10.0, head),
+        at(LEFT, BASE, 10.0, "mental character is the same in all"),
+        at(LEFT, BASE + LINE, 10.0, "and the rest of the page goes on."),
+    ];
+    write(&[first.concat(), second.concat()], "", "")
+}
+
+/// The leaves before a scanned book's text: a cloth cover (dark red, its title small in gold), a blank leaf with a
+/// speck on it, and the first page of text.
+pub fn covers() -> Vec<u8> {
+    let cover = "0.45 0.08 0.1 rg 0 0 420 595 re f 0.8 0.65 0.3 rg 160 420 100 8 re f".to_owned();
+    let blank = "0.3 g 200 300 2 2 re f".to_owned();
+    write(&[cover, blank, lines(PAGES[0])], "", "")
+}
+
+/// A page whose hidden words are drawn as a scan's are, each where it stands, with wide spaces between some: a running
+/// head of three parts and the page's number, three lines of text in larger type, and in the type of the head and of the
+/// notes, a note's line with "of" set apart; then a line with a space where "of" stands, and the word drawn over the
+/// space, squeezed.
+pub fn drawn_apart() -> Vec<u8> {
+    let at = |x: f32, top: f32, size: f32, words: &str| {
+        format!("BT /F1 {size} Tf {x} {} Td ({}) Tj ET\n", SIZE.1 - top, escaped(words))
+    };
+    let mut page = [
+        at(44.0, 40.0, 10.0, "70"),
+        at(69.0, 40.0, 10.0, "ARISTOTLE"),
+        at(133.0, 40.0, 10.0, "ON"),
+        at(155.0, 40.0, 10.0, "HIS PREDECESSORS."),
+        at(LEFT, 70.0, 12.0, "of mere experience, thus implying that"),
+        at(LEFT, 88.0, 12.0, "is rather to be ascribed to men in all"),
+        at(LEFT, 106.0, 12.0, "proportion to their knowledge. This is"),
+        at(LEFT, 124.0, 12.0, "because the former class know the reason"),
+        at(LEFT, 142.0, 12.0, "for the thing; the latter not. Persons of"),
+        at(LEFT, 160.0, 12.0, "mere experience know the that, but not why"),
+        at(LEFT, 190.0, 10.0, "2 The remainder"),
+        at(LEFT + 15.0 * WIDE + 10.0, 190.0, 10.0, "of"),
+        at(LEFT + 17.0 * WIDE + 20.0, 190.0, 10.0, "the sentence, which is not commented"),
+        at(LEFT, 208.0, 10.0, "The remainder the sentence, which is not"),
+        format!("BT /F1 10 Tf 30 Tz {} {} Td (of) Tj ET\n", LEFT + 13.0 * WIDE + 0.6, SIZE.1 - 208.0),
+        at(LEFT, 226.0, 10.0, "upon by Alexander."),
+    ]
+    .concat();
+    page.pop();
+    write(&[page], "", "")
+}
+
 /// The same book, but it needs a password.
 pub fn locked() -> Vec<u8> {
     // The empty password does not give these keys, so the file cannot be opened without the right one.
