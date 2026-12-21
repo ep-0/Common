@@ -1,6 +1,6 @@
 ﻿//! A trial on a real book (CB_REAL_EPUB), not part of the suite: how long the reader takes with it, and what it does.
 
-#![allow(unsafe_code)]
+#![cfg_attr(windows, allow(unsafe_code))]
 
 mod common;
 
@@ -15,6 +15,8 @@ use common::{H, essay_with_text, futures_block, open, open_on};
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AppContext as _, Entity};
 
+/// What Windows tells of the memory a process uses.
+#[cfg(windows)]
 #[repr(C)]
 #[derive(Default)]
 struct Pmc {
@@ -30,18 +32,26 @@ struct Pmc {
     peak_pagefile: usize,
 }
 
+#[cfg(windows)]
 #[link(name = "kernel32")]
 unsafe extern "system" {
     fn GetCurrentProcess() -> isize;
     fn K32GetProcessMemoryInfo(p: isize, c: *mut Pmc, cb: u32) -> i32;
 }
 
+/// The memory the test uses now (on Windows; elsewhere it is not measured).
+#[cfg(windows)]
 fn mem() -> String {
     let mut m = Pmc { cb: std::mem::size_of::<Pmc>() as u32, ..Pmc::default() };
     unsafe {
         K32GetProcessMemoryInfo(GetCurrentProcess(), &mut m, m.cb);
     }
     format!("ws {} MB (peak {} MB), private {} MB", m.ws >> 20, m.peak_ws >> 20, m.pagefile >> 20)
+}
+
+#[cfg(not(windows))]
+fn mem() -> String {
+    "not measured".into()
 }
 
 fn path() -> String {
@@ -482,4 +492,78 @@ fn real_book_big_selection() {
     let id = h.cx.update(|cx| reader.read(cx).id);
     let marks = futures_block(h.core.book_marks(id));
     eprintln!("BIG marks: {:?}", marks.iter().map(|m| (m.page, m.start, m.end, m.words.len(), m.label.clone())).collect::<Vec<_>>());
+}
+
+/// Where the memory goes when the book is opened: the memory after each task that changed it much, one task at a time,
+/// and after the parts the reader is made of, done alone.
+#[test]
+#[ignore]
+fn real_book_memory() {
+    let mut h = open(Screen::Book);
+    eprintln!("MEM at start: {}", mem());
+    let t = Instant::now();
+    let book = cb_epub::open(std::path::Path::new(&path())).expect("the book");
+    eprintln!("MEM after cb_epub::open alone ({:?}): {}", t.elapsed(), mem());
+    let mut md = String::new();
+    for c in &book.chapters {
+        for b in &c.blocks {
+            md.push_str(&b.text());
+            md.push_str("\n\n");
+        }
+    }
+    let parsed = cb_richtext::Editor::from_markdown(&md);
+    eprintln!("MEM with the parsed text too ({} bytes, {} blocks): {}", md.len(), parsed.doc.blocks.len(), mem());
+    drop((parsed, md, book));
+    eprintln!("MEM after dropping them: {}", mem());
+
+    let ws = h.ws.clone();
+    let before = h.cx.update(|cx| ws.read(cx).tabs.len());
+    let opened = Instant::now();
+    h.with(&ws, |ws, window, cx| ws.read_pdf(PathBuf::from(path()), window, cx));
+    let mut reader: Option<Entity<ReaderScreen>> = None;
+    let mut shown = false;
+    let state = |h: &mut H, reader: &Option<Entity<ReaderScreen>>| {
+        let Some(r) = reader else { return "no tab".to_owned() };
+        h.cx.update(|cx| format!("text {}", r.read(cx).epub_is_open()))
+    };
+    let mut last = mem_mb();
+    for round in 0..80 {
+        loop {
+            let step = Instant::now();
+            if !h.cx.executor().tick() {
+                break;
+            }
+            let took = step.elapsed();
+            if reader.is_none() && h.cx.update(|cx| ws.read(cx).tabs.len() > before) {
+                reader = Some(h.active::<ReaderScreen>());
+            }
+            let now = mem_mb();
+            if now.abs_diff(last) > 8 || took > Duration::from_millis(50) {
+                eprintln!("TASK at {:?} (round {round}) took {took:?}: {} MB -> {} MB; {}", opened.elapsed(), last, now, state(&mut h, &reader));
+            }
+            last = now;
+        }
+        if !shown && reader.as_ref().is_some_and(|r| h.cx.update(|cx| r.read(cx).epub_is_open())) {
+            shown = true;
+            eprintln!("SHOWN at {:?}: {}", opened.elapsed(), mem());
+        }
+        if shown {
+            let t = Instant::now();
+            h.render();
+            let now = mem_mb();
+            if now.abs_diff(last) > 8 {
+                eprintln!("FRAME at {:?} (round {round}) took {:?}: {} MB -> {} MB", opened.elapsed(), t.elapsed(), last, now);
+            }
+            last = now;
+        }
+        h.cx.executor().advance_clock(Duration::from_millis(100));
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    eprintln!("MEM at the end: {}", mem());
+}
+
+/// The working set in MB.
+fn mem_mb() -> usize {
+    let m = mem();
+    m.strip_prefix("ws ").and_then(|s| s.split(' ').next()).and_then(|s| s.parse().ok()).unwrap_or_default()
 }
