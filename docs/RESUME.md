@@ -6,6 +6,35 @@ All workflow progress is journaled: resuming re-uses every finished agent and on
 
 **What to build next: [`TODO.md`](TODO.md)** (2026-12-18).
 
+**Ideas 37 to 45 (2026-12-20, evening): built, NOT installed, NOT fully tested.** Chosen: 37 where I stopped, 38 the same essay
+on both sides, 41 from the quotation back to the book, 42 Stephanus and Bekker numbers, 43 scanned books (Windows' own text
+recognition), 44 EPUB beside the essay, 45 dropped files and books in the bibliography (`TODO.md`, "Proposed later on
+2026-12-20"). They are on branch **`ideas-37-45`**; `master` still matches the installed `dist\Common.exe` (ideas 20 to 36).
+Database step 12 (`where_stopped`) is new. State when work stopped (the disk was full):
+- Four builders, then two reviews (6 essay-side and 18 book-side faults) and a trial on two real books: Plato's complete
+  Dialogues (Standard Ebooks EPUB) and Taylor's 1907 Metaphysics I (Internet Archive scan). The books are kept in
+  `target\paused\real-books`; the trial tests are in the tree as `#[ignore]` tests that take the book's path from an
+  environment variable (`tests/real_epub.rs`, `tests/real_scan.rs`, `crates/cb-epub/tests/real_book.rs`,
+  `crates/cb-pdf/tests/real_scan.rs`, `crates/cb-ocr/tests/real_scan.rs`; see the top of each).
+- Fixes joined and independently checked: essay side (second view numbers, focus, place; note emptied), citing (fake = real
+  core, a renamed book stays one work), EPUB file hardening (entity expansion, hostile spines), PDF/scan faults, EPUB view
+  speed (open and Find off the window's thread). Their checkers' remaining points were settled at the join.
+- Joined but NOT independently checked (the fixers stopped at 18:16-18:25): quotations from real scans (OCR line order,
+  margin numbers, sparse Bekker marks, words broken at line ends), EPUB footnote places ("Republic, bk. VII"), EPUB view
+  follow-up (Find past its 5,000-hit cap, final sigma, italics). Not finished: branch `ideas-37-45-unfinished-scans` (one
+  commit on top of the scans fix, never built): look at it, take what is sound.
+- `cargo check --workspace --all-targets` passed on the branch at 18:26 with no warnings. The tests were NOT run after the last
+  joins. What is still open is in `target\paused\lanes-tools\trial-findings.md`, `epub-screen-findings.md` and
+  `join-notes.md` (most of it fixed since; check each against the code). Not found yet: memory grows by about 110 MB
+  (release) soon after opening the 3 MB Dialogues EPUB.
+- Next: check the three unchecked fixes, run every test (`target\paused\fulltest.ps1`), run the real-book tests again, build,
+  quiet trial, save `dist\Common.exe` as `target\paused\Common-before-37.exe`, install, tick `TODO.md`; merge into `master`
+  only at the person's word.
+- **Disk:** today's copies built side by side with different temporary versions (`apart.py`) and filled the build folder
+  `target\p1` to 471 GB, leaving the disk with 9 GB; it was deleted. Next time: at most two copies building at once, one
+  build folder, and delete it (`rd /s /q target\p1`) at the end of each round. The scripts used are kept in
+  `target\paused\lanes-tools` (`apart.py`, `check.ps1`, `edit.py`, `clash.py`, `BRIEF2.md`).
+
 **Renamed (2026-12-18):** the product is **Common**; "Common Book" is now only the notes section inside it. The name lives
 in `crates/cb-types/src/brand.rs` (that file says what else to change next time). On the first start the app copies notes,
 settings and keys from the `CommonBook` AppData folders (`cb_core::adopt_previous`, `cb_store::copy_database`); the old

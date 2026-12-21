@@ -193,7 +193,8 @@ reading.
 
 ## Proposed later on 2026-12-20
 
-Chosen the same day: 37, 38, 41 to 45. Turned down, and not to be proposed again: 39 logic and Greek symbols, 40 honest
+Chosen the same day: 37, 38, 41 to 45; built on branch `ideas-37-45`, not yet installed or fully tested (see `RESUME.md`).
+Turned down, and not to be proposed again: 39 logic and Greek symbols, 40 honest
 quotations, 46 notes as plain files, 47 Zotero and BibTeX, 48 a book from essays, 49 LaTeX, 50 blind review. Already there, so not
 proposed: typewriter scrolling, citation styles.
 
