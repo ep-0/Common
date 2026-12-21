@@ -269,3 +269,68 @@ fn a_quotation_leads_back_to_its_words_in_the_book() {
     h.with(&essay, |e, window, cx| e.open_cited_book(window, cx));
     h.settle("the words chosen again", |cx| view.read(cx).editor.selected_text() == "one swallow does not make a summer");
 }
+
+/// Right-clicks the middle of the words selected in the book's text, as with the mouse.
+fn right_click_selected(h: &mut H, reader: &Entity<ReaderScreen>) {
+    let view = h.cx.update(|cx| reader.read(cx).epub_text()).expect("the text");
+    h.with(&view, |v, _, cx| {
+        v.shared.borrow_mut().autoscroll = true;
+        cx.notify();
+    });
+    h.render();
+    h.render();
+    let at = h.cx.update(|cx| {
+        let v = view.read(cx);
+        let selected = v.editor.selection();
+        let shared = v.shared.borrow();
+        let placed = shared.placed(selected.head.block).expect("the words are on the page");
+        let l = &placed.layout;
+        let middle = (selected.anchor.offset + selected.head.offset) / 2;
+        let p = placed.origin + l.text_origin + l.position(middle, cb_richtext::Affinity::Downstream);
+        gpui_kit::point(p.x, p.y + l.m.line_height / 2.)
+    });
+    let mut vcx = gpui_kit::VisualTestContext::from_window(h.any(), &h.cx);
+    vcx.simulate_mouse_down(at, gpui_kit::MouseButton::Right, gpui_kit::Modifiers::default());
+    vcx.simulate_mouse_up(at, gpui_kit::MouseButton::Right, gpui_kit::Modifiers::default());
+    h.render();
+    h.render();
+}
+
+/// Clicks the item of the open menu called `name` (the bar has buttons of the same names).
+fn choose(h: &mut H, name: &str) {
+    use gpui_kit::AppContext as _;
+    use gpui_kit::test::TestQueryExt as _;
+    let any = h.any();
+    let item = h.cx.update_window(any, |_, window, _| {
+        let all = window.find_all_by_label(name);
+        all.into_iter().find(|e| e.role() == Some(gpui_kit::Role::MenuItem)).map(|e| e.bounds().center())
+    });
+    let at = item.expect("the window").unwrap_or_else(|| panic!("no {name:?} in the menu"));
+    common::click(h, at.x.into(), at.y.into());
+}
+
+#[test]
+fn the_menu_of_selected_words_marks_and_quotes_them() {
+    let mut h = open(Screen::Essay { doc: None });
+    let (_, editor) = essay_with_text(&mut h);
+    let reader = book(&mut h, &shelf("republic"));
+    let id = h.cx.update(|cx| reader.read(cx).id);
+    let view = h.cx.update(|cx| reader.read(cx).epub_text()).expect("the text");
+
+    select(&mut h, &reader, "went down yesterday");
+    right_click_selected(&mut h, &reader);
+    assert_eq!(h.cx.update(|cx| view.read(cx).editor.selected_text()), "went down yesterday", "the right click keeps the words");
+    choose(&mut h, "Mark");
+    assert_eq!(marks(&mut h, id, 1), [(0, "went down yesterday".to_owned(), "bk. I".to_owned())]);
+    assert_eq!(h.cx.update(|cx| view.read(cx).underlined.len()), 1, "the mark has a line under it");
+
+    select(&mut h, &reader, "finished our prayers");
+    right_click_selected(&mut h, &reader);
+    choose(&mut h, "Quote in essay");
+    let quoted = editor.clone();
+    h.settle("the quotation", |cx| quoted.read(cx).save_markdown().contains("finished our prayers"));
+    let text = h.cx.update(|cx| editor.read(cx).save_markdown());
+    assert!(text.contains("\u{201c}finished our prayers\u{201d}[^plato"), "{text}");
+    assert!(text.contains("]: Plato, *The Republic*, bk. I."), "{text}");
+    assert_eq!(marks(&mut h, id, 2).len(), 2, "quoted words are marked too");
+}

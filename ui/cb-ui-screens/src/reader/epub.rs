@@ -68,8 +68,11 @@ pub(super) struct Epub {
 
 struct Finding {
     input: Entity<InputState>,
+    /// Where the words were found, in the order Next goes through them.
     hits: Vec<(BlockId, Range<usize>)>,
     at: Option<usize>,
+    /// The book has places `hits` leave out: going on past the last, or back before the first, looks again.
+    more: bool,
     /// The words the hits are for. While the box holds others, the book is still being looked through.
     sought: String,
     looking: Option<Task<()>>,
@@ -158,37 +161,78 @@ fn fold_into(words: &str, into: &mut String) {
         }
         let mut small = ch.to_lowercase();
         match (small.next(), small.next()) {
+            // Greek writes σ as ς at the end of a word, and has one capital for both: "ΟΔΟΣ" is "οδος". Both are as
+            // long as Σ.
+            (Some('ς'), None) => into.push('σ'),
             (Some(s), None) if s.len_utf8() == ch.len_utf8() => into.push(s),
             _ => into.push(ch),
         }
     }
 }
 
-/// Where the words are in the book (at most `MOST_FOUND` places), as paragraphs and bytes in them, and which of them is
-/// the first from a paragraph on. Capitals do not count.
-fn find_in(folded: &str, begins: &[usize], wanted: &str, from: usize) -> (Vec<(usize, Range<usize>)>, Option<usize>) {
+/// What Find found: places as paragraphs and bytes in them, in the order Next goes through them.
+#[derive(Debug, Default, PartialEq)]
+struct Found {
+    hits: Vec<(usize, Range<usize>)>,
+    /// The book has places these leave out: Next past the last of them, or Previous before the first, looks on.
+    more: bool,
+}
+
+/// The places of words (small letters) in the book's words for finding, from a byte of it on to the end: where each
+/// begins, and its paragraph. Words that would run on into the next paragraph are not there.
+fn places<'a>(folded: &'a str, begins: &'a [usize], sought: &'a str, from: usize) -> impl Iterator<Item = (usize, usize)> + 'a {
+    folded[from..].match_indices(sought).map(move |(at, _)| at + from).filter_map(move |at| {
+        let ix = begins.partition_point(|b| *b <= at).saturating_sub(1);
+        let runs_on = begins.get(ix + 1).is_some_and(|next| at + sought.len() >= *next);
+        (!runs_on).then_some((at, ix))
+    })
+}
+
+/// Where the words are in the book, capitals aside: at most `MOST_FOUND` places. Forward, the first is the first at or
+/// after `from` (a byte of the words for finding), and they go on round the end of the book; backward, the last is
+/// the last before `from`, and they are those that come before it, round the beginning. Either way the next place
+/// from `from` is among them, however many there are.
+fn find_in(folded: &str, begins: &[usize], wanted: &str, from: usize, forward: bool) -> Found {
     let mut sought = String::with_capacity(wanted.len());
     fold_into(wanted, &mut sought);
-    let (mut hits, mut here) = (Vec::new(), None);
-    if sought.is_empty() {
-        return (hits, here);
+    let from = from.min(folded.len());
+    if sought.is_empty() || !folded.is_char_boundary(from) {
+        return Found::default();
     }
-    for (at, _) in folded.match_indices(sought.as_str()) {
-        let ix = begins.partition_point(|b| *b <= at).saturating_sub(1);
-        // Words that would run on into the next paragraph are not there.
-        if begins.get(ix + 1).is_some_and(|next| at + sought.len() >= *next) {
-            continue;
-        }
-        if here.is_none() && ix >= from {
-            here = Some(hits.len());
-        }
+    let sought = sought.as_str();
+    let hit = |(at, ix): (usize, usize)| {
         let start = at - begins[ix];
-        hits.push((ix, start..start + sought.len()));
-        if hits.len() == MOST_FOUND {
-            break;
-        }
+        (ix, start..start + sought.len())
+    };
+    let before = move || places(folded, begins, sought, 0).take_while(move |(at, _)| *at < from);
+    if forward {
+        let mut all = places(folded, begins, sought, from).chain(before());
+        let hits = all.by_ref().take(MOST_FOUND).map(hit).collect();
+        return Found { hits, more: all.next().is_some() };
     }
-    (hits, here)
+    // The last of those before, and if they are not enough, the last of the book's before them.
+    let mut last = std::collections::VecDeque::with_capacity(MOST_FOUND);
+    let mut more = false;
+    for place in before() {
+        if last.len() == MOST_FOUND {
+            last.pop_front();
+            more = true;
+        }
+        last.push_back(place);
+    }
+    let room = MOST_FOUND - last.len();
+    let mut end = std::collections::VecDeque::with_capacity(room.min(1024));
+    for place in places(folded, begins, sought, from) {
+        if end.len() == room {
+            more = true;
+            if room == 0 {
+                break;
+            }
+            end.pop_front();
+        }
+        end.push_back(place);
+    }
+    Found { hits: end.into_iter().chain(last).map(hit).collect(), more }
 }
 
 /// Where a mark's words are in its chapter's text now: where they were kept, else the nearest place within a few pages
@@ -234,14 +278,15 @@ fn line(block: &cb_epub::Block) -> String {
         let before = lead.chars().last().or_else(|| ix.checked_sub(1).and_then(|i| spans[i].0.chars().last()));
         let after = trail.chars().next().or_else(|| spans.get(ix + 1).and_then(|s| s.0.chars().next()));
         // Italics that begin or end with a mark (".", "'") right beside a letter would not open or close: "*word.*s"
-        // stays as it is typed. Those marks are left upright, outside the run.
+        // stays as it is typed. Those marks are left upright, outside the run, and so are the spaces after (or before)
+        // them: italics cannot begin or end with a space either ("word*— and so*" would not read as italics).
         let (mut upright_before, mut core) = ("", core);
         if before.is_some_and(char::is_alphanumeric) {
-            (upright_before, core) = core.split_at(core.len() - core.trim_start_matches(is_mark).len());
+            (upright_before, core) = core.split_at(core.len() - core.trim_start_matches(is_mark).trim_start().len());
         }
         let mut upright_after = "";
         if after.is_some_and(char::is_alphanumeric) {
-            (core, upright_after) = core.split_at(core.trim_end_matches(is_mark).len());
+            (core, upright_after) = core.split_at(core.trim_end_matches(is_mark).trim_end().len());
         }
         if core.is_empty() {
             text.push_str(&escaped(words));
@@ -292,6 +337,12 @@ impl Epub {
         let top = self.top(cx);
         let chapter = self.chapter_of(top as usize);
         (chapter as u32, (top - self.starts[chapter] as f32).max(0.))
+    }
+
+    /// Where these words of a paragraph are in the words for finding.
+    fn place_in_folded(&self, (id, range): &(BlockId, Range<usize>)) -> Option<Range<usize>> {
+        let begin = self.begins.get(*self.index.get(id)?)?;
+        Some(begin + range.start..begin + range.end)
     }
 
     /// Where a paragraph's words begin in the text of its chapter.
@@ -656,7 +707,8 @@ impl ReaderScreen {
                 InputEvent::PressEnter { shift, .. } => this.next_found_epub(!*shift, cx),
                 _ => {}
             });
-            e.finding = Some(Finding { input, hits: Vec::new(), at: None, sought: String::new(), looking: None, _sub: sub });
+            e.finding =
+                Some(Finding { input, hits: Vec::new(), at: None, more: false, sought: String::new(), looking: None, _sub: sub });
         }
         if let Some(f) = &e.finding {
             let input = f.input.clone();
@@ -669,28 +721,42 @@ impl ReaderScreen {
     /// count.
     fn search_epub(&mut self, cx: &mut Context<Self>) {
         let Some(e) = &mut self.epub else { return };
-        // The first one from the top of the window on is shown.
-        let top = e.top(cx) as usize;
+        // The first one from where one is on is shown: from the one shown now, as more letters are typed, else from
+        // the top of the window. Never from the beginning of the book, however many places there are before.
+        let shown = e.finding.as_ref().and_then(|f| f.hits.get(f.at?)).and_then(|hit| e.place_in_folded(hit));
+        let top = e.begins.get(e.top(cx) as usize).copied().unwrap_or_default();
+        let from = shown.map_or(top, |r| r.start);
         let Some(f) = &mut e.finding else { return };
         let wanted = f.input.read(cx).value().trim().to_owned();
         // What was being looked for before is not wanted any more.
         f.looking = None;
         if wanted.is_empty() {
-            return self.found_epub(wanted, Vec::new(), None, cx);
+            return self.found_epub(wanted, Found::default(), true, cx);
         }
+        self.look_epub(wanted, from, true, Some(TYPED), cx);
+    }
+
+    /// Looks for the words in the whole book from a place in its words for finding, away from the window, after a
+    /// pause if one is given.
+    fn look_epub(&mut self, wanted: String, from: usize, forward: bool, after: Option<Duration>, cx: &mut Context<Self>) {
+        let Some(e) = &mut self.epub else { return };
         let (folded, begins) = (e.folded.clone(), e.begins.clone());
+        let Some(f) = &mut e.finding else { return };
         f.looking = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(TYPED).await;
+            if let Some(after) = after {
+                cx.background_executor().timer(after).await;
+            }
             let sought = wanted.clone();
-            let found = cx.background_executor().spawn(async move { find_in(&folded, &begins, &sought, top) });
-            let (hits, here) = found.await;
-            this.update(cx, |this, cx| this.found_epub(wanted, hits, here, cx)).ok();
+            let found = cx.background_executor().spawn(async move { find_in(&folded, &begins, &sought, from, forward) });
+            let found = found.await;
+            this.update(cx, |this, cx| this.found_epub(wanted, found, forward, cx)).ok();
         }));
         cx.notify();
     }
 
-    /// The words were looked for: what was found is lit, and the first from where one is is chosen.
-    fn found_epub(&mut self, wanted: String, found: Vec<(usize, Range<usize>)>, here: Option<usize>, cx: &mut Context<Self>) {
+    /// The words were looked for: what was found is lit, and the first from where one is is chosen (the last, if
+    /// one went back).
+    fn found_epub(&mut self, wanted: String, found: Found, forward: bool, cx: &mut Context<Self>) {
         let Some(e) = &mut self.epub else { return };
         let Some(f) = &mut e.finding else { return };
         // Other words were typed meanwhile: these are not for them.
@@ -698,9 +764,10 @@ impl ReaderScreen {
             return;
         }
         let blocks = &e.view.read(cx).editor.doc.blocks;
-        let hits: Vec<_> = found.into_iter().filter_map(|(ix, r)| blocks.get(ix).map(|b| (b.id, r))).collect();
-        f.at = here.or((!hits.is_empty()).then_some(0));
+        let hits: Vec<_> = found.hits.into_iter().filter_map(|(ix, r)| blocks.get(ix).map(|b| (b.id, r))).collect();
+        f.at = (!hits.is_empty()).then(|| if forward { 0 } else { hits.len() - 1 });
         f.hits = hits.clone();
+        f.more = found.more;
         f.sought = wanted;
         f.looking = None;
         e.view.update(cx, |v, cx| {
@@ -712,8 +779,22 @@ impl ReaderScreen {
     }
 
     fn next_found_epub(&mut self, forward: bool, cx: &mut Context<Self>) {
-        let Some(f) = self.epub.as_mut().and_then(|e| e.finding.as_mut()).filter(|f| !f.hits.is_empty()) else { return };
+        let Some(e) = self.epub.as_ref() else { return };
+        // While the book is being looked through, what it finds is chosen when it comes.
+        let Some(f) = e.finding.as_ref().filter(|f| !f.hits.is_empty() && f.looking.is_none()) else { return };
         let many = f.hits.len();
+        // Past the places found, while the book has more: it is looked through again from the last (or the first).
+        let beyond = match (f.at, forward) {
+            (Some(at), true) if f.more && at + 1 == many => f.hits.last(),
+            (Some(0), false) if f.more => f.hits.first(),
+            _ => None,
+        };
+        if let Some(place) = beyond.and_then(|hit| e.place_in_folded(hit)) {
+            let from = if forward { place.end } else { place.start };
+            let wanted = f.sought.clone();
+            return self.look_epub(wanted, from, forward, None, cx);
+        }
+        let Some(f) = self.epub.as_mut().and_then(|e| e.finding.as_mut()) else { return };
         f.at = Some(match (f.at, forward) {
             (Some(at), true) => (at + 1) % many,
             (Some(at), false) => (at + many - 1) % many,
@@ -990,6 +1071,14 @@ mod tests {
         assert_eq!(read(vec![span("(", false), span("[sic]", true), span(")", false)], 1..6), ("([sic])".into(), true));
     }
 
+    #[test]
+    fn italics_do_not_begin_or_end_with_a_space_once_a_mark_is_left_out() {
+        // "word" and then "— and so" in italics: the dash and the space stay upright, "and so" is in italics.
+        assert_eq!(read(vec![span("word", false), span("\u{2014} and so", true), span(" on", false)], 8..14), ("word\u{2014} and so on".into(), true));
+        assert_eq!(read(vec![span("so far \u{2014}", true), span("word", false)], 0..6), ("so far \u{2014}word".into(), true));
+        assert_eq!(read(vec![span("a", false), span(". \u{2018}b\u{2019} .", true), span("c", false)], 3..10), ("a. \u{2018}b\u{2019} .c".into(), true));
+    }
+
     fn folded(texts: &[&str]) -> (String, Vec<usize>) {
         let (mut all, mut begins) = (String::new(), Vec::new());
         for text in texts {
@@ -1007,23 +1096,66 @@ mod tests {
         let texts = ["Stra\u{df}e and \u{130}stanbul SOUL", "the Soul is", "so", "ul"];
         let (all, begins) = folded(&texts);
         assert_eq!(all.len(), texts.join("\n").len());
-        let (hits, here) = find_in(&all, &begins, "soul", 1);
+        let Found { hits, more } = find_in(&all, &begins, "soul", begins[1], true);
         assert_eq!(hits.len(), 2, "{hits:?}");
+        assert!(!more);
         assert!(hits.iter().all(|(ix, r)| texts[*ix][r.clone()].eq_ignore_ascii_case("soul")));
-        assert_eq!(here, Some(1));
-        let (hits, _) = find_in(&all, &begins, "\u{130}STANBUL", 0);
+        assert_eq!(hits[0].0, 1, "the first from the second paragraph on, then round the end");
+        let hits = find_in(&all, &begins, "\u{130}STANBUL", 0, true).hits;
         assert_eq!(hits.iter().map(|(ix, r)| &texts[*ix][r.clone()]).collect::<Vec<_>>(), ["\u{130}stanbul"]);
-        let (hits, _) = find_in(&all, &begins, "STRASSE", 0);
-        assert!(hits.is_empty());
-        let (hits, _) = find_in(&all, &begins, "stra\u{df}e", 0);
-        assert_eq!(hits, [(0, 0..7)]);
+        assert!(find_in(&all, &begins, "STRASSE", 0, true).hits.is_empty());
+        assert_eq!(find_in(&all, &begins, "stra\u{df}e", 0, true).hits, [(0, 0..7)]);
+    }
+
+    #[test]
+    fn a_final_sigma_is_the_same_letter() {
+        let texts = ["\u{3b7} \u{3bf}\u{3b4}\u{3bf}\u{3c2} \u{3ba}\u{3b1}\u{3b9}", "\u{39f}\u{394}\u{39f}\u{3a3}"];
+        let (all, begins) = folded(&texts);
+        assert_eq!(all.len(), texts.join("\n").len());
+        // "ΟΔΟΣ" finds "οδος", and "οδος" finds "ΟΔΟΣ".
+        let hits = find_in(&all, &begins, texts[1], 0, true).hits;
+        assert_eq!(hits.iter().map(|(ix, r)| &texts[*ix][r.clone()]).collect::<Vec<_>>(), ["\u{3bf}\u{3b4}\u{3bf}\u{3c2}", texts[1]]);
+        assert_eq!(find_in(&all, &begins, "\u{3bf}\u{3b4}\u{3bf}\u{3c2}", 0, true).hits.len(), 2);
     }
 
     #[test]
     fn finding_stops_at_so_many_places() {
         let many = "a ".repeat(MOST_FOUND + 100);
         let (all, begins) = folded(&[&many]);
-        assert_eq!(find_in(&all, &begins, "A", 0).0.len(), MOST_FOUND);
+        let found = find_in(&all, &begins, "A", 0, true);
+        assert_eq!((found.hits.len(), found.more), (MOST_FOUND, true));
+    }
+
+    #[test]
+    fn the_next_place_is_found_however_many_come_before() {
+        // Many places early in the book, and one where the reader is.
+        let early = "the soul ".repeat(MOST_FOUND + 10);
+        let texts = [early.as_str(), "nothing here", "the soul is here", "the end"];
+        let (all, begins) = folded(&texts);
+        let found = find_in(&all, &begins, "soul", begins[1], true);
+        assert_eq!(found.hits[0], (2, 4..8), "the next from where one is, not the first in the book");
+        assert_eq!(found.hits.len(), MOST_FOUND);
+        assert!(found.more);
+        // On from the last of those: round the end, to the ones not found before.
+        let (ix, r) = found.hits.last().unwrap().clone();
+        let on = find_in(&all, &begins, "soul", begins[ix] + r.end, true);
+        assert_eq!(on.hits[0], (0, (MOST_FOUND - 1) * 9 + 4..(MOST_FOUND - 1) * 9 + 8));
+        assert_eq!(on.hits[11], (2, 4..8), "the 11 left, and round again to the one where the reader is");
+        assert_eq!((on.hits.len(), on.more), (MOST_FOUND, true));
+        // Back from where the reader is: the one just before is the last.
+        let back = find_in(&all, &begins, "soul", begins[2] + 4, false);
+        assert_eq!(back.hits.len(), MOST_FOUND);
+        assert_eq!(*back.hits.last().unwrap(), (0, (MOST_FOUND + 9) * 9 + 4..(MOST_FOUND + 9) * 9 + 8));
+        assert!(back.more);
+        // Back from the first place: round the beginning, to the end of the book.
+        let back = find_in(&all, &begins, "soul", 4, false);
+        assert_eq!(*back.hits.last().unwrap(), (2, 4..8));
+        // Few places: all of them, the nearest first.
+        let (all, begins) = folded(&["a soul", "b", "c soul"]);
+        let found = find_in(&all, &begins, "soul", begins[1], true);
+        assert_eq!((found.hits, found.more), (vec![(2, 2..6), (0, 2..6)], false));
+        let back = find_in(&all, &begins, "soul", begins[1], false);
+        assert_eq!((back.hits, back.more), (vec![(2, 2..6), (0, 2..6)], false));
     }
 
     #[test]
