@@ -269,7 +269,7 @@ impl Scheduler {
     /// The profiles are the ones to work with.
     pub fn models_chosen(&self) {
         if self.inner.choosing.swap(false, std::sync::atomic::Ordering::AcqRel) {
-            self.inner.signals.wake.notify_one();
+            self.inner.wake();
         }
     }
 

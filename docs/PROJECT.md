@@ -322,7 +322,7 @@ writes a picture and ends. The app itself takes the first five of `CB_SCREEN`, a
 
 ## 9 Tests
 
-2,366 tests, all passing (2026-12-21), and 31 ignored; a full run needs no network, model or window.
+2,367 tests, all passing (2026-12-21), and 31 ignored; a full run needs no network, model or window.
 
 - The core is tested on a pretend Ollama and pretend web sites (`cb-testkit`, `testdata/scholar`); the window on `FakeCore`,
   headless, driven by keys and clicks (`ui/cb-ui-screens/tests/common/mod.rs`).

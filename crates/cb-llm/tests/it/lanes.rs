@@ -605,6 +605,20 @@ async fn work_waits_until_the_models_are_chosen() {
     assert!(h.naming(P9B).is_empty());
 }
 
+/// Embeddings have a queue of their own: it goes on by itself then, and not only when the next text comes.
+#[tokio::test]
+async fn embeddings_wait_for_the_models_too_and_then_go_on() {
+    let h = start(Setup::default()).await;
+    h.sched.wait_for_models();
+    let sched = h.sched.clone();
+    let waiting = tokio::spawn(async move { sched.embed(vec!["x".into()], EmbedKind::Document, Priority::Background).await });
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    assert!(!waiting.is_finished());
+    h.sched.models_chosen();
+    let vectors = tokio::time::timeout(Duration::from_secs(10), waiting).await.expect("it goes on by itself");
+    assert_eq!(vectors.unwrap().unwrap().len(), 1);
+}
+
 /// A profile change unloads our copy before the new options are used, so the invariants hold per segment.
 #[tokio::test]
 async fn update_profiles_unloads_ours_before_switching() {

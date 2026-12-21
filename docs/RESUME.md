@@ -10,10 +10,11 @@ the scroll bars as `57ea690`, ideas 20 to 36 as `3d0ff8e`, ideas 37 to 45 merged
 older entries name is gone: the app from before ideas 37 to 45 is `dist\previous\Common-before-37.exe`, the two books for the
 trials are in `testdata\real-books` (not in git), and the scripts worth keeping are in `tools\scripts`. Plans and samples that
 no longer said anything true, and code nothing used (about 10,000 lines with its tests, `tools/cb-eval` among it), were removed; git has them
-(`516cf9c` is the last commit with all of it). `docs/contracts.md` was written again from the code. All 2,366 tests pass (31
+(`516cf9c` is the last commit with all of it). `docs/contracts.md` was written again from the code. All 2,367 tests pass (31
 ignored); there are fewer than before because the tests of removed code went with it. Readers of the change found one thing it
 had altered, now put right: old notes were matched with newer ones at a start only because rewordings were counted as unread;
-`Core::match_notes` now asks whether a note was caught since (`cb-core/tests/related.rs`). `dist\Common.exe` is still the build
+`Core::match_notes` now asks whether a note was caught since (`cb-core/tests/related.rs`). That test found an older fault: a request for embeddings made
+before the models were chosen at a start waited until the next one came (`Scheduler::models_chosen` woke only the other queue). `dist\Common.exe` is still the build
 from before the clean-up. Not removed, but faults of the app they came upon, are in `PROJECT.md` §11.
 
 **Ideas 37 to 45 (2026-12-20): done and installed** in `dist\Common.exe` (21:00); the one before is
