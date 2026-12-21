@@ -6,9 +6,9 @@ All workflow progress is journaled: resuming re-uses every finished agent and on
 
 **What to build next: [`TODO.md`](TODO.md)** (2026-12-18).
 
-**Ideas 37 to 45 (2026-12-20, evening) are on branch `ideas-37-45`, not on `master`:** built, compiled, partly tested, not
-installed; its own `docs/RESUME.md` says what is left. Unfinished work of one fixer is on `ideas-37-45-unfinished-scans`.
-`master` matches the installed `dist\Common.exe`. The build folder `target\p1` was deleted to free the disk (it had reached 471 GB).
+**Ideas 37 to 45 (2026-12-20) are done and installed in `dist\Common.exe`, from branch `ideas-37-45`, which is not merged
+into `master` yet:** the branch's own `docs/RESUME.md` says what was done and what is left. The app before them is
+`target\paused\Common-before-37.exe`; `master` is that app's source.
 
 **Renamed (2026-12-18):** the product is **Common**; "Common Book" is now only the notes section inside it. The name lives
 in `crates/cb-types/src/brand.rs` (that file says what else to change next time). On the first start the app copies notes,
