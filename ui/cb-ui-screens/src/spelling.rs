@@ -86,6 +86,11 @@ pub(crate) fn follow<T: 'static>(editor: &Entity<RichTextView>, cx: &mut Context
     cx.observe(&shared, move |_, shared, cx| shared.update(cx, |s, cx| s.apply(&editor, cx)))
 }
 
+/// The dictionary of the essays, once it was read.
+pub(crate) fn dictionary(cx: &App) -> Option<Dictionary> {
+    cx.try_global::<Shared>().and_then(|s| s.0.read(cx).dictionary.clone())
+}
+
 pub(crate) fn is_on(cx: &App) -> bool {
     cx.try_global::<Shared>().is_some_and(|s| s.0.read(cx).on)
 }

@@ -194,6 +194,13 @@ impl Speller {
         ranges
     }
 
+    /// Whether the dictionary, or the person's own words, has this word as it is written. One lookup: none of the
+    /// rules by which a paragraph's words are passed over (names, numbers, words in capitals).
+    #[must_use]
+    pub fn knows(&self, word: &str) -> bool {
+        !word.is_empty() && accepts(&read(&self.state).dict, word)
+    }
+
     /// Spelling suggestions for `word`, best first; at most [`MAX_SUGGESTIONS`]. A word longer than 100 bytes gets
     /// none.
     ///
@@ -496,6 +503,16 @@ mod tests {
                     Kantian's counterfactually supervening truthmakers, and Wittgenstein\u{2019}s epistemology.";
         assert_eq!(full.check_paragraph(text).len(), 0);
         assert_eq!(full.check_paragraph("The supervenince of qualya").len(), 2, "typing errors are still found");
+    }
+
+    /// A word is known as it is written, with no rule passing it over: the halves of a word divided at a line's end
+    /// are not words, the word is.
+    #[test]
+    fn a_word_is_known_or_not() {
+        let speller = Speller::load_bundled(PathBuf::new()).expect("with the list");
+        assert!(speller.knows("intelligent") && speller.knows("knowledge") && speller.knows("some"));
+        assert!(!speller.knows("intelli") && !speller.knows("knowl") && !speller.knows(""));
+        assert!(speller.knows("supervenience"), "the philosophy list too");
     }
 
     #[test]

@@ -51,6 +51,25 @@ impl Lexicon {
     }
 }
 
+/// What tells whether a word (in small letters) is one, when the end of a line may divide it: the words of a book, a
+/// dictionary, or both.
+pub trait Words {
+    /// Whether it is a word.
+    fn has(&self, word: &str) -> bool;
+    /// Whether it is a word of its own, not only the first part of one divided at the end of a line.
+    fn has_inline(&self, word: &str) -> bool;
+}
+
+impl Words for Lexicon {
+    fn has(&self, word: &str) -> bool {
+        self.words.contains(word)
+    }
+
+    fn has_inline(&self, word: &str) -> bool {
+        self.inline.contains(word)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -2,7 +2,7 @@
 
 use std::ops::Range;
 
-use crate::Lexicon;
+use crate::Words;
 
 /// A page's text in reading order, a line of the page for each line.
 #[derive(Clone, Debug, Default)]
@@ -131,7 +131,7 @@ impl PageText {
 
     /// The same, where the pages near this one, and the words of the whole book when they are known, tell too whether
     /// the end of a line divides a word without a hyphen.
-    pub fn quote_among(&self, range: Range<usize>, near: &[&PageText], book: Option<&Lexicon>) -> String {
+    pub fn quote_among(&self, range: Range<usize>, near: &[&PageText], book: Option<&dyn Words>) -> String {
         let (start, end) = (whole(&self.text, range.start), whole(&self.text, range.end));
         let lines: Vec<String> = self.text[start..end.max(start)]
             .lines()
@@ -152,7 +152,7 @@ impl PageText {
 
     /// Words quoted from this page and words quoted from the next, as one: a word divided at the end of the page is
     /// mended as at the end of a line.
-    pub fn quote_on(&self, before: &str, after: &str, near: &[&PageText], book: Option<&Lexicon>) -> String {
+    pub fn quote_on(&self, before: &str, after: &str, near: &[&PageText], book: Option<&dyn Words>) -> String {
         let mut out = before.trim().to_owned();
         let after = after.trim();
         if !after.is_empty() {
@@ -162,7 +162,7 @@ impl PageText {
     }
 
     /// Adds a line to the words before it: after a space, or with none where it goes on with a word or a dash.
-    fn run_on(&self, out: &mut String, line: &str, near: &[&PageText], book: Option<&Lexicon>) {
+    fn run_on(&self, out: &mut String, line: &str, near: &[&PageText], book: Option<&dyn Words>) {
         if out.is_empty() {
             out.push_str(line);
             return;
@@ -183,7 +183,7 @@ impl PageText {
     /// ("knowl" and "edge."): the line ends in a letter, the next begins with a small one, the word they make stands
     /// whole on this page or a page near, and its first part stands nowhere there as a word of its own. Two real words
     /// are never joined so, as the first would be found.
-    fn divides(&self, before: &str, after: &str, near: &[&PageText], book: Option<&Lexicon>) -> bool {
+    fn divides(&self, before: &str, after: &str, near: &[&PageText], book: Option<&dyn Words>) -> bool {
         let head = before.rsplit(|c: char| !c.is_alphabetic()).next().unwrap_or("");
         let tail = after.split(|c: char| !c.is_alphabetic()).next().unwrap_or("");
         if head.is_empty() || !tail.starts_with(char::is_lowercase) {
@@ -651,6 +651,7 @@ fn inside(text: &str, from: usize, to: usize) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Lexicon;
 
     fn page(text: &str) -> PageText {
         PageText { text: text.to_owned(), chars: Vec::new() }

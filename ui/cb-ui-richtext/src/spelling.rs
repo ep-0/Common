@@ -44,6 +44,11 @@ impl Dictionary {
         let speller = speller.map_err(|e| e.to_string())?;
         Ok(Self { speller: Arc::new(speller), learned: Arc::default() })
     }
+
+    /// Whether the word, as it is written, is one the dictionary or the person has.
+    pub fn knows(&self, word: &str) -> bool {
+        self.speller.knows(word)
+    }
 }
 
 /// A word the dictionary lacks.

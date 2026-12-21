@@ -150,6 +150,24 @@ pub(crate) fn quotation_cited(words: &str, footnote: &str) -> String {
     format!("{quoted}{footnote}")
 }
 
+/// The words of a book and the dictionary of the essays, as they tell a word divided at the end of a line from two: a
+/// word the dictionary has is one of its own, and so is a word that stands whole in the book; the word they make
+/// together is one where either has it.
+struct Known {
+    book: Option<std::sync::Arc<cb_pdf::Lexicon>>,
+    dictionary: Option<cb_ui_richtext::Dictionary>,
+}
+
+impl cb_pdf::Words for Known {
+    fn has(&self, word: &str) -> bool {
+        self.book.as_ref().is_some_and(|b| b.has(word)) || self.dictionary.as_ref().is_some_and(|d| d.knows(word))
+    }
+
+    fn has_inline(&self, word: &str) -> bool {
+        self.book.as_ref().is_some_and(|b| b.has_inline(word)) || self.dictionary.as_ref().is_some_and(|d| d.knows(word))
+    }
+}
+
 /// What of each page goes into words selected over pages, from what is selected on each page, its text and the texts of
 /// the pages near it. Where the words run on to the next page, what stands below the text (the notes, the page's number)
 /// is left out, and so is what stands above it on the next (its running head and number). Words chosen in the notes are
@@ -284,7 +302,7 @@ impl ReaderScreen {
     }
 
     /// The words that are selected, or those of the mark that was clicked.
-    fn passage(&mut self) -> Option<Passage> {
+    fn passage(&mut self, cx: &App) -> Option<Passage> {
         if let Some(m) = self.marks.iter().find(|m| self.chosen == Some(m.id)) {
             let parts = vec![(m.page as usize, m.start as usize..m.end as usize)];
             return Some(Passage { words: m.words.clone(), from: m.label.clone(), to: m.label.clone(), parts });
@@ -298,13 +316,14 @@ impl ReaderScreen {
             .filter_map(|page| Some((page, self.selected_on(page)?, &**self.texts.get(&page)?, self.near(page))))
             .collect();
         let there = running_on(&selected);
-        let parts: Vec<_> = there.into_iter().filter(|(page, range)| !self.words_on(*page, range.clone()).is_empty()).collect();
+        let known = self.known(cx);
+        let parts: Vec<_> = there.into_iter().filter(|(page, range)| !self.words_on(*page, range.clone(), &known).is_empty()).collect();
         let mut words = String::new();
         let mut before: Option<usize> = None;
         for (page, range) in &parts {
-            let these = self.words_on(*page, range.clone());
+            let these = self.words_on(*page, range.clone(), &known);
             words = match before.and_then(|p| Some((p, self.texts.get(&p)?))) {
-                Some((p, text)) => text.quote_on(&words, &these, &self.near(p), self.lexicon().as_deref()),
+                Some((p, text)) => text.quote_on(&words, &these, &self.near(p), Some(&known)),
                 None => these,
             };
             before = Some(*page);
@@ -313,14 +332,15 @@ impl ReaderScreen {
         Some(Passage { words, from, to, parts })
     }
 
-    fn words_on(&self, page: usize, range: Range<usize>) -> String {
-        let (near, book) = (self.near(page), self.lexicon());
-        self.texts.get(&page).map(|t| t.quote_among(range, &near, book.as_deref()).trim().to_owned()).unwrap_or_default()
+    fn words_on(&self, page: usize, range: Range<usize>, known: &Known) -> String {
+        let near = self.near(page);
+        self.texts.get(&page).map(|t| t.quote_among(range, &near, Some(known)).trim().to_owned()).unwrap_or_default()
     }
 
-    /// The words of the whole book, once they were gathered (`opened` has them gathered apart).
-    fn lexicon(&self) -> Option<std::sync::Arc<cb_pdf::Lexicon>> {
-        self.open.as_ref().and_then(|o| o.book.lexicon_ready())
+    /// What tells a word divided at the end of a line from two: the words of the whole book, once they were gathered
+    /// (`opened` has them gathered apart), and the dictionary of the essays, once it was read.
+    fn known(&self, cx: &App) -> Known {
+        Known { book: self.open.as_ref().and_then(|o| o.book.lexicon_ready()), dictionary: crate::spelling::dictionary(cx) }
     }
 
     /// The words of the pages near one that are at hand, but not its own.
@@ -332,7 +352,7 @@ impl ReaderScreen {
     /// Puts the words in the essay used last, at its caret, and marks them in the book. The footnote cites the book as
     /// a work, in the citation style chosen, at its classical reference if it has one, else at the page.
     pub fn quote_in_essay(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let (Some(passage), Some(row)) = (self.passage(), self.row.clone()) else { return };
+        let (Some(passage), Some(row)) = (self.passage(cx), self.row.clone()) else { return };
         let Some(essay) = last_essay(cx) else { return set_status(window, cx, "Open an essay first") };
         let (book, ends) = (self.open.as_ref().map(|o| o.book.clone()), passage.ends());
         // The margins of earlier pages may be read for it, so not on this thread.
@@ -358,7 +378,7 @@ impl ReaderScreen {
         if self.selected.is_none() {
             return;
         }
-        if let Some(passage) = self.passage() {
+        if let Some(passage) = self.passage(cx) {
             self.mark(&passage, window, cx);
         }
         self.selected = None;
@@ -367,6 +387,7 @@ impl ReaderScreen {
 
     /// Marks the words in the book, on each of their pages, unless they are marked already.
     fn mark(&mut self, passage: &Passage, window: &mut Window, cx: &mut Context<Self>) {
+        let known = self.known(cx);
         for (page, range) in &passage.parts {
             let (on, start, end) = (*page as u32, range.start as u32, range.end as u32);
             if self.marks.iter().any(|m| m.page == on && m.start <= start && end <= m.end) {
@@ -378,7 +399,7 @@ impl ReaderScreen {
                 page: on,
                 start,
                 end,
-                words: self.words_on(*page, range.clone()),
+                words: self.words_on(*page, range.clone(), &known),
                 label: self.label(*page),
                 created_at: Timestamp::now(),
             };
@@ -409,14 +430,14 @@ impl ReaderScreen {
     }
 
     pub fn copy_words(&mut self, cx: &mut Context<Self>) {
-        if let Some(passage) = self.passage() {
+        if let Some(passage) = self.passage(cx) {
             cx.write_to_clipboard(ClipboardItem::new_string(passage.words));
         }
     }
 
     /// Begins a dialogue about the words.
     fn discuss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let (Some(p), Some(row)) = (self.passage(), self.row.as_ref()) else { return };
+        let (Some(p), Some(row)) = (self.passage(cx), self.row.as_ref()) else { return };
         let author = row.author.as_deref().map(|a| format!("{a}, ")).unwrap_or_default();
         let text = format!("\u{201c}{}\u{201d}\n\n{author}{}, {}", p.words, row.name(), pages(&p.from, &p.to));
         start_and_open(Seed::Text(text), None, |_, _| {}, window, cx);
@@ -424,7 +445,7 @@ impl ReaderScreen {
 
     /// Keeps the words as a quotation in the Common Book, with where they are from.
     fn keep_as_note(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let (Some(p), Some(row)) = (self.passage(), self.row.as_ref()) else { return };
+        let (Some(p), Some(row)) = (self.passage(cx), self.row.as_ref()) else { return };
         let source = NoteSource { author: row.author.clone(), work: row.name(), year: None };
         let kept = cb_ui_kit::core(cx).capture(Capture {
             id: EntryId::new(),
