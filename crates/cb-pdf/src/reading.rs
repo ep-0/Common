@@ -549,23 +549,6 @@ fn in_gap(o: &Stretch, s: &Stretch) -> bool {
     s.count <= 3 && level && o.x0 < s.x0 && s.x1 < o.x1 && !o.pieces.iter().any(|p| covered(p, s.x0, s.x1, s.size))
 }
 
-#[cfg(test)]
-mod tests {
-    use crate::{Book, made};
-
-    #[test]
-    fn short_words_set_apart_stay_in_their_lines() {
-        let book = Book::from_bytes(made::drawn_apart()).expect("it opens");
-        let text = book.text(0).text;
-        let lines: Vec<&str> = text.lines().collect();
-        assert_eq!(lines[0], "70 ARISTOTLE ON HIS PREDECESSORS.", "{text:?}");
-        assert_eq!(lines[7], "2 The remainder of the sentence, which is not commented", "{text:?}");
-        assert_eq!(lines[8], "The remainder of the sentence, which is not", "{text:?}");
-        assert_eq!(lines[9], "upon by Alexander.", "{text:?}");
-        assert_eq!(lines.len(), 10, "{text:?}");
-    }
-}
-
 /// Writes a line: its characters with their boxes, and spaces where the file has one or where a gap is wide enough.
 fn set(pieces: Vec<Piece>) -> Vec<Set> {
     let letters: Vec<Letter> = pieces.into_iter().flat_map(|p| p.letters).collect();
@@ -600,4 +583,21 @@ fn set(pieces: Vec<Piece>) -> Vec<Set> {
         asked = false;
     }
     line
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{Book, made};
+
+    #[test]
+    fn short_words_set_apart_stay_in_their_lines() {
+        let book = Book::from_bytes(made::drawn_apart()).expect("it opens");
+        let text = book.text(0).text;
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines[0], "70 ARISTOTLE ON HIS PREDECESSORS.", "{text:?}");
+        assert_eq!(lines[7], "2 The remainder of the sentence, which is not commented", "{text:?}");
+        assert_eq!(lines[8], "The remainder of the sentence, which is not", "{text:?}");
+        assert_eq!(lines[9], "upon by Alexander.", "{text:?}");
+        assert_eq!(lines.len(), 10, "{text:?}");
+    }
 }

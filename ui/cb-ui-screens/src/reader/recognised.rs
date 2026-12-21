@@ -218,16 +218,46 @@ fn read_page(book: &Book, page: usize, (wide, high): (f32, f32), kept: Option<&P
     };
     // The picture may have been drawn smaller than asked.
     let (kx, ky) = (wide / drawn.width as f32, high / drawn.height as f32);
-    let lines: Vec<Vec<GivenWord>> = lines
+    let mut lines: Vec<Vec<GivenWord>> = lines
         .into_iter()
         .map(|line| line.words.into_iter().map(|w| (w.text, [w.x0 * kx, w.y0 * ky, w.x1 * kx, w.y1 * ky])).collect())
         .collect();
+    // What the page, the pages near it that were read, and the rest of the book say are words.
+    let near = (page.saturating_sub(4)..page + 5).filter(|p| *p != page).filter_map(|p| book.given(p));
+    let mut texts: Vec<String> = near.map(|t| t.text.clone()).collect();
+    texts.extend(lines.iter().map(|l| l.iter().map(|w| w.0.as_str()).collect::<Vec<_>>().join(" ")));
+    let here = cb_pdf::Lexicon::of(texts.iter().map(String::as_str));
+    let book_words = book.lexicon_ready();
+    without_note_marks(&mut lines, |w| here.has(w) || book_words.as_ref().is_some_and(|b| b.has(w)));
     if let Some(kept) = kept {
         keep(kept, page, &lines);
     }
     let text = Arc::new(PageText::of_lines(&lines));
     book.give_text(page, text.clone());
     Ok(Seen::Read(text))
+}
+
+/// Takes off the note marks that Windows reads as a figure glued to the word before them ("reason1", "qualities.1"), or
+/// as an "l" after its full stop ("qualities.l"), where the word without it is one the book has. An "l" straight after a
+/// small letter ("reasonl") is left: that might be a word the book has nowhere else. Short words ("vol.1"), figures
+/// ("11.") and Roman numerals are left too.
+fn without_note_marks(lines: &mut [Vec<GivenWord>], known: impl Fn(&str) -> bool) {
+    for (word, _) in lines.iter_mut().flatten() {
+        let mut back = word.chars().rev();
+        let (Some(last), Some(before)) = (back.next(), back.next()) else { continue };
+        let stem = &word[..word.len() - last.len_utf8()];
+        let core = stem.trim_end_matches(['.', ',', ';', ':']).to_lowercase();
+        let after_stop = matches!(before, '.' | ',' | ';' | ':');
+        let mark = match last {
+            '1'..='9' => before.is_lowercase() || after_stop,
+            'l' => after_stop,
+            _ => false,
+        };
+        if mark && core.chars().count() >= 4 && core.chars().all(char::is_alphabetic) && known(&core) {
+            let keep = stem.len();
+            word.truncate(keep);
+        }
+    }
 }
 
 /// Whether a picture of a page has no words to read in it: next to no ink on it (a blank leaf), or nearly all of it near
@@ -398,6 +428,23 @@ mod tests {
         assert!(book.draw_to_read(7, 1.).is_none());
         assert!(book.draw_to_read(0, 1.).is_some_and(|d| (d.width, d.height) == (420, 595)));
         let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[test]
+    fn note_marks_read_as_letters_or_figures_are_taken_off() {
+        let line = |words: &[&str]| words.iter().map(|w| (w.to_string(), [0.; 4])).collect::<Vec<GivenWord>>();
+        let mut lines = vec![
+            line(&["the", "reason1", "for", "specific", "qualities.l", "Now", "the", "reason", "is"]),
+            line(&["CHAPTER", "1.", "Amyntas", "11.", "vol.1", "intellectuall", "ideal", "things.2", "abcde1"]),
+        ];
+        let words: Vec<String> = lines.iter().flatten().map(|w| w.0.to_lowercase()).collect();
+        let known = |w: &str| words.iter().any(|x| x == w) || w == "qualities" || w == "things" || w == "intellectual";
+        without_note_marks(&mut lines, known);
+        let said: Vec<&str> = lines.iter().flatten().map(|w| w.0.as_str()).collect();
+        assert_eq!(
+            said,
+            ["the", "reason", "for", "specific", "qualities.", "Now", "the", "reason", "is", "CHAPTER", "1.", "Amyntas", "11.", "vol.1", "intellectuall", "ideal", "things.", "abcde1"]
+        );
     }
 
     #[test]

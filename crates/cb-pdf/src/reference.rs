@@ -417,7 +417,8 @@ pub(crate) fn at(book: &Book, page: usize, offset: usize) -> Option<String> {
 
 /// The reference on a page where only some of Bekker's columns are marked. A column or two alone might be anything, so
 /// they count only when they follow on from the marks of the page before that has some (a few pages back at most), or
-/// lead on to those of the page after: the same column further down, or one of the next two.
+/// lead on to those of the page after, or two of them on the page follow each other: the same column further down, or
+/// one of the next two.
 fn sparse(book: &Book, page: usize, margin: &Margin, offset: usize) -> Option<String> {
     let near = |mut pages: Box<dyn Iterator<Item = usize>>| {
         let margin = pages.find_map(|p| Margin::of(&book.text_shared(p)))?;
@@ -432,7 +433,8 @@ fn sparse(book: &Book, page: usize, margin: &Margin, offset: usize) -> Option<St
         let ahead = Box::new(page + 1..(page + 1 + BACK).min(book.pages()));
         near(ahead).and_then(|marks| marks.first().map(|m| m.1)).filter(|a| follows(&last, a))
     };
-    if before.is_none() && after().is_none() {
+    let together = ours.windows(2).any(|w| follows(&w[0].1, &w[1].1));
+    if before.is_none() && !together && after().is_none() {
         return None;
     }
     margin.reference(offset, before.unwrap_or_default())
@@ -646,6 +648,10 @@ mod tests {
         // One mark, with nothing near to follow or lead on to.
         let book = close_beside(&[&[(2, "980a 21.")], &[], &[]]);
         assert_eq!(at(&book, 0, "page 0 line 05"), None);
+        // Two on the page that follow each other are enough.
+        let book = close_beside(&[&[(2, "980a 21."), (9, "980b 21.")]]);
+        assert_eq!(at(&book, 0, "page 0 line 02").as_deref(), Some("980a21"));
+        assert_eq!(at(&book, 0, "page 0 line 10").as_deref(), Some("980b21"));
         // Marks that go back, or leap ahead.
         let book = close_beside(&[&[(2, "981a 21.")], &[(4, "980b 21.")]]);
         assert_eq!(at(&book, 1, "page 1 line 05"), None);

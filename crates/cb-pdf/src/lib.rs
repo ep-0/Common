@@ -9,6 +9,7 @@ mod about;
 mod find;
 mod given;
 mod glyphs;
+mod lexicon;
 pub mod made;
 mod reading;
 mod reference;
@@ -27,6 +28,7 @@ use hayro_syntax::{DecryptionError, LoadPdfError, Pdf};
 
 pub use find::{find, find_on};
 pub use given::GivenWord;
+pub use lexicon::Lexicon;
 pub use reference::joined;
 pub use words::{CharBox, PageText};
 
@@ -81,6 +83,8 @@ struct Inner {
     slow: Mutex<HashSet<usize>>,
     /// Words of pages that have none of their own, given from elsewhere (`given.rs`).
     given: Mutex<HashMap<usize, Arc<PageText>>>,
+    /// The words of the whole book, once they were gathered.
+    lexicon: OnceLock<Arc<Lexicon>>,
 }
 
 /// A page's picture.
@@ -128,7 +132,7 @@ impl Book {
         };
         let searched = (0..about.sizes.len()).map(|_| OnceLock::new()).collect();
         let (slow, given) = (Mutex::new(HashSet::new()), Mutex::new(HashMap::new()));
-        Ok(Book { inner: Arc::new(Inner { pdf, about, searched, slow, given }) })
+        Ok(Book { inner: Arc::new(Inner { pdf, about, searched, slow, given, lexicon: OnceLock::new() }) })
     }
 
     /// How many pages there are: at least one.
@@ -255,6 +259,16 @@ impl Book {
         let to = if to > from { (to.0, to.1.saturating_sub(1)) } else { to };
         let (from, to) = (self.reference_at(from.0, from.1)?, self.reference_at(to.0, to.1)?);
         Some(reference::joined(&from, &to))
+    }
+
+    /// The words of the whole book, gathered the first time (which reads every page: not on the window's thread).
+    pub fn lexicon(&self) -> Arc<Lexicon> {
+        self.inner.lexicon.get_or_init(|| Arc::new(Lexicon::of((0..self.pages()).map(|p| self.searched(p)).collect::<Vec<_>>().iter().map(|t| &**t)))).clone()
+    }
+
+    /// The words of the whole book, if they were gathered.
+    pub fn lexicon_ready(&self) -> Option<Arc<Lexicon>> {
+        self.inner.lexicon.get().cloned()
     }
 
     /// The text alone, kept for the next search.

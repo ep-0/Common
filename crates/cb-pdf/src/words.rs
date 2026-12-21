@@ -2,6 +2,8 @@
 
 use std::ops::Range;
 
+use crate::Lexicon;
+
 /// A page's text in reading order, a line of the page for each line.
 #[derive(Clone, Debug, Default)]
 pub struct PageText {
@@ -101,11 +103,12 @@ impl PageText {
     /// The words as they go into an essay: lines joined, words that were divided at the end of a line mended, spaces
     /// single, ligatures written out.
     pub fn quote(&self, range: Range<usize>) -> String {
-        self.quote_among(range, &[])
+        self.quote_among(range, &[], None)
     }
 
-    /// The same, where the pages near this one tell too whether the end of a line divides a word without a hyphen.
-    pub fn quote_among(&self, range: Range<usize>, near: &[&PageText]) -> String {
+    /// The same, where the pages near this one, and the words of the whole book when they are known, tell too whether
+    /// the end of a line divides a word without a hyphen.
+    pub fn quote_among(&self, range: Range<usize>, near: &[&PageText], book: Option<&Lexicon>) -> String {
         let (start, end) = (whole(&self.text, range.start), whole(&self.text, range.end));
         let lines: Vec<String> = self.text[start..end.max(start)]
             .lines()
@@ -119,24 +122,24 @@ impl PageText {
             if figures && 0 < i && i + 1 < lines.len() {
                 continue;
             }
-            self.run_on(&mut out, line, near);
+            self.run_on(&mut out, line, near, book);
         }
         written(&out)
     }
 
     /// Words quoted from this page and words quoted from the next, as one: a word divided at the end of the page is
     /// mended as at the end of a line.
-    pub fn quote_on(&self, before: &str, after: &str, near: &[&PageText]) -> String {
+    pub fn quote_on(&self, before: &str, after: &str, near: &[&PageText], book: Option<&Lexicon>) -> String {
         let mut out = before.trim().to_owned();
         let after = after.trim();
         if !after.is_empty() {
-            self.run_on(&mut out, after, near);
+            self.run_on(&mut out, after, near, book);
         }
         out
     }
 
     /// Adds a line to the words before it: after a space, or with none where it goes on with a word or a dash.
-    fn run_on(&self, out: &mut String, line: &str, near: &[&PageText]) {
+    fn run_on(&self, out: &mut String, line: &str, near: &[&PageText], book: Option<&Lexicon>) {
         if out.is_empty() {
             out.push_str(line);
             return;
@@ -146,7 +149,7 @@ impl PageText {
             if !self.keeps_hyphen(out, line) {
                 out.pop();
             }
-        } else if self.divides(out, line, near) {
+        } else if self.divides(out, line, near, book) {
         } else if !out.ends_with('—') && next != Some('—') {
             out.push(' ');
         }
@@ -157,14 +160,17 @@ impl PageText {
     /// ("knowl" and "edge."): the line ends in a letter, the next begins with a small one, the word they make stands
     /// whole on this page or a page near, and its first part stands nowhere there as a word of its own. Two real words
     /// are never joined so, as the first would be found.
-    fn divides(&self, before: &str, after: &str, near: &[&PageText]) -> bool {
+    fn divides(&self, before: &str, after: &str, near: &[&PageText], book: Option<&Lexicon>) -> bool {
         let head = before.rsplit(|c: char| !c.is_alphabetic()).next().unwrap_or("");
         let tail = after.split(|c: char| !c.is_alphabetic()).next().unwrap_or("");
         if head.is_empty() || !tail.starts_with(char::is_lowercase) {
             return false;
         }
         let (head, joined) = (head.to_lowercase(), format!("{head}{tail}").to_lowercase());
-        let mut found = false;
+        if book.is_some_and(|b| b.has_inline(&head)) {
+            return false;
+        }
+        let mut found = book.is_some_and(|b| b.has(&joined));
         for page in std::iter::once(self).chain(near.iter().copied()) {
             let text = page.text.to_lowercase();
             // Where it is divided at the end of a line it says nothing.
@@ -359,8 +365,13 @@ mod tests {
         // The word may stand whole on a page near.
         let near = page("Of the intelligent animals");
         let here = page("more intelli\ngent and more");
-        assert_eq!(here.quote_among(0..here.text.len(), &[&near]), "more intelligent and more");
+        assert_eq!(here.quote_among(0..here.text.len(), &[&near], None), "more intelligent and more");
         assert_eq!(here.quote(0..here.text.len()), "more intelli gent and more");
+        // Or anywhere in the book; but not where the book has the first part as a word of its own.
+        let book = Lexicon::of(["The intelligent are few."]);
+        assert_eq!(here.quote_among(0..here.text.len(), &[], Some(&book)), "more intelligent and more");
+        let book = Lexicon::of(["The intelligent are few. Intelli is a name."]);
+        assert_eq!(here.quote_among(0..here.text.len(), &[&near], Some(&book)), "more intelli gent and more");
         // Not before a capital, a figure or a dash.
         assert_eq!(quoted("all knowl\nEdge knowledge"), "all knowl Edge knowledge");
         // A page's number between the lines is left out.
@@ -370,10 +381,10 @@ mod tests {
     #[test]
     fn words_running_onto_the_next_page_are_joined() {
         let first = page("both as to what its funda-");
-        assert_eq!(first.quote_on("as to what its funda-", "mental character is", &[]), "as to what its fundamental character is");
-        assert_eq!(first.quote_on("at last—", "the end", &[]), "at last—the end");
-        assert_eq!(first.quote_on("the end.", "The next", &[]), "the end. The next");
-        assert_eq!(first.quote_on("the end.", "", &[]), "the end.");
+        assert_eq!(first.quote_on("as to what its funda-", "mental character is", &[], None), "as to what its fundamental character is");
+        assert_eq!(first.quote_on("at last—", "the end", &[], None), "at last—the end");
+        assert_eq!(first.quote_on("the end.", "The next", &[], None), "the end. The next");
+        assert_eq!(first.quote_on("the end.", "", &[], None), "the end.");
     }
 
     #[test]

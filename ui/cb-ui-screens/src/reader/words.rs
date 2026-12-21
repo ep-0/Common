@@ -283,7 +283,7 @@ impl ReaderScreen {
         for (page, range) in &parts {
             let these = self.words_on(*page, range.clone());
             words = match before.and_then(|p| Some((p, self.texts.get(&p)?))) {
-                Some((p, text)) => text.quote_on(&words, &these, &self.near(p)),
+                Some((p, text)) => text.quote_on(&words, &these, &self.near(p), self.lexicon().as_deref()),
                 None => these,
             };
             before = Some(*page);
@@ -293,8 +293,13 @@ impl ReaderScreen {
     }
 
     fn words_on(&self, page: usize, range: Range<usize>) -> String {
-        let near = self.near(page);
-        self.texts.get(&page).map(|t| t.quote_among(range, &near).trim().to_owned()).unwrap_or_default()
+        let (near, book) = (self.near(page), self.lexicon());
+        self.texts.get(&page).map(|t| t.quote_among(range, &near, book.as_deref()).trim().to_owned()).unwrap_or_default()
+    }
+
+    /// The words of the whole book, once they were gathered (`opened` has them gathered apart).
+    fn lexicon(&self) -> Option<std::sync::Arc<cb_pdf::Lexicon>> {
+        self.open.as_ref().and_then(|o| o.book.lexicon_ready())
     }
 
     /// The words of the pages near one that are at hand, but not its own.

@@ -281,6 +281,9 @@ impl ReaderScreen {
         if unnamed && (opened.title.is_some() || opened.author.is_some()) {
             self.name(opened.title.clone(), opened.author.clone(), window, cx);
         }
+        // The words of the whole book tell, when words are quoted, whether a line's end divides a word.
+        let book = opened.book.clone();
+        cx.background_executor().spawn(async move { book.lexicon() }).detach();
         self.open = Some(opened);
         self.laid = Laid::default();
         self.show_quoted_now(cx);
