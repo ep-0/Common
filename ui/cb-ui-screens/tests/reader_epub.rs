@@ -305,7 +305,7 @@ fn choose(h: &mut H, name: &str) {
         let all = window.find_all_by_label(name);
         all.into_iter().find(|e| e.role() == Some(gpui_kit::Role::MenuItem)).map(|e| e.bounds().center())
     });
-    let at = item.unwrap().unwrap_or_else(|| panic!("no {name:?} in the menu"));
+    let at = item.expect("the window").unwrap_or_else(|| panic!("no {name:?} in the menu"));
     common::click(h, at.x.into(), at.y.into());
 }
 
