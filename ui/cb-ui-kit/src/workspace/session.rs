@@ -3,6 +3,7 @@
 
 use cb_types::{SessionState, TabState};
 
+use super::youtube::is_youtube_id;
 use super::*;
 
 /// How long a change waits for others before what is open is written.
@@ -37,6 +38,11 @@ fn screen_of(tab: &TabState) -> Option<Screen> {
         TabState::LESSONS => tab.target.parse().ok().map(|id| Screen::Lessons { id: Some(id) }),
         TabState::READING => tab.target.parse().ok().map(|id| Screen::Reading { id }),
         TabState::VIDEO if !tab.target.is_empty() => Some(Screen::Video { path: PathBuf::from(&tab.target) }),
+        TabState::YOUTUBE => {
+            let (video, title) = tab.target.split_once(' ').unwrap_or((&tab.target, ""));
+            let title = title.to_owned().into();
+            is_youtube_id(video).then(|| Screen::YouTube { video: video.to_owned(), title })
+        }
         _ => None,
     }
 }
@@ -171,6 +177,7 @@ impl Workspace {
                 Screen::Lessons { id } => (TabState::LESSONS, id.map(|id| id.to_string()).unwrap_or_default()),
                 Screen::Reading { id } => (TabState::READING, id.to_string()),
                 Screen::Video { path } => (TabState::VIDEO, path.to_string_lossy().into_owned()),
+                Screen::YouTube { video, title } => (TabState::YOUTUBE, format!("{video} {title}").trim_end().to_owned()),
                 _ => nothing(),
             };
             let (caret, scroll_y) = (place.caret, place.scrolled);

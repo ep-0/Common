@@ -28,6 +28,7 @@ Status: draft outline based on Cargo.lock as of 2026-12-16. Final text must be *
 ### A. Components with bundled native code
 - **SQLite** (via libsqlite3-sys 0.41.0, bundled amalgamation). Public-domain dedication. Credit only.
 - **AWS-LC** (via aws-lc-sys 0.48.0 / aws-lc-rs 1.20.0). Reproduce the upstream `LICENSE` in full: the ISC, Apache-2.0, OpenSSL and SSLeay sections, plus the MIT and BSD-3-Clause parts for third-party files.
+- **Microsoft WebView2 loader** (`WebView2LoaderStatic.lib`, linked in by webview2-com-sys 0.39.1; added 2026-12-21). BSD-3-Clause. The crate names only its own MIT licence and carries no notice for this file: take it from Microsoft's NuGet package `Microsoft.Web.WebView2`.
 
 ### B. Apache License 2.0
 - License text once.

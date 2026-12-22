@@ -36,7 +36,7 @@ fn main() {
     if bar == "folders" {
         with_folders(&core);
     }
-    // CB_SCREEN=essay|book|dialogue|settings|capture|trash|lessons|reading|video picks the first screen (dev convenience).
+    // CB_SCREEN=essay|book|dialogue|settings|capture|trash|lessons|reading|video|youtube picks the first screen (dev convenience).
     // "+" after it also shows the screen in use: a written essay with the side panel open, an open
     // note, a dialogue under way, the Local AI page.
     let wanted = std::env::var("CB_SCREEN").unwrap_or_default();
@@ -52,6 +52,7 @@ fn main() {
         "lessons" => lessons(&core, &bar),
         "reading" => a_book(&core),
         "video" => a_video(),
+        "youtube" => on_youtube(),
         _ => Screen::Welcome,
     };
     let first = with_words.unwrap_or(first);
@@ -71,7 +72,10 @@ fn main() {
     let steps = std::env::var("CB_DO").unwrap_or_default();
     // CB_SHOT=<file.png> draws the screen into a picture and quits; no window is ever shown, unless CB_SEEN=1 asks for it.
     let shot = std::env::var("CB_SHOT").ok();
-    let seen = shot.is_none() || std::env::var("CB_SEEN").is_ok();
+    // CB_APART=1 makes the window and leaves it to a script to show it, out of the person's sight
+    // (tools/scripts/youtube_trial.py): a video needs a window that is really there.
+    let apart = std::env::var("CB_APART").is_ok();
+    let seen = !apart && (shot.is_none() || std::env::var("CB_SEEN").is_ok());
     gpui_kit::application().with_assets(cb_ui_screens::ScreenAssets).run(move |cx| {
         cb_ui_kit::init(cx, core);
         cb_ui_kit::theme::apply(&look, cx);
@@ -86,7 +90,7 @@ fn main() {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             window_min_size: Some(size(px(f32::min(width, 960.)), px(f32::min(height, 600.)))),
             show: seen,
-            focus: shot.is_none(),
+            focus: shot.is_none() && !apart,
             ..gpui_kit::component::TitleBar::window_options()
         };
         // CB_SCREEN=capture-window: the box over another program, as the app opens it.
@@ -94,7 +98,7 @@ fn main() {
             return capture_window(shot, cx);
         }
         let opened = gpui_kit::open_window(options, cx, |window, cx| cx.new(|cx| Workspace::new(first, window, cx)));
-        if shot.is_none() {
+        if shot.is_none() && !apart {
             cx.activate(true);
         }
         cx.spawn(async move |cx| {
@@ -118,7 +122,12 @@ fn main() {
                 .ok();
             }
             for step in steps.split(';').map(str::trim).filter(|s| !s.is_empty()) {
-                cx.background_executor().timer(Duration::from_millis(400)).await;
+                // wait 5000: so many milliseconds.
+                let wait = step.strip_prefix("wait ").and_then(|ms| ms.parse().ok());
+                cx.background_executor().timer(Duration::from_millis(wait.unwrap_or(400))).await;
+                if wait.is_some() {
+                    continue;
+                }
                 win.update(cx, |_, window, cx| act(step, window, cx)).ok();
             }
             let Some(path) = shot else { return };
@@ -277,11 +286,12 @@ fn open_too(name: &str, window: &mut Window, cx: &mut App) {
         "trash" => Screen::Trash,
         "reading" => a_book(&core),
         "video" => a_video(),
+        "youtube" => on_youtube(),
         "dialogue" => Screen::Dialogue { id: ws.read(cx).recent_dialogues.first().map(|d| d.0) },
         other => return eprintln!("CB_OPEN: what is {other:?}?"),
     };
     ws.update(cx, |ws, cx| match screen {
-        Screen::Reading { .. } | Screen::Video { .. } => ws.open_to_read(screen, window, cx),
+        Screen::Reading { .. } | Screen::Video { .. } | Screen::YouTube { .. } => ws.open_to_read(screen, window, cx),
         _ => ws.open(screen, window, cx),
     });
 }
@@ -309,6 +319,12 @@ fn a_book(core: &std::sync::Arc<dyn cb_api::CoreApi>) -> Screen {
 /// The video that CB_VIDEO names; CB_DO="press alt-space" plays it, CB_BAR=long CB_OPEN=video shows it beside an essay.
 fn a_video() -> Screen {
     Screen::Video { path: std::env::var("CB_VIDEO").expect("CB_VIDEO names a video").into() }
+}
+
+/// The same with a video on YouTube, which really plays: CB_YOUTUBE is its id, CB_SCREEN or CB_OPEN is "youtube".
+fn on_youtube() -> Screen {
+    let video = std::env::var("CB_YOUTUBE").unwrap_or_else(|_| "aqz-KE-bpKQ".into());
+    Screen::YouTube { video, title: Default::default() }
 }
 
 /// One step of CB_DO.
@@ -362,6 +378,17 @@ fn act(step: &str, window: &mut Window, cx: &mut App) {
             }
         }
         "select" => select(window, cx),
+        // say paused: what the video does, with these words before it. quit: the end.
+        "say" => {
+            let Some(video) = cb_ui_screens::video::active_video(cx) else { return println!("{with}: no video") };
+            let v = video.read(cx);
+            let (s, waits) = (&v.snapshot, if v.is_auto_paused() { ", waits for the typing" } else { "" });
+            println!(
+                "{with}: {:?}{waits}, at {:.2} of {:.0}, {}x, volume {:.2}, {:?} {:?}",
+                s.state, s.position_secs, s.duration_secs, s.rate, s.volume, v.title, s.error
+            );
+        }
+        "quit" => cx.quit(),
         // point x y only moves the pointer there.
         "point" => {
             let (x, y) = with.split_once(' ').expect("point x y");

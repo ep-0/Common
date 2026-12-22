@@ -17,7 +17,8 @@ use crate::set_status;
 /// Both the notes' own text and everything about private notes stay here.
 const WHAT_GOES_ONLINE: &str = "Your notes, essays and dialogues stay on this PC, and the AI runs here. To find further \
 reading, a few search words and one sentence on the topic go to Wikipedia, two encyclopedias of philosophy, OpenAlex and \
-Open Library. For a note marked private (the lock where you write it) Common doesn't look online at all.";
+Open Library. For a note marked private (the lock where you write it) Common doesn't look online at all. A YouTube video \
+comes from YouTube, which can see when you open it, when you watch it, and when Common starts with it open.";
 
 const OFFLINE: &str = "/network/offline";
 
@@ -74,6 +75,11 @@ fn take(s: &Settings, cx: &mut App) {
         // The reading panels say it.
         cx.refresh_windows();
     }
+}
+
+/// Whether it is known if Offline mode is on. Nothing goes online of its own accord before that.
+pub fn is_known(cx: &App) -> bool {
+    cx.try_global::<Now>().is_some_and(|n| n.offline.is_some())
 }
 
 /// Offline mode is on: nothing is sent, and nothing is looked up.

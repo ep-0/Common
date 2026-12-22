@@ -71,6 +71,11 @@ pub fn init(cx: &mut App, core: Arc<dyn CoreApi>) {
             ws.update(cx, |ws, cx| ws.ask_for_video(window, cx));
         }
     });
+    add_command(cx, "Open a YouTube video…", |window, cx| {
+        if let Some(ws) = Workspace::global(cx) {
+            ws.update(cx, |ws, cx| ws.ask_for_youtube(window, cx));
+        }
+    });
     cx.bind_keys(name_box::keymap());
     events::start_pump(cx);
 }

@@ -6,6 +6,27 @@ the scroll bars as `57ea690`, ideas 20 to 36 as `3d0ff8e`, ideas 37 to 45 merged
 
 **What to build next: [`TODO.md`](TODO.md)** (2026-12-18).
 
+**YouTube videos in the video tab (2026-12-21, late evening):** asked for as "YouTube or other online videos that pause when typing",
+then "Just YouTube for now". Two pictures were shown; chosen was YouTube's plain player with Common's own bar under it.
+- **For the person:** `Ctrl+Alt+Y` or "Open a YouTube video…" in the palette asks for the link (one that was just copied is there
+  already) and opens the video beside the essay. Pausing while typing, the short rewind, timestamps, marks, notes, speed and the
+  shortcuts are those of a file. The tab keeps the video's name and place for the next start.
+- **Different from a file:** it needs the internet; YouTube sees what is watched and may show advertisements; it pauses when its page
+  is hidden; the player is away while a menu or dialog lies over it; one plays at a time. A video whose owner forbids it elsewhere
+  says so and offers "Open on YouTube". In Offline mode the tab asks first ("Watch it anyway").
+- **Checked:** with the real player, out of sight, by script: playing, typing, going on, clicks in the player, links with a place,
+  the end, menus and dialogs over it, a missing video, a small and a minimised window. Four readers and four who doubted them found 14
+  small things, all mended; the tests for four of them were seen to fail with the fault put back. `SmartScreen` is off in the web view,
+  which would tell Microsoft what is opened.
+- **Not tried by hand:** a click with a real mouse in the player followed by typing, sound, advertisements, live streams, two screens.
+- **All 2,456 tests pass** (33 ignored): 39 more than before.
+- **Installed** the same evening; the program before it is `dist\previous\Common-before-youtube.exe` (not in git). The release was
+  first tried on a hidden desktop with a YouTube tab left open: it came back with its name and place, and closed cleanly. Notes,
+  settings and essays were compared before and after: the same.
+- **Where it is:** `PROJECT.md` §7.6. New libraries: `webview2-com` 0.39.1 and `raw-window-handle` (`Cargo.lock` was extended by hand,
+  nothing else in it changed). Tests: `ui/cb-ui-screens/tests/youtube.rs`, `src/video/youtube/tests.rs`; with the real player
+  `tools/scripts/youtube_trial.py`.
+
 **The new features tested and mended, the name back to Common, installed (2026-12-21, evening):** the two entries below were written
 without a compiler. This is what building, testing, reading and trying them on this PC came to.
 - **The name is Common again** everywhere (`brand.rs`, `build.rs`, `Cargo.toml`, `xtask`, the lessons, the documents). No folder named
@@ -25,7 +46,7 @@ without a compiler. This is what building, testing, reading and trying them on t
 - **Installed** for the first time as a commercial app would be: release build, `%LOCALAPPDATA%\Programs\Common Desktop\Common.exe`,
   Start Menu entry "Common" (`cargo xtask install`, run in the person's own terminal). It opened a library made by the older build on
   a hidden desktop first. Notes, settings and essays stayed where they were: `%LOCALAPPDATA%\Common`, `%APPDATA%\Common` and
-  `Documents\Common Book` (in OneDrive), compared file by file before and after. Nothing of this is committed.
+  `Documents\Common Book` (in OneDrive), compared file by file before and after.
 - **Not tried by hand:** dragging a video from Explorer, sound, videos of a phone held sideways, long lectures.
 
 **Three new bundled lessons + Video Lecture tab with typing auto-pause (2026-12-21):**

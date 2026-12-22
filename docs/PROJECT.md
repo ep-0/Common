@@ -22,10 +22,10 @@ Around them: book lessons, a reader for PDF and EPUB books beside the essay, two
 
 It is Rust throughout (edition 2024, Rust 1.100.1, MSVC), about 184,000 lines and 50,000 more of tests, in 23 library crates, 3
 window crates, one binary and one tool (`xtask`). The window is drawn with gpui (`gpui-kit =1.0.0` over `gpui 0.3.0`); there is no
-web view. The model is Qwen, run by [Ollama](https://ollama.com) on the same PC. Nothing of the person's writing goes to an online
+web view but the one that shows YouTube's own player in a video tab (§7.6). The model is Qwen, run by [Ollama](https://ollama.com) on the same PC. Nothing of the person's writing goes to an online
 model.
 
-**State:** working and in daily use by one person, installed as a commercial app would be (§4). Everything is on the git branch `master`, and since 2026-12-21 also in a private repository on GitHub. What is not
+**State:** working and in daily use by one person, installed as a commercial app would be (§4). The history is on the git branch `master`, and since 2026-12-21 also in a private repository on GitHub. What is not
 pushed is only in this folder: look at `git status` before any `stash`, `reset` or `clean`. Not on sale: no installer, signature or
 updates (§11).
 
@@ -45,7 +45,7 @@ updates (§11).
 | Dialogues | six ways of talking (open, Socratic, devil's advocate, steelman, clarify, critical reader of the essay; the code knows nine more that are not offered, but stored dialogues may use them); four steps of how long the model may think; replies shown only when complete; points kept as notes or objections |
 | Lessons | Study a book chapter by chapter from a lesson file: Descartes' *Meditations*, *Gödel, Escher, Bach*, Hegel's *The Phenomenology of Spirit*, Steinbeck's *East of Eden*, and Liu Cixin's *The Three-Body Problem* are included; others can be added from a file or the clipboard |
 | Books beside the essay | Open a PDF or EPUB; quote selected words into the essay with a proper footnote (page, or Stephanus/Bekker number for Plato and Aristotle, or "bk. VII"); mark passages, keep them in Common Book, or discuss them; go from a quotation back to its page; read scanned pages with Windows' own text recognition |
-| Videos beside the essay | Open a local video file (`Ctrl+Alt+V`, command palette, or drag-and-drop) beside an essay or notes; automatically pause playback when typing in the other pane or Quick Capture and resume with a short rewind after typing pauses (all customizable in Settings → Video); insert `[m:ss]` timestamps into the open essay (`Ctrl+Alt+T`) with clickable timeline bookmarks, keep timestamped notes in Common Book, and control playback from any pane (`Alt+Space`, `Alt+Left`/`Alt+Right`) |
+| Videos beside the essay | Open a local video file (`Ctrl+Alt+V`, command palette, or drag-and-drop) or a YouTube video by its link (`Ctrl+Alt+Y`, command palette) beside an essay or notes; automatically pause playback when typing in the other pane or Quick Capture and resume with a short rewind after typing pauses (all customizable in Settings → Video); insert `[m:ss]` timestamps into the open essay (`Ctrl+Alt+T`) with clickable timeline bookmarks, keep timestamped notes in Common Book, and control playback from any pane (`Alt+Space`, `Alt+Left`/`Alt+Right`) |
 | The whole | Two pages side by side; dark and light look, four text sizes; daily backups and restore; reopens where one left off; one copy at a time |
 
 ### What it does not do, by decision
@@ -56,6 +56,7 @@ updates (§11).
 - **Turned down; do not propose again** (numbers as in `docs/TODO.md`): 28–34 (suggestions while revising, suggestions of sources
   while writing), 39 logic and Greek symbols, 40 honest quotations, 46 notes as plain files, 47 Zotero and BibTeX, 48 a book from
   essays, 49 LaTeX, 50 blind review.
+- **Videos from other sites than YouTube, and downloading any:** not now. The person said "Just YouTube for now" (2026-12-21).
 - **Not chosen, or only if people ask:** 18 reading aloud, 19 British spelling and other languages, importing notes, a phone app.
   `docs/TODO.md` also has a paragraph "Looked at and left out": read it before proposing anything.
 - **Built and taken out:** 25, a one-line summary of each paragraph. The local models got 5 to 7 of 12 hard paragraphs right and
@@ -209,7 +210,7 @@ the program knows is refused. 9 and 11 make and drop the table of the removed su
 | Where | What |
 |---|---|
 | `%APPDATA%\Common\config` | `settings.json`, `session.json` (open tabs and essay word targets), `secrets.bin`, `user.dic` |
-| `%LOCALAPPDATA%\Common\data` | `commonbook.sqlite3`, `logs\common.YYYY-MM-DD.log`, `recovery\` (unsaved text), `capture\` (journal of caught thoughts), `backups\`, `cache\` (print files, words read from scans) |
+| `%LOCALAPPDATA%\Common\data` | `commonbook.sqlite3`, `logs\common.YYYY-MM-DD.log`, `recovery\` (unsaved text), `capture\` (journal of caught thoughts), `backups\`, `cache\` (print files, words read from scans, `youtube\`: what YouTube's player stores) |
 
 `CB_HOME=<folder>` puts all of it, and Documents, under one folder. Settings keep keys they do not know and never overwrite a
 newer version's file. Backups are made daily (7 daily, 4 weekly kept; essays only if under 200 MB together) and restored at the
@@ -286,11 +287,31 @@ seconds at most), then `CoreApi::shutdown`, which unloads our models and stops o
 `emergency_stop` or the panic hook writes out unsaved text and stops our Ollama, and a Windows job object ends it if the process
 is killed. Models in an Ollama that is not ours then stay loaded until their time is up.
 
+### 7.6 A YouTube video
+
+The video tab (`ui/cb-ui-screens/src/video.rs`) gives a file and a YouTube video the same orders, and typing pauses both by the same
+rules (`video/auto_pause.rs`). Only the player differs:
+
+1. The link is read in `ui/cb-ui-kit/src/workspace/youtube.rs`; the tab is `Screen::YouTube` with the video's id and name.
+2. YouTube's own player runs in a small page of ours, `video/youtube/player.html`, which `video/youtube/web.rs` hands to Windows'
+   web view (WebView2) from memory under the address `https://common.desktop/`. YouTube wants to know who shows its player and
+   refuses without an address (its error 153). No key or account is needed.
+3. The page tells every quarter of a second what the player does; `video/youtube.rs` tells what the person did in YouTube's player
+   (a pause there is theirs, and typing does not undo it) from what we ordered. That part knows no window and has all the tests.
+
+What YouTube asks of whoever shows its player, and we keep to: nothing over the player or in front of it, nothing changed in it, at
+least 200 × 200 points, not two at once, and not heard while its page is hidden. So it pauses when its tab is hidden or Common is
+minimised, unlike a file. Nothing is downloaded. Links to YouTube's terms and Google's privacy policy, which its developer policies
+ask for, are still missing (§11, "Ready to sell").
+
+YouTube is reached as soon as such a tab is in sight, before anybody presses play, also when Common starts with one. In Offline mode,
+and until it is known whether that is on, it is not.
+
 ## 8 The window
 
 Screens are in `ui/cb-ui-screens/src/`: `essay.rs` and `essay/`, `book.rs` (Common Book), `dialogue.rs`, `lessons/`, `reader.rs`
 (books), `capture.rs`, `anywhere.rs` (the box over other programs), `settings.rs`, `history.rs`, `trash.rs`, `insert.rs`,
-`welcome.rs`, `video.rs` (lectures). The frame around them (sidebar, tabs, two sides, status line) is `ui/cb-ui-kit/src/workspace.rs` and its folder; the
+`welcome.rs`, `video.rs` (lectures, from files and YouTube). The frame around them (sidebar, tabs, two sides, status line) is `ui/cb-ui-kit/src/workspace.rs` and its folder; the
 command palette is `palette.rs` beside it. The kit never depends on the screens; they register a `ScreenFactory`.
 
 - Colours are tokens with a dark and a light value (`theme.rs`), lengths go through `px()` so text size scales, icons must be
@@ -304,7 +325,7 @@ command palette is `palette.rs` beside it. The kit never depends on the screens;
 | Keys | Do |
 |---|---|
 | Ctrl+P / Ctrl+Shift+P | Search everything / commands only |
-| Ctrl+N, Ctrl+E, Ctrl+Alt+O, Ctrl+Alt+V, Ctrl+, | New essay, Common Book, open a book, open a video, Settings |
+| Ctrl+N, Ctrl+E, Ctrl+Alt+O, Ctrl+Alt+V, Ctrl+Alt+Y, Ctrl+, | New essay, Common Book, open a book, a video file, a YouTube video, Settings |
 | Alt+Space, Alt+Left/Right, Ctrl+Alt+T | While a video is open, from any page: play or pause, skip, put the time in the essay |
 | Ctrl+J; Ctrl+Alt+J anywhere | Catch a thought |
 | Ctrl+; or Ctrl+Shift+I | Insert from Common Book |
@@ -321,14 +342,14 @@ command palette is `palette.rs` beside it. The kit never depends on the screens;
 | F11, F2, Ctrl+Shift+E | Focus mode, rename, export to Word |
 
 **Looking at a screen without opening a window:** the `prototype` example reads `CB_SCREEN` (`essay`, `book`, `dialogue`,
-`settings`, `welcome`, `capture`, `trash`, `lessons`, `reading` for the book in `CB_PDF`, `video` for `CB_VIDEO`, `capture-window`; `+` after it shows it
+`settings`, `welcome`, `capture`, `trash`, `lessons`, `reading` for the book in `CB_PDF`, `video` for `CB_VIDEO`, `youtube` for `CB_YOUTUBE`, `capture-window`; `+` after it shows it
 in use), `CB_LOOK=light`, `CB_TEXT=1.3`, `CB_SIZE=1440x900`, `CB_BAR` (situations, such as `menu` for a note's menu: search
 `CB_BAR=` in `examples/prototype.rs`), `CB_PDF`, `CB_OPEN`, `CB_DO="press ctrl-h; type x; click X Y"`, and with `CB_SHOT=file.png`
 writes a picture and ends. The app itself takes the first five of `CB_SCREEN`, and `CB_LOG=debug`.
 
 ## 9 Tests
 
-2,417 tests, all passing (2026-12-21), and 33 ignored; a full run needs no network, model or window.
+2,456 tests, all passing (2026-12-21), and 33 ignored; a full run needs no network, model or window.
 
 - The core is tested on a pretend Ollama and pretend web sites (`cb-testkit`, `testdata/scholar`); the window on `FakeCore`,
   headless, driven by keys and clicks (`ui/cb-ui-screens/tests/common/mod.rs`).
@@ -348,6 +369,7 @@ Some test nothing by default. Those in the first three rows pass without doing a
 | `CB_LIVE_NET=1` or `CB_IT_NET=1` | The real scholarly sites: `cb-scholar` |
 | `CB_REAL_EPUB`, `CB_REAL_SCAN`, `CB_REAL_OUT`, `CB_REAL_PAGES` | Real books: run `tools\scripts\trials.ps1`. The books (Plato's *Dialogues*, Standard Ebooks; Taylor's *Aristotle on his Predecessors*, 1907, Internet Archive) are in `testdata\real-books`, not in git |
 | `CB_REAL_VIDEO=<folder>` | Real videos through Windows' own player: `cb-ui-screens/tests/real_video.rs` (run after any change of `video/player.rs`; a name with a letter such as ä belongs in the folder) |
+| the internet | YouTube's real player: `python tools\scripts\youtube_trial.py` plays a video in the trial window, out of sight, and takes pictures (run after any change in `video/youtube/`) |
 | nothing | Known faults waiting to be fixed: `cb-llm/tests/review_*.rs`, `cb-prompts/tests/review_adversarial.rs`; timing tests for release builds |
 
 To see what the real model says: the examples `compare` and `lesson_talks` in `crates/cb-core/examples/` (how to run them is at
@@ -382,7 +404,7 @@ Open in `docs/TODO.md`:
 - **Ready to sell** (left alone until asked): check the name ("Common App" is a registered trademark, for college essays);
   installer, signature, updates; setting up Ollama and the models for the buyer; OpenAlex without a key; a proper review of
   renaming, saving, deletion, backup and the move of data (built after the tag `full-rigor-checkpoint`, with fewer reviews);
-  licences and crash reports; price.
+  licences and crash reports; links to YouTube's terms and Google's privacy policy, and terms and a privacy policy of our own; price.
 
 Before any release: `CB_PROJECT_URL` in `.cargo/config.toml` is a placeholder and must become a real page; `zip 8.6.0` (through
 `docx-rs`, and in `cb-epub`, which reads files from outside) has known advisories: none is reached as it is used (entries are read
@@ -391,6 +413,7 @@ made before the window and book crates were added.
 
 Known small faults:
 
+- A tooltip of the page beside a YouTube video can be cut off at the edge of YouTube's player (§12).
 - **A note whose rewording failed** (the model stopped, say) is not tried again, nothing on the page says so, and ⋯ → Reword is
   not offered for it. A thought put back from the journal after a crash is not reworded either.
 - A scan of pictures only gets its list of words when it is opened the second time; until then words divided at a line's end are
@@ -414,6 +437,10 @@ Known small faults:
 - **Text that looks unused may not be:** `app/common/build.rs` embeds `docs/design/brand/app.ico`; a spelling test reads
   `docs/DESIGN.md`; code comments cite `docs/design/*` and `docs/research/*`.
 - **PDF export starts Edge.** It must be started without `__COMPAT_LAYER`, or it starts itself again.
+- **YouTube's player is a window of its own** inside ours and lies over everything gpui draws. Whatever we draw over it (a menu, a
+  dialog, something dragged) is seen only while the player is hidden: `VideoScreen::is_covered`. A new kind of overlay belongs there.
+- **Never call the web view from inside gpui**, also not by dropping it: such a call lets Windows deliver messages, and gpui panics
+  when one reaches it at work. Its calls are made in the video tab's own loop (`VideoScreen::youtube`), its reports only written down.
 - A PC that is already running Ollama is common: it is then used and left alone, also on closing.
 
 ## 13 Other documents

@@ -96,12 +96,17 @@ directories = "6.0"
 process-wrap = { version = "11.1", default-features = false, features = ["std", "creation-flags", "job-object", "kill-on-drop"] }
 sysinfo = { version = "0.40.5", default-features = false, features = ["system", "disk"] }
 # The version gpui brings along. Only for what `windows-sys` has no interfaces for: UI Automation, reading the words
-# of a scanned page (cb-ocr: Windows.Media.Ocr), and native video lecture playback (Windows.Media.Playback + D3D11).
+# of a scanned page (cb-ocr: Windows.Media.Ocr), native video lecture playback (Windows.Media.Playback + D3D11), and the
+# web view that shows YouTube's player.
 windows = { version = "0.62.2", features = ["Win32_Foundation", "Win32_System_Com", "Win32_System_Ole", "Win32_System_Variant",
   "Win32_UI_Accessibility", "Foundation", "Foundation_Collections", "Globalization", "Graphics_Imaging",
   "Graphics_DirectX_Direct3D11", "Media_Core", "Media_Ocr", "Media_Playback", "Storage_Streams",
   "Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D11", "Win32_Graphics_Dxgi", "Win32_Graphics_Dxgi_Common",
-  "Win32_System_Power", "Win32_System_WinRT_Direct3D11"] }
+  "Win32_System_Power", "Win32_System_WinRT_Direct3D11", "Win32_Graphics_Gdi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell",
+  "Win32_UI_WindowsAndMessaging"] }
+# The web view of Windows (WebView2), only for YouTube's own player (cb-ui-screens: video/youtube/web.rs).
+webview2-com = "0.39.1"
+raw-window-handle = "0.6.2"                   # the version gpui brings along
 windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Cryptography",
   "Win32_System_Threading", "Win32_System_Registry", "Win32_Storage_FileSystem", "Win32_Globalization", "Win32_UI_Accessibility",
   "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging", "Win32_System_IO", "Win32_System_Pipes",

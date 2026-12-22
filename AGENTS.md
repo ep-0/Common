@@ -7,7 +7,8 @@ and dialogues with that model. This page is for the agent who goes on with it. I
 2. Look through [`docs/TODO.md`](docs/TODO.md): what was decided, what is open, and what was turned down for good.
 3. The first entries of [`docs/RESUME.md`](docs/RESUME.md) say what was done last.
 
-**Nothing is half done.** Every change is on the git branch `master`, and no task is waiting. Ask the person what they want next.
+**Nothing is half done.** The work up to 2026-12-21 is on the git branch `master`. What came later may be in no commit: look at
+`git status` before any `stash`, `reset` or `clean`. Ask the person what they want next.
 Known faults that could be a first task are in `docs/PROJECT.md` §11; the one that matters most is that a note whose rewording
 failed is never tried again.
 
@@ -18,12 +19,12 @@ It was made on 2026-12-21 as a clean copy of the project, to be moved anywhere. 
 - The whole git history is here, and in a private repository on the person's GitHub account (`origin`). Push only when asked.
 - The job in `.github\workflows\ci.yml` runs on every push to `master` and fails at once: it runs `cargo xtask ci`, whose first step
   asks for code laid out by `cargo fmt` (`docs/PROJECT.md` §9). Put `[skip ci]` in a commit message to keep it from running.
-- `testdata\real-books\` (two books for the trials) and `dist\Common.exe` (this code, built for release) are here but not in
+- `testdata\real-books\` (two books for the trials) and `dist\Common.exe` (the build from before the videos) are here but not in
   git, so a clone lacks them.
 - `target\` is not here: the first build makes it.
-- `docs/PROJECT.md` was written for the older folder, `Common Book`. Where it says that `dist\Common.exe` is the app in daily use,
-  that older folder is meant. **The app the person uses every day may still be the one in there**: ask before replacing or deleting
-  anything in it.
+- **The installed app** is `%LOCALAPPDATA%\Programs\Common Desktop\Common.exe`, in the Start Menu as "Common" (`docs/PROJECT.md` §4).
+  An older copy is in the folder `Common Book`, and the person may still start that one: ask before replacing or deleting anything
+  in it.
 - Some files have CRLF and some LF, and tests compare files byte for byte. `.gitattributes` keeps git from converting them: leave
   it in, and keep each file's line endings when you edit it.
 
@@ -46,8 +47,7 @@ python tools\scripts\all_tests.py
 ```
 
 It builds everything and runs every test: about 13 minutes for the first build on a fast PC (i7-14700F) and 60 GB in `target`, then
-a minute or two for the tests. It should end with **passed 2367, failed 0, ignored 31**. A copy of this folder in another place
-did so on 2026-12-21. If PowerShell refuses to run the `.ps1` scripts in `tools\scripts`, start them with
+a minute or two for the tests. It should end with **passed 2456, failed 0, ignored 33**. If PowerShell refuses to run the `.ps1` scripts in `tools\scripts`, start them with
 `powershell -ExecutionPolicy Bypass -File tools\scripts\cargo.ps1 "check --workspace --all-targets"`.
 
 ## What matters most

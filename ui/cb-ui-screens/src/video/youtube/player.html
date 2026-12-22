@@ -1,0 +1,113 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' https://www.youtube.com; style-src 'unsafe-inline'; frame-src https://www.youtube.com">
+<title>YouTube</title>
+<style>html, body, #player { margin: 0; width: 100%; height: 100%; border: 0; background: #000; overflow: hidden }</style>
+</head>
+<body>
+<div id="player"></div>
+<script>
+'use strict';
+// The page around YouTube's own player. It tells Common what the player does and passes Common's orders on
+// (video/youtube.rs). Nothing is laid over the player, and nothing in it is changed.
+const app = window.chrome.webview;
+const asked = new URLSearchParams(location.search);
+const ENDED = 0, PLAYING = 1, PAUSED = 2;
+let player = null, ready = false, told = '';
+// Orders that came before the player was there.
+let waiting = [];
+// It has played: until then it does not know where it is, and a jump would start it.
+let begun = false;
+// Where to begin, if that was ordered before it played.
+let from = null;
+let speed = 1;
+
+const tell = (news) => app.postMessage(news);
+
+const orders = {
+  play() { player.playVideo(); },
+  pause() { player.pauseVideo(); },
+  // After the end a jump starts the player, and after a pause it may. One that is playing goes on: the person may have
+  // started it here a moment ago, and Common does not know yet.
+  seek(o) {
+    if (!begun) { from = o.to; return; }
+    const stood = [PAUSED, ENDED].includes(player.getPlayerState());
+    player.seekTo(o.to, true);
+    if (stood && !o.play) player.pauseVideo();
+  },
+  rate(o) { speed = o.to; if (begun) player.setPlaybackRate(speed); },
+  volume(o) { player.setVolume(o.to); },
+  muted(o) { if (o.to) player.mute(); else player.unMute(); },
+};
+
+function carryOut(order) {
+  if (!Object.hasOwn(orders, order.do)) return;
+  if (!ready) { waiting.push(order); return; }
+  orders[order.do](order);
+  look();
+}
+
+function look() {
+  if (!ready) return;
+  const about = player.getVideoData() || {};
+  const news = {
+    state: player.getPlayerState(),
+    at: begun ? Math.round(player.getCurrentTime() * 100) / 100 : null,
+    length: player.getDuration() || 0,
+    rate: begun ? player.getPlaybackRate() : null,
+    volume: player.getVolume(),
+    muted: player.isMuted(),
+    video: about.video_id || '',
+    title: about.title || '',
+  };
+  const text = JSON.stringify(news);
+  if (text === told) return;
+  told = text;
+  tell(news);
+}
+
+function stateChanged(e) {
+  if (e.data === PLAYING && !begun) {
+    begun = true;
+    player.setPlaybackRate(speed);
+    if (from !== null && Math.abs(player.getCurrentTime() - from) > 1.5) player.seekTo(from, true);
+  }
+  look();
+}
+
+function onYouTubeIframeAPIReady() {
+  player = new YT.Player('player', {
+    width: '100%',
+    height: '100%',
+    videoId: asked.get('v'),
+    // Without the button for the full screen: the video belongs beside the essay.
+    playerVars: { origin: location.origin, rel: 0, fs: 0, playsinline: 1, start: Number(asked.get('from')) || 0 },
+    events: {
+      onReady() {
+        ready = true;
+        const early = waiting;
+        waiting = [];
+        early.forEach(carryOut);
+        look();
+        setInterval(look, 250);
+      },
+      onStateChange: stateChanged,
+      onPlaybackRateChange: look,
+      onError(e) { tell({ error: e.data }); },
+      onAutoplayBlocked() { tell({ blocked: true }); },
+    },
+  });
+}
+
+app.addEventListener('message', (e) => carryOut(e.data));
+const api = document.createElement('script');
+api.src = 'https://www.youtube.com/iframe_api';
+api.onerror = () => tell({ error: 'offline' });
+document.head.append(api);
+tell({ here: true });
+</script>
+</body>
+</html>

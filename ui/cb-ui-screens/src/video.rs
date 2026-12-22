@@ -1,9 +1,11 @@
-//! Video lecture screen: watch a local video file beside your essay or notes, with automatic pause/resume while typing,
-//! timestamp insertion into the open essay, timeline bookmarks, and keyboard controls that work without leaving the editor.
+//! Video lecture screen: watch a local video file or a YouTube video beside your essay or notes, with automatic
+//! pause/resume while typing, timestamp insertion into the open essay, timeline bookmarks, and keyboard controls that work
+//! without leaving the editor.
 
 pub mod auto_pause;
 pub mod player;
 pub mod settings_view;
+pub mod youtube;
 
 use std::cell::Cell;
 use std::path::PathBuf;
@@ -11,7 +13,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use cb_types::NoteSource;
+use cb_types::{NoteSource, NoticeLevel};
 use cb_ui_kit::shell;
 use cb_ui_kit::theme::{c, colors, px};
 use cb_ui_kit::workspace::{Place, Screen, VideoRemote, Workspace, WorkspaceEvent};
@@ -21,17 +23,20 @@ use gpui_kit::component::Sizable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::{
-    App, Bounds, ClipboardItem, Context, Entity, EntityId, FocusHandle, Focusable, FontWeight, Global,
+    AnyElement, AnyView, App, Bounds, ClipboardItem, Context, Entity, EntityId, FocusHandle, Focusable, FontWeight, Global,
     InteractiveElement as _, IntoElement, KeyBinding, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, ObjectFit, ParentElement as _, Pixels, Render, RenderImage, Role, SharedString,
+    MouseUpEvent, ObjectFit, ParentElement as _, Pixels, Point, Render, RenderImage, Role, SharedString,
     StatefulInteractiveElement as _, Styled as _, StyledImage as _, Subscription, Task, WeakEntity, Window, actions, canvas, div, img,
     relative,
 };
 
 use self::auto_pause::{AutoPauseAction, AutoPauseMachine, PlaybackIntent, format_timestamp, format_timestamp_tag};
-use self::player::{EngineState, PlayerSnapshot, VideoPlayer};
+use self::player::{EngineState, PlayerSnapshot, VideoFrame, VideoPlayer};
+pub use self::youtube::keep_youtube_in;
+use self::youtube::web::{self, Event, Web};
+use self::youtube::{News, YouTubePlayer};
 use crate::essay::last_essay;
-use crate::{set_status, with_workspace};
+use crate::{online, set_status, with_workspace};
 
 pub const CONTEXT: &str = "Video";
 
@@ -40,6 +45,11 @@ pub const CONTEXT: &str = "Video";
 const WHILE_PLAYING: Duration = Duration::from_millis(8);
 const WHILE_PAUSED: Duration = Duration::from_millis(33);
 const WHILE_HIDDEN: Duration = Duration::from_millis(250);
+
+/// YouTube does not want its player shown smaller than this, in either direction.
+const LEAST_STAGE: f32 = 200.;
+/// So near to the stage a menu may reach over it from where the pointer opened it.
+const MENU_REACH: f32 = 380.;
 
 /// The place is written to the session each time it has moved this far.
 const REMEMBER_EVERY_SECS: f64 = 5.0;
@@ -86,7 +96,7 @@ pub fn keymap() -> Vec<KeyBinding> {
 /// Commands offered in the palette while a video tab is in front.
 pub(crate) fn palette_commands() -> Vec<PageCommand> {
     fn is_video(s: &Screen, _: &App) -> bool {
-        matches!(s, Screen::Video { .. })
+        s.is_video()
     }
     vec![
         PageCommand {
@@ -131,10 +141,14 @@ pub fn active_video(cx: &App) -> Option<Entity<VideoScreen>> {
         .cloned()
 }
 
-/// Stops every video that plays and notes where it is: the window is closing, which takes a moment.
+/// Stops every video that plays and notes where it is: the window is closing, which takes a moment. YouTube's player,
+/// which is a window in it, closes before.
 pub fn pause_all(cx: &mut App) {
     for video in all_videos(cx) {
-        video.update(cx, |v, cx| v.keep_paused(cx));
+        video.update(cx, |v, cx| {
+            v.keep_paused(cx);
+            v.closing = true;
+        });
     }
 }
 
@@ -150,11 +164,89 @@ pub struct LectureMark {
     pub label: SharedString,
 }
 
+/// What plays: a file, or a video on YouTube in YouTube's own player. The page gives both the same orders.
+enum Player {
+    File { path: PathBuf, player: VideoPlayer },
+    YouTube(YouTubePlayer),
+}
+
+impl Player {
+    fn play(&mut self) {
+        match self {
+            Player::File { player, .. } => player.play(),
+            Player::YouTube(player) => player.play(),
+        }
+    }
+
+    fn pause(&mut self) {
+        match self {
+            Player::File { player, .. } => player.pause(),
+            Player::YouTube(player) => player.pause(),
+        }
+    }
+
+    fn seek(&mut self, secs: f64) {
+        match self {
+            Player::File { player, .. } => player.seek(secs),
+            Player::YouTube(player) => player.seek(secs),
+        }
+    }
+
+    fn set_rate(&mut self, rate: f64) {
+        match self {
+            Player::File { player, .. } => player.set_rate(rate),
+            Player::YouTube(player) => player.set_rate(rate),
+        }
+    }
+
+    fn set_volume(&mut self, volume: f64) {
+        match self {
+            Player::File { player, .. } => player.set_volume(volume),
+            Player::YouTube(player) => player.set_volume(volume),
+        }
+    }
+
+    fn set_muted(&mut self, muted: bool) {
+        match self {
+            Player::File { player, .. } => player.set_muted(muted),
+            Player::YouTube(player) => player.set_muted(muted),
+        }
+    }
+
+    fn set_seen(&self, seen: bool) {
+        if let Player::File { player, .. } = self {
+            player.set_seen(seen);
+        }
+    }
+
+    fn snapshot(&self) -> PlayerSnapshot {
+        match self {
+            Player::File { player, .. } => player.snapshot(),
+            Player::YouTube(player) => player.snapshot(),
+        }
+    }
+
+    fn take_frame_if_newer(&self, last_seq: &mut u64) -> Option<VideoFrame> {
+        match self {
+            Player::File { player, .. } => player.take_frame_if_newer(last_seq),
+            Player::YouTube(_) => None,
+        }
+    }
+}
+
+/// What the stage of a YouTube video says in place of the player.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum InPlace {
+    /// Offline mode is on, and nobody asked for this video in spite of it.
+    Offline,
+    /// There is too little room.
+    TooSmall,
+}
+
 pub struct VideoScreen {
-    pub path: PathBuf,
     pub title: SharedString,
     pub focus: FocusHandle,
-    player: VideoPlayer,
+    player: Player,
     auto_pause: AutoPauseMachine,
     started_at: Instant,
     frame: Option<Arc<RenderImage>>,
@@ -168,11 +260,25 @@ pub struct VideoScreen {
     capture_untouched: bool,
     scrub_bounds: Rc<Cell<Bounds<Pixels>>>,
     scrubbing: bool,
-    _poll: Task<()>,
+    stage_bounds: Rc<Cell<Bounds<Pixels>>>,
+    /// The stage and the strip under it that says why the video waits. That comes and goes, this stays.
+    room: Rc<Cell<Bounds<Pixels>>>,
+    /// YouTube's player has been on the stage, and goes on when something lies over it.
+    player_shown: bool,
+    /// It is to be shown although Offline mode is on.
+    in_spite_of_offline: bool,
+    in_place: Option<InPlace>,
+    /// A menu that may lie over the stage is open.
+    under_menu: bool,
+    /// The marks of videos that YouTube's player has shown before this one, by their ids.
+    other_marks: Vec<(String, Vec<LectureMark>)>,
+    closing: bool,
+    _poll: Option<Task<()>>,
     _subs: Vec<Subscription>,
 }
 
 impl VideoScreen {
+    /// A video file.
     pub fn new(path: PathBuf, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let title: SharedString = path
             .file_stem()
@@ -181,9 +287,50 @@ impl VideoScreen {
             .unwrap_or("Video")
             .to_owned()
             .into();
+        let rate = f64::from(settings_view::current(cx).default_speed);
+        let player = VideoPlayer::open(path.clone(), 0.0, rate);
+        let mut this = Self::with(Player::File { path, player }, title, window, cx);
+        this._poll = Some(cx.spawn(async move |this, cx| {
+            let mut wait = WHILE_PAUSED;
+            loop {
+                cx.background_executor().timer(wait).await;
+                match this.update(cx, |this, cx| this.poll_tick(cx)) {
+                    Ok(next) => wait = next,
+                    Err(_) => break,
+                }
+            }
+        }));
+        this
+    }
 
+    /// The YouTube video with the id `video`.
+    pub fn youtube(video: &str, title: SharedString, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let rate = f64::from(settings_view::current(cx).default_speed);
+        let this = Self::with(Player::YouTube(YouTubePlayer::open(video, 0.0, rate)), title, window, cx);
+        // On its own, not kept by the page: the page may go while gpui is at work, and the web view must not be closed
+        // then (video/youtube/web.rs).
+        cx.spawn_in(window, async move |this, cx| {
+            let mut web = Web::default();
+            let mut wait = WHILE_PAUSED;
+            loop {
+                cx.background_executor().timer(wait).await;
+                let events = web.events();
+                let next = this.update_in(cx, |this, window, cx| {
+                    this.take_in(events, window, cx);
+                    let wait = this.poll_tick(cx).max(WHILE_PAUSED);
+                    (wait, this.on_stage(window, cx))
+                });
+                let Ok((next, show)) = next else { break };
+                web.show(show);
+                wait = next;
+            }
+        })
+        .detach();
+        this
+    }
+
+    fn with(player: Player, title: SharedString, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let settings = settings_view::current(cx);
-        let player = VideoPlayer::open(path.clone(), 0.0, f64::from(settings.default_speed));
         // The workspace cannot be asked while it opens this page.
         cx.defer_in(window, |this, _, cx| this.go_where_it_was_left(cx));
         let focus = cx.focus_handle();
@@ -211,6 +358,11 @@ impl VideoScreen {
                         VideoRemote::InsertTimestamp => this.insert_timestamp(window, cx),
                     }
                 }
+                WorkspaceEvent::YouTubeAt { video, secs } => {
+                    if this.youtube_id() == Some(video) {
+                        this.seek_to(f64::from(*secs), cx);
+                    }
+                }
                 WorkspaceEvent::ShowLocalAi | WorkspaceEvent::ShowBackups | WorkspaceEvent::ShowVideo => {}
             }));
         }
@@ -220,19 +372,7 @@ impl VideoScreen {
             }
         }));
 
-        let poll = cx.spawn(async move |this, cx| {
-            let mut wait = WHILE_PAUSED;
-            loop {
-                cx.background_executor().timer(wait).await;
-                match this.update(cx, |this, cx| this.poll_tick(cx)) {
-                    Ok(next) => wait = next,
-                    Err(_) => break,
-                }
-            }
-        });
-
         Self {
-            path,
             title,
             focus,
             player,
@@ -250,7 +390,15 @@ impl VideoScreen {
             capture_untouched: false,
             scrub_bounds: Rc::new(Cell::new(Bounds::default())),
             scrubbing: false,
-            _poll: poll,
+            stage_bounds: Rc::new(Cell::new(Bounds::default())),
+            room: Rc::new(Cell::new(Bounds::default())),
+            player_shown: false,
+            in_spite_of_offline: false,
+            in_place: None,
+            under_menu: false,
+            other_marks: Vec::new(),
+            closing: false,
+            _poll: None,
             _subs: subs,
         }
     }
@@ -288,11 +436,19 @@ impl VideoScreen {
         });
     }
 
-    /// Opens the same file again, for one that was not there: on a disk that is connected only now, for example.
+    /// Opens the same video again, for one that was not there: on a disk that is connected only now, for example.
     fn try_again(&mut self, cx: &mut Context<Self>) {
-        let (at, rate) = (self.last_remembered_secs, self.snapshot.rate);
-        self.player = VideoPlayer::open(self.path.clone(), at, rate);
         self.auto_pause = AutoPauseMachine::new();
+        let (at, rate) = (self.last_remembered_secs, self.snapshot.rate);
+        match &mut self.player {
+            Player::File { path, player } => *player = VideoPlayer::open(path.clone(), at, rate),
+            Player::YouTube(player) => {
+                player.try_again();
+                self.snapshot = player.snapshot();
+                self.player_shown = false;
+                return cx.notify();
+            }
+        }
         self.frame_seq = 0;
         if let Some(old) = self.frame.take() {
             cx.drop_image(old, None);
@@ -334,8 +490,17 @@ impl VideoScreen {
         if self.snapshot.state == EngineState::Failed {
             return;
         }
+        self.catch_up(cx);
+        if !self.auto_pause.is_playing()
+            && let Some(why) = self.cannot_play(cx)
+        {
+            return say(why, cx);
+        }
         let action = self.auto_pause.on_user_toggle();
         self.apply_action(action);
+        if self.auto_pause.is_playing() {
+            self.only_this_one(cx);
+        }
         cx.notify();
     }
 
@@ -488,6 +653,7 @@ impl VideoScreen {
 
     /// Called when somebody types in another pane or in Quick Capture.
     pub fn on_typing(&mut self, in_capture: bool, cx: &mut Context<Self>) {
+        self.catch_up(cx);
         self.capture_untouched &= !in_capture;
         let settings = settings_view::current(cx);
         let action = self
@@ -500,6 +666,7 @@ impl VideoScreen {
     }
 
     fn on_capture_opened(&mut self, cx: &mut Context<Self>) {
+        self.catch_up(cx);
         let settings = settings_view::current(cx);
         let action = self
             .auto_pause
@@ -517,6 +684,10 @@ impl VideoScreen {
         let workspace = Workspace::global(cx);
         let in_sight = workspace.as_ref().is_none_or(|ws| ws.read(cx).in_sight(cx.entity_id()));
         self.player.set_seen(in_sight);
+        // YouTube does not want its videos heard without being seen.
+        if self.youtube_id().is_some() && !in_sight && self.auto_pause.intent() != PlaybackIntent::ManuallyPaused {
+            self.keep_paused(cx);
+        }
         let was_state = self.snapshot.state;
         let prev_sec_whole = self.snapshot.position_secs.floor() as u64;
         self.snapshot = self.player.snapshot();
@@ -616,6 +787,271 @@ impl VideoScreen {
     }
 }
 
+/// What only a YouTube video needs.
+impl VideoScreen {
+    /// Its id, if this is one.
+    pub fn youtube_id(&self) -> Option<&str> {
+        match &self.player {
+            Player::YouTube(player) => Some(player.video()),
+            Player::File { .. } => None,
+        }
+    }
+
+    /// Whether YouTube's player was ordered to play last, or plays because the person said so there.
+    pub fn is_told_to_play(&self) -> bool {
+        matches!(&self.player, Player::YouTube(player) if player.is_told_to_play())
+    }
+
+    /// Whether there is too little room to show it.
+    pub fn is_too_small(&self) -> bool {
+        self.in_place == Some(InPlace::TooSmall)
+    }
+
+    /// Whether there is a page with YouTube's player now.
+    pub fn is_connected(&self) -> bool {
+        matches!(&self.player, Player::YouTube(player) if player.is_asked_for())
+    }
+
+    /// Whether there has ever been one.
+    pub fn was_connected(&self) -> bool {
+        matches!(&self.player, Player::YouTube(player) if player.was_asked_for())
+    }
+
+    /// Why it cannot be started now.
+    fn cannot_play(&self, cx: &Context<Self>) -> Option<&'static str> {
+        self.youtube_id()?;
+        let in_sight = Workspace::global(cx).is_none_or(|ws| ws.read(cx).in_sight(cx.entity_id()));
+        match self.in_place {
+            Some(InPlace::Offline) => Some("Offline mode is on"),
+            Some(InPlace::TooSmall) => Some("There is too little room for the video"),
+            None if !in_sight => Some("A YouTube video plays only while its page is shown"),
+            None => None,
+        }
+    }
+
+    /// YouTube does not want two of its videos to play at once.
+    fn only_this_one(&self, cx: &mut Context<Self>) {
+        if self.youtube_id().is_none() {
+            return;
+        }
+        let me = cx.entity_id();
+        cx.defer(move |cx| {
+            for video in all_videos(cx).into_iter().filter(|v| v.entity_id() != me) {
+                video.update(cx, |v, cx| {
+                    if v.youtube_id().is_some() && v.auto_pause.intent() != PlaybackIntent::ManuallyPaused {
+                        v.keep_paused(cx);
+                    }
+                });
+            }
+        });
+    }
+
+    /// Takes over at once what the person did in YouTube's player a moment ago, before something that depends on it.
+    fn catch_up(&mut self, cx: &mut Context<Self>) {
+        if let Player::YouTube(player) = &mut self.player
+            && let Some(news) = player.news(true)
+        {
+            self.on_news(news, cx);
+        }
+    }
+
+    /// What the web view reports.
+    fn take_in(&mut self, events: Vec<Event>, window: &mut Window, cx: &mut Context<Self>) {
+        for event in events {
+            match event {
+                Event::Message(message) => self.hear(&message, cx),
+                Event::Clicked => {
+                    let me = cx.entity().downgrade();
+                    cx.set_global(LastVideo(me));
+                    window.focus(&self.focus, cx);
+                }
+                Event::Link(address) => cx.open_url(&address),
+                Event::Failed(trouble) => {
+                    if let Player::YouTube(player) = &mut self.player {
+                        player.fail(trouble);
+                    }
+                }
+            }
+        }
+        if let Player::YouTube(player) = &mut self.player
+            && let Some(news) = player.news(false)
+        {
+            self.on_news(news, cx);
+        }
+    }
+
+    /// Takes in what the page around YouTube's player tells, as it stands in `youtube/player.html`.
+    pub fn hear(&mut self, message: &str, cx: &mut Context<Self>) {
+        let Player::YouTube(player) = &mut self.player else { return };
+        for news in player.hear(message) {
+            self.on_news(news, cx);
+        }
+    }
+
+    fn on_news(&mut self, news: News, cx: &mut Context<Self>) {
+        match news {
+            // The player does it already.
+            News::PlayedThere => {
+                self.auto_pause.on_user_play();
+                let me = cx.entity().downgrade();
+                cx.set_global(LastVideo(me));
+                self.only_this_one(cx);
+            }
+            News::PausedThere => {
+                self.auto_pause.on_user_pause();
+            }
+            News::WentTo(secs) => self.auto_pause.on_user_seek(secs),
+            News::Named(title) => {
+                self.title = title.into();
+                self.name_tab(cx);
+            }
+            News::OtherVideo { video, title } => {
+                let marks = std::mem::take(&mut self.bookmarks);
+                if let Some(Screen::YouTube { video: was, .. }) = self.my_screen(cx) {
+                    self.other_marks.retain(|(id, _)| *id != was);
+                    self.other_marks.push((was, marks));
+                }
+                if let Some((_, marks)) = self.other_marks.iter().find(|(id, _)| *id == video) {
+                    self.bookmarks.clone_from(marks);
+                }
+                self.title = if title.is_empty() { Screen::YOUTUBE_VIDEO.into() } else { title.into() };
+                self.auto_pause.on_user_seek(0.0);
+                self.name_tab(cx);
+            }
+        }
+        cx.notify();
+    }
+
+    /// What the workspace has this page for.
+    fn my_screen(&self, cx: &Context<Self>) -> Option<Screen> {
+        let (ws, me) = (Workspace::global(cx)?, cx.entity_id());
+        ws.read(cx).tabs.iter().find(|t| t.id() == me).map(|t| t.screen.clone())
+    }
+
+    /// The tab gets the name of the video, and opens this one again the next time.
+    fn name_tab(&self, cx: &mut Context<Self>) {
+        let Some(video) = self.youtube_id() else { return };
+        let (view, title) = (AnyView::from(cx.entity()), self.title.clone());
+        let screen = Screen::YouTube { video: video.to_owned(), title: title.clone() };
+        cx.defer(move |cx| {
+            if let Some(ws) = Workspace::global(cx) {
+                ws.update(cx, |ws, cx| {
+                    ws.set_screen_for(&view, screen, cx);
+                    ws.set_title_for(&view, title, cx);
+                });
+            }
+        });
+    }
+
+    /// What the web view is to show, and where. `None` closes it.
+    fn on_stage(&mut self, window: &Window, cx: &mut Context<Self>) -> Option<web::Show> {
+        let bounds = self.stage_bounds.get();
+        let minimised = !window.is_visible();
+        if minimised && self.auto_pause.intent() != PlaybackIntent::ManuallyPaused {
+            self.keep_paused(cx);
+        }
+        let in_sight = !minimised && Workspace::global(cx).is_none_or(|ws| ws.read(cx).in_sight(cx.entity_id()));
+        // It was said of the Offline mode that was on then.
+        self.in_spite_of_offline &= online::is_offline(cx);
+        let offline = (online::is_offline(cx) || !online::is_known(cx)) && !self.in_spite_of_offline;
+        let room = self.room.get().size;
+        let too_small = room.width.min(room.height) < gpui_kit::px(LEAST_STAGE);
+        let in_place = if !in_sight || bounds.size.width <= gpui_kit::px(1.) {
+            // It is not drawn, so its size says nothing.
+            self.in_place
+        } else if offline {
+            online::is_offline(cx).then_some(InPlace::Offline)
+        } else {
+            too_small.then_some(InPlace::TooSmall)
+        };
+        if in_place != self.in_place {
+            self.in_place = in_place;
+            if in_place.is_some() && self.auto_pause.intent() != PlaybackIntent::ManuallyPaused {
+                self.keep_paused(cx);
+            }
+            cx.notify();
+        }
+        let free = in_sight && !offline && in_place.is_none() && !self.is_covered(bounds, window, cx);
+        let Player::YouTube(player) = &mut self.player else { return None };
+        self.player_shown |= free;
+        if offline && self.player_shown {
+            // Offline mode was turned on meanwhile. The next player begins where this one was.
+            player.try_again();
+            self.player_shown = false;
+        }
+        if self.closing || offline || !self.player_shown || player.trouble().is_some() {
+            return None;
+        }
+        let page = player.page();
+        let parent = web::handle_of(window);
+        Some(web::Show {
+            page,
+            parent,
+            stage: free.then(|| on_screen(bounds, window.scale_factor())),
+            window_at: on_screen(window.bounds(), window.scale_factor()).corner(),
+        })
+    }
+
+    /// Whether Common shows something that belongs in front of the player. That is a window of its own and lies over
+    /// everything Common draws, so it has to go for as long.
+    fn is_covered(&mut self, stage: Bounds<Pixels>, window: &Window, cx: &Context<Self>) -> bool {
+        let menu = window.context_stack().iter().any(|c| c.contains("PopupMenu"));
+        self.under_menu =
+            menu && (self.under_menu || window.last_input_was_keyboard() || reaches(window.mouse_position(), stage));
+        let Some(ws) = Workspace::global(cx) else { return self.under_menu };
+        let ws = ws.read(cx);
+        // What is dragged is drawn at the pointer. The divider is not, and the player follows it.
+        let dragged = cx.has_active_drag() && !ws.divider_is_held();
+        self.under_menu || dragged || ws.has_overlay()
+    }
+
+    /// What stands on the stage of a YouTube video while its player does not.
+    fn in_place_of_player(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let text = match self.in_place? {
+            InPlace::Offline => "Offline mode is on. This video would come from YouTube.",
+            InPlace::TooSmall => "There is too little room for the video here.",
+        };
+        let watch = (self.in_place == Some(InPlace::Offline)).then(|| {
+            Button::new("video-in-spite").label("Watch it anyway").small().outline().on_click(cx.listener(
+                |this, _, _, cx| {
+                    this.in_spite_of_offline = true;
+                    this.in_place = None;
+                    cx.notify();
+                },
+            ))
+        });
+        Some(message().child(shell::muted(text)).children(watch).into_any_element())
+    }
+}
+
+/// Says why something was not done.
+fn say(text: &'static str, cx: &mut App) {
+    // Later: the workspace may be the one that asks.
+    cx.defer(move |cx| {
+        if let Some(ws) = Workspace::global(cx) {
+            // Focus mode has no status bar, but shows this.
+            ws.update(cx, |ws, cx| ws.tell(text, NoticeLevel::Warning, cx));
+        }
+    });
+}
+
+/// Whether a menu that was opened at `pointer` may lie over the stage.
+fn reaches(pointer: Point<Pixels>, stage: Bounds<Pixels>) -> bool {
+    let reach = gpui_kit::px(MENU_REACH);
+    (stage.left() - reach..stage.right() + reach).contains(&pointer.x)
+}
+
+/// In the pixels of the screen, as Windows counts them.
+fn on_screen(area: Bounds<Pixels>, scale: f32) -> web::Stage {
+    let to = |n: Pixels| (f32::from(n) * scale).round() as i32;
+    web::Stage { left: to(area.left()), top: to(area.top()), right: to(area.right()), bottom: to(area.bottom()) }
+}
+
+/// A few words in the middle of the stage.
+fn message() -> gpui_kit::Div {
+    div().size_full().flex().flex_col().items_center().justify_center().text_center().gap(px(10.)).px(px(28.))
+}
+
 impl Focusable for VideoScreen {
     fn focus_handle(&self, _cx: &App) -> FocusHandle {
         self.focus.clone()
@@ -638,13 +1074,9 @@ impl Render for VideoScreen {
         let skip_secs = settings.skip_secs;
         let rate_label = format_speed(self.snapshot.rate);
         let vol_label = if self.snapshot.muted {
-            "Muted"
-        } else if self.snapshot.volume > 0.75 {
-            "100%"
-        } else if self.snapshot.volume > 0.4 {
-            "60%"
+            "Muted".to_owned()
         } else {
-            "25%"
+            format!("{}%", (self.snapshot.volume * 100.0).round() as u32)
         };
         let has_beside = self.has_beside(cx);
 
@@ -653,6 +1085,17 @@ impl Render for VideoScreen {
             "Auto-pause: On"
         } else {
             "Auto-pause: Off"
+        };
+        let auto_pause = Button::new("video-auto-pause-toggle").label(auto_label).xsmall().ghost();
+        let settings_name = "Video settings";
+        // A tooltip would come up under YouTube's player, which lies in front of what Common draws.
+        let (auto_pause, settings_button) = if self.youtube_id().is_some() {
+            (auto_pause, shell::bare_icon_button("video-settings-btn", IconName::Settings, 26., colors::TEXT_NAV, settings_name))
+        } else {
+            (
+                auto_pause.tooltip("Pause automatically while typing notes in another pane"),
+                shell::icon_button("video-settings-btn", IconName::Settings, 26., colors::TEXT_NAV, settings_name),
+            )
         };
         let header = div()
             .flex_none()
@@ -681,31 +1124,32 @@ impl Render for VideoScreen {
                     .outline()
                     .on_click(cx.listener(|this, _, window, cx| this.take_notes_beside(window, cx)))
             }))
-            .child(
-                Button::new("video-auto-pause-toggle")
-                    .label(auto_label)
-                    .tooltip("Pause automatically while typing notes in another pane")
-                    .xsmall()
-                    .ghost()
-                    .on_click(cx.listener(|_, _, window, cx| {
-                        settings_view::toggle_pause_on_typing(window, cx);
-                    })),
-            )
-            .child(
-                shell::icon_button("video-settings-btn", IconName::Settings, 26., colors::TEXT_NAV, "Video settings")
-                    .on_click(cx.listener(|this, _, window, cx| this.open_video_settings(window, cx))),
-            );
+            .child(auto_pause.on_click(cx.listener(|_, _, window, cx| {
+                settings_view::toggle_pause_on_typing(window, cx);
+            })))
+            .child(settings_button.on_click(cx.listener(|this, _, window, cx| this.open_video_settings(window, cx))));
 
         // Stage: decoded video frame (or clean opening/error placeholder). Clicking toggles Play/Pause.
+        let on_youtube = match &self.player {
+            Player::YouTube(player) => Some(player.on_youtube()),
+            Player::File { .. } => None,
+        };
+        let is_youtube = on_youtube.is_some();
+        let in_place = self.in_place_of_player(cx);
+        // A message stands on the page's own colour: dark words would be lost on black.
+        let on_paper = self.snapshot.error.is_some() || in_place.is_some();
         let stage_inner = if let Some(ref err) = self.snapshot.error {
-            div()
-                .size_full()
-                .flex()
-                .flex_col()
-                .items_center()
-                .justify_center()
-                .gap(px(10.))
-                .px(px(28.))
+            let instead = match on_youtube {
+                Some(address) => Button::new("video-on-youtube")
+                    .label("Open on YouTube")
+                    .on_click(move |_, _, cx| cx.open_url(&address)),
+                None => Button::new("video-open-another").label("Open another video…").on_click(cx.listener(
+                    |_, _, window, cx| {
+                        with_workspace(window, cx, |ws, window, cx| ws.ask_for_video(window, cx));
+                    },
+                )),
+            };
+            message()
                 .child(
                     div()
                         .text_size(px(15.))
@@ -726,17 +1170,11 @@ impl Render for VideoScreen {
                                 .outline()
                                 .on_click(cx.listener(|this, _, _, cx| this.try_again(cx))),
                         )
-                        .child(
-                            Button::new("video-open-another")
-                                .label("Open another video…")
-                                .small()
-                                .outline()
-                                .on_click(cx.listener(|_, _, window, cx| {
-                                    with_workspace(window, cx, |ws, window, cx| ws.ask_for_video(window, cx));
-                                })),
-                        ),
+                        .child(instead.small().outline()),
                 )
                 .into_any_element()
+        } else if let Some(in_place) = in_place {
+            in_place
         } else if let Some(ref frame) = self.frame {
             img(frame.clone())
                 .size_full()
@@ -745,6 +1183,8 @@ impl Render for VideoScreen {
         } else {
             let status_text = match self.snapshot.state {
                 EngineState::Opening => "Opening video…",
+                // YouTube's player says the rest itself.
+                _ if is_youtube => "",
                 EngineState::Paused | EngineState::Ended => "Click or press Space to play",
                 EngineState::Playing => "Playing audio…",
                 EngineState::Failed => "Could not play this video",
@@ -1015,6 +1455,24 @@ impl Render for VideoScreen {
                 }))
         });
 
+        let (stage_bounds, room) = (Rc::clone(&self.stage_bounds), Rc::clone(&self.room));
+        let stage = div()
+            .id("video-stage")
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .relative()
+            .bg(if on_paper { c(colors::PANEL) } else { gpui_kit::black() })
+            .flex()
+            .items_center()
+            .justify_center()
+            .cursor_pointer()
+            .on_click(cx.listener(|this, _, window, cx| {
+                window.focus(&this.focus, cx);
+                this.toggle_play_pause(cx);
+            }))
+            .child(stage_inner)
+            .child(canvas(move |bounds, _, _| stage_bounds.set(bounds), |_, _, _, _| ()).absolute().inset_0());
         div()
             .id("video-screen")
             .key_context(CONTEXT)
@@ -1046,23 +1504,16 @@ impl Render for VideoScreen {
             .child(header)
             .child(
                 div()
-                    .id("video-stage")
                     .flex_1()
                     .min_h_0()
                     .w_full()
-                    // A message about a fault stands on the page's own colour: dark words would be lost on black.
-                    .bg(if self.snapshot.error.is_some() { c(colors::PANEL) } else { gpui_kit::black() })
+                    .relative()
                     .flex()
-                    .items_center()
-                    .justify_center()
-                    .cursor_pointer()
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        window.focus(&this.focus, cx);
-                        this.toggle_play_pause(cx);
-                    }))
-                    .child(stage_inner),
+                    .flex_col()
+                    .child(canvas(move |bounds, _, _| room.set(bounds), |_, _, _, _| ()).absolute().inset_0())
+                    .child(stage)
+                    .children(auto_banner),
             )
-            .children(auto_banner)
             .child(controls)
             .children(marks_bar)
     }

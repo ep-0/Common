@@ -4357,6 +4357,7 @@ pub mod settings {
         pub const READING: &'static str;
         pub const SETTINGS: &'static str;
         pub const VIDEO: &'static str;
+        pub const YOUTUBE: &'static str;
     }
     #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
     #[serde(rename_all = "snake_case")]
@@ -4893,6 +4894,7 @@ pub mod scroll {
     impl RenderOnce for Scrolls {}
 }
 pub mod shell {
+    pub fn bare_icon_button(id: impl Into<ElementId>, glyph: IconName, size: f32, color: Token, name: impl Into<SharedString>) -> Stateful<Div>;
     pub fn caption_buttons() -> Div;
     pub fn card() -> Div;
     pub fn icon(name: IconName, size: f32, color: Token) -> Icon;
@@ -4983,7 +4985,13 @@ pub mod working {
     impl Render for WorkingLine {}
 }
 pub mod workspace {
-    actions!(studio, [NewEssay, OpenBook, OpenSettings, Capture, OpenPalette, OpenPaletteCommands, CloseTab, NextTab, PrevTab, ToggleSidebar, CloseOverlay, NextControl, PreviousControl, RenameRow, DeleteRow, OpenPdf, OpenVideo, VideoPlayPause, VideoSkipBack, VideoSkipForward, InsertVideoTimestamp]);
+    actions!(studio, [NewEssay, OpenBook, OpenSettings, Capture, OpenPalette, OpenPaletteCommands, CloseTab, NextTab, PrevTab, ToggleSidebar, CloseOverlay, NextControl, PreviousControl, RenameRow, DeleteRow, OpenPdf, OpenVideo, OpenYouTube, VideoPlayPause, VideoSkipBack, VideoSkipForward, InsertVideoTimestamp]);
+    pub struct AskForYouTube { .. }
+    impl AskForYouTube {
+        pub fn input(&self) -> &Entity<InputState>;
+        pub fn problem(&self) -> Option<&'static str>;
+    }
+    impl Render for AskForYouTube {}
     pub const CONTEXT: &str;
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     pub enum Dropped { Book, Video, Other }
@@ -5000,6 +5008,9 @@ pub mod workspace {
     }
     pub fn is_typing_keystroke(key: &str, key_char: Option<&str>, ctrl: bool, alt: bool, platform: bool) -> bool;
     pub fn keymap() -> Vec<KeyBinding>;
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum NoVideo { NotYouTube, Playlist, OtherPage }
+    impl NoVideo { pub fn text(self) -> &'static str; }
     #[derive(Clone, Copy, Debug, Default, PartialEq)]
     pub struct Place { pub draft: Option<DocId>, pub caret: usize, pub scrolled: f32 }
     #[derive(Clone, Debug, PartialEq)]
@@ -5013,15 +5024,18 @@ pub mod workspace {
         Lessons { id: Option<cb_types::CourseId> },
         Reading { id: cb_types::BookId },
         Video { path: PathBuf },
+        YouTube { video: String, title: SharedString },
         EssayBeside { doc: DocId },
         Trash,
         Capture,
     }
     impl Screen {
+        pub const YOUTUBE_VIDEO: &'static str;
         pub fn default_title(&self) -> SharedString;
         pub fn icon(&self) -> IconName;
         pub fn is_overlay(&self) -> bool;
         pub fn is_singleton(&self) -> bool;
+        pub fn is_video(&self) -> bool;
     }
     #[derive(Clone)]
     pub struct ScreenFactory(pub Rc<dyn Fn(&Screen, &mut Window, &mut App) -> ScreenView>);
@@ -5059,6 +5073,7 @@ pub mod workspace {
         pub fn ai_note(&self) -> Option<&'static str>;
         pub fn ask_for_pdf(&mut self, window: &mut Window, cx: &mut Context<Self>);
         pub fn ask_for_video(&mut self, window: &mut Window, cx: &mut Context<Self>);
+        pub fn ask_for_youtube(&mut self, window: &mut Window, cx: &mut Context<Self>);
         pub fn both_in_sight(&self, window: &Window) -> bool;
         pub fn capture_open(&self) -> bool;
         pub fn close_overlay(&mut self, window: &mut Window, cx: &mut Context<Self>);
@@ -5066,6 +5081,7 @@ pub mod workspace {
         pub fn delete_dialogue(&mut self, id: DialogueId, title: SharedString, window: &mut Window, cx: &mut Context<Self>);
         pub fn delete_essay(&mut self, doc: DocId, title: SharedString, path: PathBuf, window: &mut Window, cx: &mut Context<Self>);
         pub fn delete_folder(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>);
+        pub fn divider_is_held(&self) -> bool;
         pub fn doc_target(&self, doc: DocId) -> Option<u32>;
         pub fn drop_target(&self) -> Option<DropTarget>;
         pub fn dropped(&mut self, files: &[PathBuf], window: &mut Window, cx: &mut Context<Self>);
@@ -5093,6 +5109,7 @@ pub mod workspace {
         pub fn open_palette(&mut self, commands_only: bool, window: &mut Window, cx: &mut Context<Self>);
         pub fn open_to_read(&mut self, screen: Screen, window: &mut Window, cx: &mut Context<Self>);
         pub fn open_video(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>);
+        pub fn open_youtube(&mut self, link: YouTubeLink, window: &mut Window, cx: &mut Context<Self>);
         pub fn overlay_view(&self) -> Option<&AnyView>;
         pub fn page_width(&self, view: EntityId, window: &Window) -> f32;
         pub fn read_pdf(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>);
@@ -5140,7 +5157,11 @@ pub mod workspace {
         TypingActivity { in_capture: bool },
         CaptureOpened,
         VideoRemote(VideoRemote),
+        YouTubeAt { video: String, secs: u32 },
     }
+    pub fn youtube_link(text: &str) -> Result<YouTubeLink, NoVideo>;
+    #[derive(Clone, Debug, PartialEq, Eq)]
+    pub struct YouTubeLink { pub video: String, pub from_secs: u32 }
 }
 ```
 
@@ -5957,6 +5978,7 @@ pub mod meaning {
     }
 }
 pub mod online {
+    pub fn is_known(cx: &App) -> bool;
     pub fn is_offline(cx: &App) -> bool;
     pub struct Online { .. }
     impl Online { pub fn new(sites: bool, cx: &mut Context<Self>) -> Self; }
@@ -6098,6 +6120,7 @@ pub mod trash {
     impl Render for TrashScreen {}
 }
 pub mod video {
+    pub use self::youtube::keep_youtube_in;
     actions!(video, [VideoPlayPause, SpaceInVideo, VideoSkipBack, VideoSkipForward, InsertVideoTimestamp, VideoToggleMute, VideoSlower, VideoFaster, VideoToggleAutoPause]);
     pub fn active_video(cx: &App) -> Option<Entity<VideoScreen>>;
     pub const CONTEXT: &str;
@@ -6107,7 +6130,6 @@ pub mod video {
     pub struct LectureMark { pub secs: f64, pub label: SharedString }
     pub fn pause_all(cx: &mut App);
     pub struct VideoScreen {
-        pub path: PathBuf,
         pub title: SharedString,
         pub focus: FocusHandle,
         pub snapshot: PlayerSnapshot,
@@ -6115,9 +6137,13 @@ pub mod video {
         ..,
     }
     impl VideoScreen {
+        pub fn hear(&mut self, message: &str, cx: &mut Context<Self>);
         pub fn insert_timestamp(&mut self, window: &mut Window, cx: &mut Context<Self>);
         pub fn is_auto_paused(&self) -> bool;
+        pub fn is_connected(&self) -> bool;
         pub fn is_playing(&self) -> bool;
+        pub fn is_told_to_play(&self) -> bool;
+        pub fn is_too_small(&self) -> bool;
         pub fn keep_paused(&mut self, cx: &mut Context<Self>);
         pub fn new(path: PathBuf, window: &mut Window, cx: &mut Context<Self>) -> Self;
         pub fn on_typing(&mut self, in_capture: bool, cx: &mut Context<Self>);
@@ -6127,6 +6153,9 @@ pub mod video {
         pub fn skip(&mut self, forward: bool, cx: &mut Context<Self>);
         pub fn toggle_mute(&mut self, cx: &mut Context<Self>);
         pub fn toggle_play_pause(&mut self, cx: &mut Context<Self>);
+        pub fn was_connected(&self) -> bool;
+        pub fn youtube(video: &str, title: SharedString, window: &mut Window, cx: &mut Context<Self>) -> Self;
+        pub fn youtube_id(&self) -> Option<&str>;
     }
     impl Focusable for VideoScreen {}
     impl Render for VideoScreen {}
@@ -6220,6 +6249,44 @@ pub mod video {
         }
         impl VideoSettingsPage { pub fn new(cx: &mut Context<Self>) -> Self; }
         impl Render for VideoSettingsPage {}
+    }
+    pub mod youtube {
+        pub fn keep_youtube_in(folder: PathBuf);
+        #[derive(Clone, Debug, PartialEq)]
+        pub enum News {
+            PlayedThere,
+            PausedThere,
+            WentTo(f64),
+            Named(String),
+            OtherVideo { video: String, title: String },
+        }
+        #[derive(Clone, Debug, PartialEq, Eq)]
+        pub struct Page { .. }
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        pub enum Trouble { NotHere, Gone, Offline, Slow, NoWebView, Stopped, Other(i64) }
+        impl Trouble { pub fn text(self) -> String; }
+        pub struct YouTubePlayer { .. }
+        impl YouTubePlayer {
+            pub fn fail(&mut self, trouble: Trouble);
+            pub fn hear(&mut self, message: &str) -> Vec<News>;
+            pub fn is_asked_for(&self) -> bool;
+            pub fn is_told_to_play(&self) -> bool;
+            pub fn news(&mut self, at_once: bool) -> Option<News>;
+            pub fn on_youtube(&self) -> String;
+            pub fn open(video: &str, start_secs: f64, rate: f64) -> Self;
+            pub fn page(&mut self) -> Page;
+            pub fn pause(&mut self);
+            pub fn play(&mut self);
+            pub fn seek(&mut self, secs: f64);
+            pub fn set_muted(&mut self, muted: bool);
+            pub fn set_rate(&mut self, rate: f64);
+            pub fn set_volume(&mut self, volume: f64);
+            pub fn snapshot(&self) -> PlayerSnapshot;
+            pub fn trouble(&self) -> Option<Trouble>;
+            pub fn try_again(&mut self);
+            pub fn video(&self) -> &str;
+            pub fn was_asked_for(&self) -> bool;
+        }
     }
 }
 pub mod welcome {

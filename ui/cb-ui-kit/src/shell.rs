@@ -37,7 +37,19 @@ pub fn icon_button(
     name: impl Into<SharedString>,
 ) -> Stateful<Div> {
     let name: SharedString = name.into();
-    pressable(div().id(id), Role::Button, name.clone())
+    bare_icon_button(id, glyph, size, color, name.clone())
+        .tooltip(move |window, cx| Tooltip::new(name.clone()).build(window, cx))
+}
+
+/// The same without a tooltip, for a place where something would hide it.
+pub fn bare_icon_button(
+    id: impl Into<ElementId>,
+    glyph: IconName,
+    size: f32,
+    color: Token,
+    name: impl Into<SharedString>,
+) -> Stateful<Div> {
+    pressable(div().id(id), Role::Button, name.into())
         .size(px(size))
         .flex_none()
         .flex()
@@ -45,7 +57,6 @@ pub fn icon_button(
         .justify_center()
         .rounded(px(6.))
         .hover(|s| s.bg(c(colors::HOVER)))
-        .tooltip(move |window, cx| Tooltip::new(name.clone()).build(window, cx))
         .child(icon(glyph, 14., color))
 }
 

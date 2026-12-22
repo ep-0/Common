@@ -267,6 +267,7 @@ impl Render for VideoSettingsPage {
             ("Alt + Left / Right", "Skip back or forward without leaving your notes"),
             ("Ctrl + Alt + T", "Insert the current timestamp into your essay"),
             ("Ctrl + Alt + V", "Open a video file beside your notes"),
+            ("Ctrl + Alt + Y", "Open a YouTube video beside your notes"),
         ];
 
         div()

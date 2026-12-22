@@ -425,6 +425,11 @@ impl Workspace {
         self.in_use(view) || self.sides.shown.is_some() && self.beside == Some(view)
     }
 
+    /// Whether somebody is moving the divider between the two pages.
+    pub fn divider_is_held(&self) -> bool {
+        self.sides.resizing.is_some()
+    }
+
     /// How wide the page `view` is, in pixels at a text size of 1. Pages go by this, not by the width of the window.
     pub fn page_width(&self, view: EntityId, window: &Window) -> f32 {
         match (self.widths(window), self.index_of(view)) {

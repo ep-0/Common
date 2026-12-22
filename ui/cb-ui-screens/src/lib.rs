@@ -212,6 +212,12 @@ pub fn register(cx: &mut App) {
             let focus = v.read(cx).focus.clone();
             ScreenView { view: v.into(), focus: Some(focus) }
         }
+        Screen::YouTube { video, .. } => {
+            let title = screen.default_title();
+            let v = cx.new(|cx| VideoScreen::youtube(&video, title, window, cx));
+            let focus = v.read(cx).focus.clone();
+            ScreenView { view: v.into(), focus: Some(focus) }
+        }
         Screen::EssayBeside { doc } => essay::second::build(doc, window, cx),
         Screen::Trash => {
             let v = cx.new(|cx| TrashScreen::new(window, cx));

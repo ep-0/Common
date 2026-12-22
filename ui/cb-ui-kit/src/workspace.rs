@@ -12,10 +12,12 @@ mod tree;
 mod replies;
 mod session;
 mod sides;
+mod youtube;
 
 pub use dragging::DropTarget;
 pub use pdf::Dropped;
 pub use session::{Place, set_place_reader};
+pub use youtube::{AskForYouTube, NoVideo, YouTubeLink, youtube_link};
 
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -53,7 +55,7 @@ actions!(
     studio,
     [NewEssay, OpenBook, OpenSettings, Capture, OpenPalette, OpenPaletteCommands,
         CloseTab, NextTab, PrevTab, ToggleSidebar, CloseOverlay, NextControl, PreviousControl, RenameRow, DeleteRow,
-        OpenPdf, OpenVideo, VideoPlayPause, VideoSkipBack, VideoSkipForward, InsertVideoTimestamp]
+        OpenPdf, OpenVideo, OpenYouTube, VideoPlayPause, VideoSkipBack, VideoSkipForward, InsertVideoTimestamp]
 );
 
 pub fn keymap() -> Vec<KeyBinding> {
@@ -66,6 +68,7 @@ pub fn keymap() -> Vec<KeyBinding> {
         KeyBinding::new("ctrl-e", OpenBook, c),
         KeyBinding::new("ctrl-alt-o", OpenPdf, c),
         KeyBinding::new("ctrl-alt-v", OpenVideo, c),
+        KeyBinding::new("ctrl-alt-y", OpenYouTube, c),
         KeyBinding::new("alt-space", VideoPlayPause, c),
         KeyBinding::new("alt-left", VideoSkipBack, c),
         KeyBinding::new("alt-right", VideoSkipForward, c),
@@ -116,6 +119,8 @@ pub enum WorkspaceEvent {
     CaptureOpened,
     /// A workspace-wide video control shortcut (`Alt+Space`, `Alt+Left/Right`, `Ctrl+Alt+T`) was pressed.
     VideoRemote(VideoRemote),
+    /// A link to this YouTube video was opened, and it names a place to begin at.
+    YouTubeAt { video: String, secs: u32 },
 }
 
 /// The window narrower than this collapses the sidebar (studio-ui.md §2.1).
@@ -136,6 +141,8 @@ pub enum Screen {
     Reading { id: cb_types::BookId },
     /// A local video file (lecture, talk, seminar) watched beside an essay or notes.
     Video { path: PathBuf },
+    /// A video on YouTube watched in the same way, by its id. The title is empty until YouTube has told it.
+    YouTube { video: String, title: SharedString },
     /// The same essay again, to be read while it is written on the other side. Nothing can be typed in it.
     EssayBeside { doc: DocId },
     /// What was deleted and can be brought back.
@@ -145,6 +152,13 @@ pub enum Screen {
 }
 
 impl Screen {
+    /// What a YouTube video is called before its title is known.
+    pub const YOUTUBE_VIDEO: &'static str = "YouTube video";
+
+    /// A video, from a file or from YouTube.
+    pub fn is_video(&self) -> bool {
+        matches!(self, Screen::Video { .. } | Screen::YouTube { .. })
+    }
     pub fn is_overlay(&self) -> bool {
         matches!(self, Screen::Capture)
     }
@@ -169,6 +183,8 @@ impl Screen {
                 .unwrap_or("Video")
                 .to_owned()
                 .into(),
+            Screen::YouTube { title, .. } if title.is_empty() => Self::YOUTUBE_VIDEO.into(),
+            Screen::YouTube { title, .. } => title.clone(),
             Screen::Trash => "Trash".into(),
             Screen::Capture => "Capture".into(),
         }
@@ -184,7 +200,7 @@ impl Screen {
             Screen::Settings => IconName::Settings,
             Screen::Lessons { .. } => IconName::BookMarked,
             Screen::Reading { .. } => IconName::BookOpen,
-            Screen::Video { .. } => IconName::Film,
+            Screen::Video { .. } | Screen::YouTube { .. } => IconName::Film,
             Screen::Trash => IconName::Trash,
             Screen::Capture => IconName::Plus,
         }
@@ -204,6 +220,7 @@ impl Screen {
             (Screen::Lessons { id: a }, Screen::Lessons { id: b }) => a == b,
             (Screen::Reading { id: a }, Screen::Reading { id: b }) => a == b,
             (Screen::Video { path: a }, Screen::Video { path: b }) => a == b,
+            (Screen::YouTube { video: a, .. }, Screen::YouTube { video: b, .. }) => a == b,
             (Screen::EssayBeside { doc: a }, Screen::EssayBeside { doc: b }) => a == b,
             (a, b) => a.is_singleton() && a == b,
         }
@@ -423,7 +440,7 @@ impl Workspace {
     }
 
     fn has_video(&self) -> bool {
-        self.tabs.iter().any(|t| matches!(t.screen, Screen::Video { .. }))
+        self.tabs.iter().any(|t| t.screen.is_video())
     }
 
     /// Whether the capture box is open over the pages.
@@ -470,7 +487,7 @@ impl Workspace {
                     return;
                 }
                 let video_in_focus = ws.tabs.iter().any(|t| {
-                    matches!(t.screen, Screen::Video { .. })
+                    t.screen.is_video()
                         && (ws.in_use(t.id()) || t.here.contains_focused(window, cx))
                 });
                 if !video_in_focus {
@@ -1478,6 +1495,7 @@ impl Render for Workspace {
             .on_action(page(cx, |ws, _: &OpenBook, window, cx| ws.open(Screen::Book, window, cx)))
             .on_action(page(cx, |ws, _: &OpenPdf, window, cx| ws.ask_for_pdf(window, cx)))
             .on_action(page(cx, |ws, _: &OpenVideo, window, cx| ws.ask_for_video(window, cx)))
+            .on_action(page(cx, |ws, _: &OpenYouTube, window, cx| ws.ask_for_youtube(window, cx)))
             .on_action(video_key::<VideoPlayPause>(cx, VideoRemote::PlayPause))
             .on_action(video_key::<VideoSkipBack>(cx, VideoRemote::SkipBack))
             .on_action(video_key::<VideoSkipForward>(cx, VideoRemote::SkipForward))

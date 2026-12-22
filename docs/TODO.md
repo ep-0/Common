@@ -223,10 +223,11 @@ Focused additions borrowed from strong writing and thinking tools, each ignorabl
 48. [x] **Quiet essay word target** (S; Ulysses / Scrivener): "Target length…" in the essay's `⋯` menu or Command Palette sets a per-essay word target saved in `session.json`; the status bar quietly reads "420 of 1,500 words" or "1,500 of 1,500 words · reached".
 49. [x] **Working pinned notes** (S; Bear): pinning a note in Common Book now floats it to the top under a quiet "Pinned" heading across non-archived views, with matching SQLite and `FakeCore` ordering.
 50. [x] **EPUB Keep & Discuss** (S): selecting words in an EPUB now offers "Keep in Common Book" and "Discuss" in the toolbar and right-click menu, matching PDF books.
+51. [x] **YouTube videos beside the essay** (M), asked for on 2026-12-21: "Open a YouTube video…" (`Ctrl+Alt+Y` or Command Palette) takes a link and plays it in YouTube's own player in the video tab, with the same pausing while typing, timestamps and notes as a video file. Other sites were left out for now ("Just YouTube for now").
 
 ## Later, if people ask
 
-Import from Kindle highlights or a folder of Markdown files. Notes grouped into folios. A phone companion for capture.
+Videos from other sites than YouTube. Import from Kindle highlights or a folder of Markdown files. Notes grouped into folios. A phone companion for capture.
 
 ## Not doing
 

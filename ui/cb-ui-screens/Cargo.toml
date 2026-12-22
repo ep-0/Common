@@ -21,11 +21,13 @@ cb-ui-richtext = { workspace = true }
 cb-ui-kit = { workspace = true }
 gpui-kit = { workspace = true }
 image = { workspace = true }
+serde_json = { workspace = true }
 
 [target.'cfg(windows)'.dependencies]
+raw-window-handle = { workspace = true }
+webview2-com = { workspace = true }
 windows = { workspace = true }
 
 [dev-dependencies]
 cb-api = { workspace = true, features = ["fake"] }
 gpui-kit = { workspace = true, features = ["test-support"] }
-serde_json = { workspace = true }
