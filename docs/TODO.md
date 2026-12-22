@@ -224,6 +224,8 @@ Focused additions borrowed from strong writing and thinking tools, each ignorabl
 49. [x] **Working pinned notes** (S; Bear): pinning a note in Common Book now floats it to the top under a quiet "Pinned" heading across non-archived views, with matching SQLite and `FakeCore` ordering.
 50. [x] **EPUB Keep & Discuss** (S): selecting words in an EPUB now offers "Keep in Common Book" and "Discuss" in the toolbar and right-click menu, matching PDF books.
 51. [x] **YouTube videos beside the essay** (M), asked for on 2026-12-21: "Open a YouTube video…" (`Ctrl+Alt+Y` or Command Palette) takes a link and plays it in YouTube's own player in the video tab, with the same pausing while typing, timestamps and notes as a video file. Other sites were left out for now ("Just YouTube for now").
+52. [x] **The time in the video beside what is written** (M), asked for on 2026-12-21: each paragraph begun while a video is open gets the time in the right margin of the page; a click plays the video from there. "Time links: On/Off" beside "Auto-pause", in the Command Palette and in Settings → Video. Chosen from three pictures: B, in the margin.
+53. [x] **Tab indents a line** (S), asked for on 2026-12-21: at the start of a line it indents it, over a selection every paragraph; Shift+Tab takes it back.
 
 ## Later, if people ask
 

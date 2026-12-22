@@ -70,8 +70,9 @@ impl Element for DocElement {
         let t = &view.typography;
         let blocks = &view.editor.doc.blocks;
         let z = t.zoom;
-        let margin = margin(f32::from(bounds.size.width) / z);
-        let width = (bounds.size.width - px(2. * margin * z)).min(px(t.measure * z)).max(px(120.));
+        let scale = view.app_scale();
+        let margin = view.margin(f32::from(bounds.size.width) / scale) * scale;
+        let width = (bounds.size.width - px(2. * margin)).min(px(t.measure * z)).max(px(120.));
         let column_x = bounds.origin.x + ((bounds.size.width - width) / 2.).max(px(0.));
         let mut sh = view.shared.borrow_mut();
         sh.bounds = Some(bounds);

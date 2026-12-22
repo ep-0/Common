@@ -100,7 +100,7 @@ impl SettingsScreen {
                 WorkspaceEvent::TypingActivity { .. }
                 | WorkspaceEvent::CaptureOpened
                 | WorkspaceEvent::VideoRemote(_)
-                | WorkspaceEvent::YouTubeAt { .. } => {}
+                | WorkspaceEvent::VideoAt { .. } => {}
             }));
         }
         let pending = cb_ui_kit::core(cx).settings();

@@ -648,6 +648,86 @@ fn a_text_that_can_only_be_read_stays_as_it_is() {
 }
 
 #[test]
+fn a_paragraph_gets_the_time_at_which_it_was_begun() {
+    use cb_richtext::{Video, VideoTime};
+    let mut t = T::open("One.\n");
+    let asked = std::rc::Rc::new(std::cell::Cell::new(0));
+    let count = asked.clone();
+    t.with(|v| {
+        v.watched = Some(std::rc::Rc::new(move |_| {
+            count.set(count.get() + 1);
+            Some(VideoTime::new(60 * count.get(), Video::YouTube("aqz-KE-bpKQ".into()), "Big Buck Bunny"))
+        }))
+    });
+    let times = |t: &mut T| t.with(|v| v.editor.doc.blocks.iter().map(|b| b.times.iter().map(|t| t.secs).collect()).collect::<Vec<Vec<u32>>>());
+    t.press("ctrl-end");
+    t.input(" More.");
+    assert_eq!((asked.get(), times(&mut t)), (0, vec![vec![]]), "nobody asks while a paragraph goes on");
+    t.press("enter");
+    t.input("T");
+    t.input("wo");
+    assert_eq!((asked.get(), times(&mut t)), (1, vec![vec![], vec![60]]));
+    // The same for letters that are put together, of which the last are accepted at once.
+    t.press("enter");
+    let view = t.entity();
+    let put_together = |t: &mut T, all: &[&str]| {
+        let (last, before) = all.split_last().unwrap();
+        for text in before {
+            t.cx.update_window(t.win.into(), |_, window, cx| {
+                view.update(cx, |v, cx| gpui_kit::EntityInputHandler::replace_and_mark_text_in_range(v, None, text, None, window, cx));
+            })
+            .unwrap();
+        }
+        t.cx.update_window(t.win.into(), |_, window, cx| {
+            view.update(cx, |v, cx| gpui_kit::EntityInputHandler::replace_text_in_range(v, None, last, window, cx));
+        })
+        .unwrap();
+    };
+    put_together(&mut t, &["n", "\u{306b}", "\u{306b}h", "\u{65e5}\u{672c}"]);
+    assert_eq!((asked.get(), times(&mut t)), (2, vec![vec![], vec![60], vec![120]]));
+    // It is asked again as long as there is no letter among them.
+    t.press("ctrl-z");
+    assert_eq!(times(&mut t), [vec![], vec![60], vec![]]);
+    asked.set(1);
+    put_together(&mut t, &["\u{300c}", "\u{300c}n", "\u{300c}\u{306b}", "\u{300c}\u{65e5}\u{672c}"]);
+    assert_eq!((asked.get(), times(&mut t)), (3, vec![vec![], vec![60], vec![180]]));
+    t.press("ctrl-z");
+    asked.set(1);
+    t.input("three");
+    // Bullets have theirs too.
+    t.press("enter ctrl-shift-8");
+    t.input("a");
+    t.press("enter");
+    t.input("b");
+    assert_eq!(times(&mut t), [vec![], vec![60], vec![120], vec![180], vec![240]]);
+    // And it all comes back from the file.
+    let file = t.with(|v| v.save_markdown());
+    let mut again = T::open(&file);
+    assert_eq!(times(&mut again), [vec![], vec![60], vec![120], vec![180], vec![240]]);
+}
+
+#[test]
+fn the_margin_has_room_for_what_stands_in_it() {
+    let mut t = T::open(SAMPLE);
+    t.with(|v| v.typography.measure = 100_000.);
+    t.frame();
+    let free = |t: &mut T| {
+        t.with(|v| {
+            let shared = v.shared.borrow();
+            let (page, first) = (shared.bounds.unwrap(), &shared.visible[0]);
+            let right = f32::from(page.right() - first.origin.x - shared.column_width.unwrap());
+            (right, v.room_beside(f32::from(page.size.width)))
+        })
+    };
+    let (before, _) = free(&mut t);
+    t.with(|v| v.least_margin = before + 40.);
+    t.frame();
+    let (after, says) = free(&mut t);
+    assert!((after - before - 40.).abs() < 1., "{before} {after}");
+    assert!((after - says).abs() < 1., "{after} {says}");
+}
+
+#[test]
 fn a_premise_is_numbered_referred_to_and_gone_to() {
     let mut t = T::open("From this it follows.\n\nEvery hole has a host.\n\nNo host is a hole.\n");
     let at = |t: &mut T, ix: usize| t.with(|v| v.editor.doc.blocks[ix].kind.is_premise());

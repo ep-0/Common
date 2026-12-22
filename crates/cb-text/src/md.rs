@@ -478,12 +478,26 @@ fn push_gap(cur: &mut String) {
     }
 }
 
+/// Whether a link is the time a paragraph was written at while a video was watched, as
+/// `[14:22](https://youtu.be/aqz-KE-bpKQ?t=862 "At 14:22 in Big Buck Bunny")`. The editor shows it beside the paragraph
+/// (`cb_richtext::times`): it is none of the words.
+#[must_use]
+pub fn is_video_time(title: &str, url: &str) -> bool {
+    let clock = title.strip_prefix("At ").and_then(|t| t.split_once(" in ")).map_or("", |(clock, _)| clock);
+    let is_clock = clock.contains(':') && clock.bytes().all(|b| b.is_ascii_digit() || b == b':');
+    let secs = match url.strip_prefix("https://youtu.be/") {
+        Some(rest) => rest.split_once("?t="),
+        None => url.strip_prefix("file://").and_then(|rest| rest.rsplit_once("#t=")),
+    };
+    is_clock && secs.is_some_and(|(_, secs)| !secs.is_empty() && secs.bytes().all(|b| b.is_ascii_digit()))
+}
+
 /// Plain text without Markdown markup, for spell check and embeddings.
 ///
 /// Blocks (paragraphs, headings, list items, table rows, footnote definitions) are separated by a blank line; soft
 /// line breaks become spaces and hard breaks newlines. Emphasis, link and inline-code text is kept; code blocks,
-/// raw HTML, front matter, images, autolinked URLs, footnote markers, task boxes and `[@key]` citations are
-/// removed. Premises and references to them have their numbers.
+/// raw HTML, front matter, images, autolinked URLs, the times of a video ([`is_video_time`]), footnote markers, task
+/// boxes and `[@key]` citations are removed. Premises and references to them have their numbers.
 #[must_use]
 pub fn strip_markup(text: &str) -> String {
     strip(&premises::numbered(text, ""))
@@ -519,15 +533,15 @@ fn strip(text: &str) -> String {
                     }
                     skip += 1;
                 }
-                Tag::Link { link_type, .. } => {
-                    let auto = matches!(link_type, LinkType::Autolink | LinkType::Email);
-                    if auto {
+                Tag::Link { link_type, dest_url, title, .. } => {
+                    let left_out = matches!(link_type, LinkType::Autolink | LinkType::Email) || is_video_time(&title, &dest_url);
+                    if left_out {
                         if skip == 0 {
                             push_gap(&mut cur);
                         }
                         skip += 1;
                     }
-                    links.push(auto);
+                    links.push(left_out);
                 }
                 Tag::TableCell if !cur.is_empty() && !cur.ends_with(' ') => cur.push(' '),
                 _ => {}
@@ -548,9 +562,8 @@ fn strip(text: &str) -> String {
                     skip = skip.saturating_sub(1);
                 }
                 TagEnd::Link => {
-                    // Only autolinks were skipped.
-                    let auto = links.pop() == Some(true);
-                    skip = skip.saturating_sub(usize::from(auto));
+                    let left_out = links.pop() == Some(true);
+                    skip = skip.saturating_sub(usize::from(left_out));
                 }
                 _ => {}
             },
@@ -643,6 +656,24 @@ fn flush(cur: &mut String, out: &mut String) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_times_of_a_video_are_none_of_the_words() {
+        let youtube = "[14:22](https://youtu.be/aqz-KE-bpKQ?t=862 \"At 14:22 in Big Buck Bunny\")";
+        let file = "[1:02:03](file:///C:/Lectures/On%20boredom.mp4#t=3723 \"At 1:02:03 in On boredom\")";
+        assert_eq!(strip_markup(&format!("{youtube} Why *does* he say that?\n\n- {file} {youtube} And this.\n")), "Why does he say that?\n\nAnd this.");
+        let counted = counts(&format!("{youtube} Why does he say that?\n"));
+        assert_eq!((counted.words, counted.paragraphs), (5, 1));
+        // Any other link is words, also one to a video.
+        for link in [
+            "[14:22](https://youtu.be/aqz-KE-bpKQ?t=862)",
+            "[14:22](https://youtu.be/aqz-KE-bpKQ \"At 14:22 in Big Buck Bunny\")",
+            "[14:22](https://example.org/a?t=862 \"At 14:22 in Big Buck Bunny\")",
+            "[14:22](https://youtu.be/aqz-KE-bpKQ?t=862 \"At noon in Paris\")",
+        ] {
+            assert_eq!(strip_markup(&format!("{link} Why?")), "14:22 Why?", "{link}");
+        }
+    }
 
     #[test]
     fn entry_url_parsing() {

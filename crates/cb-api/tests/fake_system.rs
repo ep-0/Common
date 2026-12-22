@@ -485,6 +485,7 @@ fn drafts_attention_and_status() {
         source: None,
         passage: None,
         lesson: None,
+        video: None,
         updated_at: cb_types::Timestamp::now(),
     };
     get(api.save_draft(Some(draft.clone())));

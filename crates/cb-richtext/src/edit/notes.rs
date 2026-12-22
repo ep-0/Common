@@ -7,7 +7,7 @@ use std::time::Instant;
 
 use super::{EditIntent, Editor, Position, Selection, Step};
 use crate::notes::{free_label, join_labels, mark_label, marks_in, note_key};
-use crate::{Block, BlockId, BlockKind, Container, Inline, Marks, Style};
+use crate::{Block, BlockId, BlockKind, Container, Inline, Marks, Style, markdown};
 
 /// Blocks to put in the text: what each is, what it is in, and what it says.
 pub type Fragment = Vec<(BlockKind, Vec<Container>, Inline)>;
@@ -137,11 +137,45 @@ impl Editor {
         self.sel.head
     }
 
+    /// Inserts the words of a paragraph at `at`, which may be stale, with these spaces around them. One undo step.
+    pub fn insert_words_at(&mut self, at: Position, words: &Inline, lead: &str, trail: &str, now: Instant) -> Position {
+        let at = self.resolve(at);
+        self.history.barrier();
+        self.sel = Selection::caret(at);
+        let words = markdown::citations_to_atoms(words);
+        self.run(EditIntent::Other, now, |ed, steps| ed.insert_words_in(steps, at, words, lead, trail));
+        self.history.barrier();
+        self.sel.head
+    }
+
+    /// The same inside an open transaction. The times of the paragraph come with it if it begins the one at `at`: words
+    /// put into others are only words.
+    fn insert_words_in(&mut self, steps: &mut Vec<Step>, at: Position, mut words: Inline, lead: &str, trail: &str) {
+        let end = words.len();
+        words.replace(end..end, &Inline::plain(trail));
+        let here = &self.doc.blocks[self.ix(at.block)];
+        if here.kind.is_atomic() {
+            // They begin a paragraph after it.
+            return self.insert_inline_in(steps, at, words);
+        }
+        let begins = here.kind.takes_times() && !crate::times::has_words(&here.inline.text[..at.offset]);
+        let times = crate::times::lift(&mut words);
+        words.replace(0..0, &Inline::plain(lead));
+        self.insert_inline_in(steps, at, words);
+        if begins && !times.is_empty() {
+            let own = &self.doc.blocks[self.ix(at.block)].times;
+            let all = crate::times::joined(&times, own);
+            self.times_step(steps, at.block, all);
+        }
+    }
+
     /// Inserts blocks with their footnotes inside an open transaction. A single plain paragraph joins the text around it.
     /// A note whose label is taken gets another one, and all of them go to the end.
     pub(super) fn insert_fragment_in(&mut self, steps: &mut Vec<Step>, at: Position, new: Fragment) {
-        let new = self.with_free_premises(new);
+        let mut new = self.with_free_premises(new);
         if let BlockKind::Note(label) = self.doc.blocks[self.ix(at.block)].kind.clone() {
+            // No time stands beside a note.
+            new.iter_mut().filter(|(kind, ..)| kind.takes_times()).for_each(|(.., inline)| drop(crate::times::lift(inline)));
             let cites = new.iter().filter_map(|(kind, ..)| match kind {
                 BlockKind::Note(l) => Some(l.to_string()),
                 _ => None,
@@ -169,8 +203,7 @@ impl Editor {
             return self.insert_blocks_in(steps, at, body);
         }
         if body.len() == 1 && body[0].0 == BlockKind::Paragraph && body[0].1.is_empty() {
-            let inline = body.remove(0).2;
-            self.insert_inline_in(steps, at, inline);
+            self.insert_words_in(steps, at, body.remove(0).2, "", "");
         } else {
             self.insert_blocks_in(steps, at, body);
         }
@@ -290,7 +323,7 @@ impl Editor {
                     touched |= inserted.iter().any(|b| b.note_label().is_some() || marks_in(&b.inline).next().is_some());
                 }
                 // It has the notes it came with.
-                Step::Whole { .. } => {}
+                Step::Whole { .. } | Step::Times { .. } => {}
             }
         }
         if !touched && marks.is_empty() && notes.is_empty() {

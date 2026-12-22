@@ -266,10 +266,12 @@ impl Workspace {
         cx.notify();
     }
 
-    /// The keyboard goes to the page in front on the other side.
+    /// The keyboard goes to the page in front on the other side. With one page only it goes on to the next control: in an
+    /// essay Tab is for the text, and this is the way out of it.
     pub fn go_to_other_side(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(ix) = self.beside.and_then(|view| self.index_of(view)) {
-            self.activate(ix, window, cx);
+        match self.beside.and_then(|view| self.index_of(view)) {
+            Some(ix) => self.activate(ix, window, cx),
+            None => self.step_focus(true, window, cx),
         }
     }
 

@@ -108,23 +108,33 @@ pub fn observe<T: 'static>(cx: &mut Context<T>) -> Option<Subscription> {
 
 /// Toggles `/video/pause_on_typing` immediately and saves it.
 pub fn toggle_pause_on_typing(window: &mut Window, cx: &mut App) {
-    let next = !current(cx).pause_on_typing;
+    let says = ("Video will pause automatically while you type", "Auto-pause while typing turned off");
+    flip("/video/pause_on_typing", |s| &mut s.pause_on_typing, says, window, cx);
+}
+
+/// The same for `/video/time_links`. What has a time already keeps it.
+pub fn toggle_time_links(window: &mut Window, cx: &mut App) {
+    let says = ("What you begin to write will get its time in the video", "Time links turned off. Those you have stay");
+    flip("/video/time_links", |s| &mut s.time_links, says, window, cx);
+}
+
+/// Turns the setting at `pointer` on or off, and says which of the two.
+fn flip(
+    pointer: &str,
+    setting: fn(&mut VideoSettings) -> &mut bool,
+    (on, off): (&'static str, &'static str),
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let next = !*setting(&mut current(cx));
     if let Some(shared) = cx.try_global::<Shared>().map(|s| s.0.clone()) {
         shared.update(cx, |s, cx| {
-            s.settings.pause_on_typing = next;
+            *setting(&mut s.settings) = next;
             cx.notify();
         });
     }
-    set_status(
-        window,
-        cx,
-        if next {
-            "Video will pause automatically while you type"
-        } else {
-            "Auto-pause while typing turned off"
-        },
-    );
-    let saved = cb_ui_kit::core(cx).update_settings(SettingsEdit::set("/video/pause_on_typing", next.into()));
+    set_status(window, cx, if next { on } else { off });
+    let saved = cb_ui_kit::core(cx).update_settings(SettingsEdit::set(pointer, next.into()));
     window
         .spawn(cx, async move |cx| {
             if let Err(e) = saved.await {
@@ -140,6 +150,7 @@ pub struct VideoSettingsPage {
     shared: Option<Entity<SharedState>>,
     pub pause_on_typing: Entity<Toggle>,
     pub pause_on_capture: Entity<Toggle>,
+    pub time_links: Entity<Toggle>,
     _sub: Option<Subscription>,
 }
 
@@ -164,6 +175,15 @@ impl VideoSettingsPage {
                     "Pauses playback as soon as you open Capture (Ctrl+J) to jot a note.",
                     "/video/pause_on_capture",
                     |s| s.video.pause_on_capture,
+                    cx,
+                )
+            }),
+            time_links: cx.new(|cx| {
+                Toggle::new(
+                    "Link what you write to the time in the video",
+                    "Each paragraph you begin while a video is open gets its time in the right margin. Click the time to watch from there.",
+                    "/video/time_links",
+                    |s| s.video.time_links,
                     cx,
                 )
             }),
@@ -280,6 +300,7 @@ impl Render for VideoSettingsPage {
             ))
             .child(self.pause_on_typing.clone())
             .child(self.pause_on_capture.clone())
+            .child(self.time_links.clone())
             .child(
                 div()
                     .flex()

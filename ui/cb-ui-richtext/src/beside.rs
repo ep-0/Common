@@ -9,8 +9,15 @@ use gpui_kit::{
 use crate::RichTextView;
 
 /// `things`: each with the place in the text it belongs to. One whose paragraph is not on the page is not drawn.
-pub fn beside_text(text: &Entity<RichTextView>, things: Vec<(BlockId, usize, AnyElement)>) -> BesideText {
-    BesideText { text: text.clone(), things, under: false, held: None }
+pub fn beside_text(text: &Entity<RichTextView>, things: Vec<(BlockId, usize, Thing)>) -> BesideText {
+    BesideText { text: text.clone(), things, under: false, held: None, tall: px(22.), gap: GAP }
+}
+
+/// What stands beside a place in the text.
+pub enum Thing {
+    There(AnyElement),
+    /// Made only when its paragraph is on the page, for things of which a long text has hundreds.
+    Made(Box<dyn FnOnce() -> AnyElement>),
 }
 
 /// Between two of them.
@@ -18,12 +25,21 @@ const GAP: Pixels = px(10.);
 
 pub struct BesideText {
     text: Entity<RichTextView>,
-    things: Vec<(BlockId, usize, AnyElement)>,
+    things: Vec<(BlockId, usize, Thing)>,
     under: bool,
     held: Option<usize>,
+    /// How high the first line of each is.
+    tall: Pixels,
+    gap: Pixels,
 }
 
 impl BesideText {
+    /// Each is a line or two that are so high, and they may stand as close as the lines of the text.
+    pub fn close(mut self, tall: Pixels) -> Self {
+        (self.tall, self.gap) = (tall, px(0.));
+        self
+    }
+
     /// Each under its line and not level with it, because it lies over the text. None goes over the end of the page.
     pub fn under(mut self) -> Self {
         self.under = true;
@@ -53,7 +69,7 @@ impl BesideText {
         let offset = offset.min(l.text.len());
         let row = l.rows.get(l.row_for(offset, Affinity::Downstream))?;
         // The small letters of a remark are level with the larger ones of the text.
-        let down = if self.under { l.m.line_height + px(4.) } else { ((l.m.line_height - px(22.)) / 2.).max(px(0.)) };
+        let down = if self.under { l.m.line_height + px(4.) } else { ((l.m.line_height - self.tall) / 2.).max(px(0.)) };
         Some(placed.origin.y + l.text_origin.y + row.y + down)
     }
 }
@@ -85,9 +101,13 @@ impl Element for BesideText {
         cx: &mut App,
     ) -> Vec<AnyElement> {
         let things = std::mem::take(&mut self.things);
-        let place = |(number, (block, offset, el)): (usize, (BlockId, usize, AnyElement))| {
+        let place = |(number, (block, offset, thing)): (usize, (BlockId, usize, Thing))| {
             let held = self.held == Some(number);
             let line = self.line(block, offset, cx).or_else(|| held.then(|| self.edge(block, bounds, cx)))?;
+            let el = match thing {
+                Thing::There(el) => el,
+                Thing::Made(make) => make(),
+            };
             Some((line, held, el))
         };
         let mut things: Vec<(Pixels, bool, AnyElement)> = things.into_iter().enumerate().filter_map(place).collect();
@@ -101,7 +121,7 @@ impl Element for BesideText {
                 let y = free.map_or(line, |free: Pixels| free.max(line));
                 let y = if self.under || held { y.min(bounds.bottom() - height - GAP).max(bounds.top()) } else { y };
                 el.prepaint_at(point(bounds.origin.x, y), window, cx);
-                free = Some(y + height + GAP);
+                free = Some(y + height + self.gap);
                 drawn.push(el);
             }
         });

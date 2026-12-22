@@ -6,6 +6,25 @@ the scroll bars as `57ea690`, ideas 20 to 36 as `3d0ff8e`, ideas 37 to 45 merged
 
 **What to build next: [`TODO.md`](TODO.md)** (2026-12-18).
 
+**The time in the video beside what is written, and Tab (2026-12-22):** asked for so that one can go back and "watch what inspired the
+question". Three pictures were shown; chosen was "B: in the margin", on the page's own margin at the right, not next to the text.
+- **For the person:** each paragraph or bullet begun while a video is watched gets the video's time in the right margin. A click plays
+  the video from there, and opens it again if it was closed. A right click takes the time away. "Time links: On/Off" is beside
+  "Auto-pause", in the palette and in Settings → Video; turning it off leaves the times that are there. Editing what is written adds
+  none. A note caught with Ctrl+J during a video keeps its place in it too. For YouTube and for files.
+- **Tab indents** the first line of a paragraph, or of each selected one; Shift+Tab takes it back; in a list both change the level as
+  before. So Tab no longer leaves the text: F6 does.
+- **Privacy:** a time in a file on this PC names its folders in the essay's file. It is plain text in exports, and never goes to the
+  model or to an online search.
+- **Checked:** with YouTube's real player and with a real file, by script and out of sight: typing, the new time, a click on it with
+  the video open and closed. Four readers and four who doubted them found 18 things, and
+  three more readers found 6 in what was mended; all are mended, each with a test where one is possible.
+- **Not tried by hand:** a real mouse and keyboard, an East Asian keyboard, a lecture of an hour and more, Word with the exported file.
+- **All 2,505 tests pass** (33 ignored): 49 more than before.
+- **Installed** on 2026-12-22; the program before it is `dist\previous\Common-before-times.exe` (not in git). The release was first tried
+  on a hidden desktop. Notes, settings and essays were compared before and after: the same.
+- **Where it is:** `PROJECT.md` §7.7; `cb-richtext/src/times.rs`, `edit/times.rs`, `edit/indent.rs`, `essay/times.rs`.
+
 **YouTube videos in the video tab (2026-12-21, late evening):** asked for as "YouTube or other online videos that pause when typing",
 then "Just YouTube for now". Two pictures were shown; chosen was YouTube's plain player with Common's own bar under it.
 - **For the person:** `Ctrl+Alt+Y` or "Open a YouTube video…" in the palette asks for the link (one that was just copied is there

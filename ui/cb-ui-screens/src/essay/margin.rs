@@ -8,7 +8,7 @@ use cb_richtext::{BlockId, Position, Selection};
 use cb_types::{BesideId, BesideKind};
 use cb_ui_kit::shell;
 use cb_ui_kit::theme::{c, colors, px};
-use cb_ui_richtext::{RichTextView, beside_text};
+use cb_ui_richtext::{RichTextView, Thing, beside_text};
 use gpui_kit::assets::IconName;
 use gpui_kit::{
     AnyElement, App, AppContext as _, ClickEvent, Context, Div, Entity, InteractiveElement as _, IntoElement,
@@ -19,13 +19,14 @@ use gpui_kit::{
 use super::EssayScreen;
 use super::jot::{Jot, JotDone};
 use super::stands::{About, Seen, Stands, Typed};
+use super::times::Times;
 use crate::set_status;
 
 /// The widest a remark gets, and the least room for the words of one.
-const WIDEST: f32 = 260.;
+pub(super) const WIDEST: f32 = 260.;
 const LEAST: f32 = 170.;
 /// From the text to a remark, and from there to the edge of the page, where the scroll bar is.
-const GAP: f32 = 18.;
+pub(super) const GAP: f32 = 18.;
 const EDGE: f32 = 16.;
 const MARK: f32 = 18.;
 
@@ -207,13 +208,23 @@ impl Margin {
     }
 
     /// What stands beside the text on a page that is `page` wide with `free` of it at each side of the lines, which begin
-    /// `top` below its edge. In focus mode, `alone`, only what is being written.
-    pub(super) fn draw(&self, page: f32, free: f32, top: f32, alone: bool, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    /// `top` below its edge. In focus mode, `alone`, only what is being written. The times of a video stand nearer to the
+    /// edge than the remarks.
+    pub(super) fn draw(
+        &self,
+        page: f32,
+        free: f32,
+        top: f32,
+        alone: bool,
+        times: Option<Times>,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let mut times = times.filter(|_| !alone);
         let remarks = self.stands.read(cx).seen(BesideKind::Remark, cx);
-        let width = (free - GAP - EDGE).min(WIDEST);
+        let width = (free - GAP - EDGE - times.as_ref().map_or(0., |t| t.width + 8.)).min(WIDEST);
         let roomy = width >= LEAST;
         let lane = |right: f32, width: f32, things: Vec<(Position, AnyElement)>, under: bool, held: Option<usize>| {
-            let things = things.into_iter().map(|(at, el)| (at.block, at.offset, el)).collect();
+            let things = things.into_iter().map(|(at, el)| (at.block, at.offset, Thing::There(el))).collect();
             let things = beside_text(&self.editor, things).holding(held);
             let things = if under { things.under() } else { things };
             div().absolute().top(px(top)).bottom_0().right(px(right)).w(px(width)).child(things).into_any_element()
@@ -245,11 +256,21 @@ impl Margin {
         let mut drawn = Vec::new();
         if roomy && !beside.is_empty() {
             drawn.push(lane(free - GAP - width, width, beside, false, held));
+            drawn.extend(times.map(|t| t.lane(free, Some(GAP + width), top, Vec::new(), cx)));
             return drawn;
+        }
+        // On a narrow page there is one lane for both.
+        let both = |t: &Times| !beside.is_empty() && free - MARK - 8. < t.right(free, None) + t.width;
+        if times.as_ref().is_some_and(both)
+            && let Some(t) = times.take()
+        {
+            let marks = std::mem::take(&mut beside).into_iter().map(|(at, el)| (at.block, at.offset, el)).collect();
+            drawn.push(t.lane(free, None, top, marks, cx));
         }
         if !beside.is_empty() {
             drawn.push(lane((free - MARK - 4.).max(EDGE - 4.), MARK, beside, false, None));
         }
+        drawn.extend(times.map(|t| t.lane(free, None, top, Vec::new(), cx)));
         // Over the text, under the passage it is about.
         let deleted = remarks.iter().find(|i| i.deleted && self.dismissed != Some(i.of.id) && !alone);
         let (at, el) = match (&self.writing, deleted) {

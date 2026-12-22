@@ -1504,12 +1504,15 @@ pub use inline::Marks;
 pub use inline::RefForm;
 pub use inline::Run;
 pub use inline::Style;
+pub use times::Video;
+pub use times::VideoTime;
 #[derive(Clone, Debug)]
 pub struct Block {
     pub id: BlockId,
     pub kind: BlockKind,
     pub path: Vec<Container>,
     pub inline: Inline,
+    pub times: Vec<VideoTime>,
     pub src: Option<SourceSpan>,
     pub dirty: bool,
     pub rev: u64,
@@ -1544,6 +1547,7 @@ impl BlockKind {
     pub fn is_note(&self) -> bool;
     pub fn is_premise(&self) -> bool;
     pub fn is_textual(&self) -> bool;
+    pub fn takes_times(&self) -> bool;
 }
 pub fn can_follow_tight(pa: &[Container], ka: &BlockKind, pb: &[Container], kb: &BlockKind, b_inline: &Inline, k: usize) -> bool;
 pub fn common_prefix(a: &[Container], b: &[Container]) -> usize;
@@ -1580,7 +1584,7 @@ impl Document {
     pub fn fresh_rev(&mut self) -> u64;
     pub fn gaps(&self) -> Vec<(BlockId, Range<usize>)>;
     pub fn index_of(&self, id: BlockId) -> Option<usize>;
-    pub fn new_block(&mut self, kind: BlockKind, mut path: Vec<Container>, inline: Inline) -> Block;
+    pub fn new_block(&mut self, kind: BlockKind, mut path: Vec<Container>, mut inline: Inline) -> Block;
     pub fn normalize(&mut self, touched: Range<usize>) -> Vec<(usize, Block)>;
     pub fn note_numbers(&self) -> HashMap<String, usize>;
     pub fn notes_start(&self) -> usize;
@@ -1655,6 +1659,7 @@ pub mod edit {
         pub fn active_state(&self) -> ActiveState;
         pub fn anchor_at(&self, p: Position) -> Anchor;
         pub fn begin_composition(&mut self) -> u64;
+        pub fn begins_paragraph(&self) -> bool;
         pub fn bibliography(&self) -> Option<Position>;
         pub fn caret_paragraph(&self) -> (BlockId, String);
         pub fn delete_backward(&mut self, now: Instant);
@@ -1675,6 +1680,7 @@ pub mod edit {
         pub fn insert_line_break(&mut self, now: Instant);
         pub fn insert_text(&mut self, text: &str, now: Instant);
         pub fn insert_text_with(&mut self, text: &str, intent: EditIntent, now: Instant);
+        pub fn insert_words_at(&mut self, at: Position, words: &Inline, lead: &str, trail: &str, now: Instant) -> Position;
         pub fn is_composing(&self) -> bool;
         pub fn ix(&self, id: BlockId) -> usize;
         pub fn labels_before(&self, at: Position) -> Vec<String>;
@@ -1701,6 +1707,7 @@ pub mod edit {
         pub fn premise_of(&self, label: &str) -> Option<Position>;
         pub fn premises_meant(&self) -> Vec<String>;
         pub fn redo(&mut self) -> bool;
+        pub fn remove_time(&mut self, block: BlockId, time: &VideoTime, now: Instant) -> bool;
         pub fn replace_all(&mut self, query: &str, how: FindOptions, with: &str, now: Instant) -> usize;
         pub fn replace_match(&mut self, (block, range): (BlockId, Range<usize>), with: &str, now: Instant);
         pub fn replace_text(&mut self, markdown: &str, now: Instant);
@@ -1731,6 +1738,7 @@ pub mod edit {
         pub fn type_text(&mut self, text: &str, now: Instant);
         pub fn undo(&mut self) -> bool;
         pub fn version(&self) -> u64;
+        pub fn watching(&mut self, time: Option<VideoTime>);
         pub fn word_to_follow(&self) -> Option<String>;
     }
     #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -1749,6 +1757,7 @@ pub mod edit {
         pub fn len(&self) -> usize;
     }
     impl Default for History {}
+    pub const INDENT: &str;
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     pub enum ListChoice { Bulleted, Numbered, Checklist }
     #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -1773,6 +1782,7 @@ pub mod edit {
     pub enum Step {
         Text { block: BlockId, at: usize, removed: Inline, inserted: Inline, dirty: (bool, bool) },
         Blocks { index: usize, removed: Vec<Block>, inserted: Vec<Block>, map: Vec<Seg> },
+        Times { block: BlockId, removed: Vec<VideoTime>, inserted: Vec<VideoTime>, dirty: (bool, bool) },
         Whole { removed: Arc<Document>, inserted: Arc<Document>, map: Vec<Seg> },
     }
     impl Step {
@@ -1868,6 +1878,7 @@ pub mod markdown {
         pub kind: BlockKind,
         pub path: Vec<(char, u32, Option<(ListKind, bool, Option<bool>, bool)>)>,
         pub inline: Inline,
+        pub times: Vec<crate::VideoTime>,
     }
     pub fn skeleton<'a>(blocks: impl IntoIterator<Item = &'a Block>) -> Vec<Skel>;
     pub fn verify(doc: &Document, saved: &str) -> Result<(), String>;
@@ -1880,6 +1891,20 @@ pub mod notes {
 pub mod premises {
     pub fn reference_label(atom: &str) -> Option<&str>;
     pub fn references_in(inline: &Inline) -> impl Iterator<Item = (Range<usize>, &str)> + '_;
+}
+pub mod times {
+    pub fn clock(secs: u64) -> String;
+    #[derive(Clone, Debug, PartialEq, Eq, Hash)]
+    pub enum Video { YouTube(String), File(String) }
+    #[derive(Clone, Debug, PartialEq, Eq, Hash)]
+    pub struct VideoTime { pub secs: u32, pub video: Video, pub name: String }
+    impl VideoTime {
+        pub fn address(&self) -> String;
+        pub fn label(&self) -> String;
+        pub fn new(secs: u32, video: Video, name: &str) -> Self;
+        pub fn read(name: &str, address: &str) -> Option<VideoTime>;
+        pub fn says(&self) -> String;
+    }
 }
 ```
 
@@ -2765,6 +2790,7 @@ pub mod md {
     pub fn entry_links(text: &str) -> Vec<(EntryId, Range<usize>)>;
     #[derive(Clone, Debug, PartialEq, Eq, Hash)]
     pub struct Heading { pub level: u8, pub text: String, pub offset: usize }
+    pub fn is_video_time(title: &str, url: &str) -> bool;
     pub fn note_labels(text: &str) -> Vec<String>;
     pub fn outline(text: &str) -> Vec<Heading>;
     pub fn paragraphs(text: &str) -> Vec<Range<usize>>;
@@ -3398,6 +3424,7 @@ pub mod entry {
         #[serde(default)] pub source: Option<crate::NoteSource>,
         #[serde(default)] pub passage: Option<crate::Passage>,
         #[serde(default)] pub lesson: Option<crate::LessonPlace>,
+        #[serde(default)] pub video: Option<VideoPlace>,
         pub updated_at: Timestamp,
     }
     #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -3440,6 +3467,7 @@ pub mod entry {
         Dialogue { dialogue: DialogueId, turns: Vec<TurnId> },
         Import { format: String },
         Lesson { place: crate::LessonPlace },
+        Video { at: VideoPlace },
     }
     #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
     #[serde(default)]
@@ -3676,6 +3704,8 @@ pub mod entry {
     #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
     #[serde(rename_all = "snake_case")]
     pub enum TextAuthor { User, Model { model: String } }
+    #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+    pub struct VideoPlace { pub name: String, pub address: String }
     #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
     #[serde(rename_all = "snake_case")]
     pub enum Visibility { #[default] Exclude, Include, Only }
@@ -4387,6 +4417,7 @@ pub mod settings {
         pub pause_on_capture: bool,
         pub skip_secs: u32,
         pub default_speed: f32,
+        pub time_links: bool,
     }
     impl Default for VideoSettings {}
 }
@@ -5145,6 +5176,7 @@ pub mod workspace {
         pub fn undo_delete(&mut self, window: &mut Window, cx: &mut Context<Self>);
         pub fn undo_move(&mut self, cx: &mut Context<Self>);
         pub fn unfold(&mut self, folder: &Path, open: bool, cx: &mut Context<Self>);
+        pub fn watch_from(&mut self, screen: Screen, secs: u32, window: &mut Window, cx: &mut Context<Self>);
     }
     impl EventEmitter<WorkspaceEvent> for Workspace {}
     impl Focusable for Workspace {}
@@ -5157,7 +5189,7 @@ pub mod workspace {
         TypingActivity { in_capture: bool },
         CaptureOpened,
         VideoRemote(VideoRemote),
-        YouTubeAt { video: String, secs: u32 },
+        VideoAt { screen: Screen, secs: u32, play: bool },
     }
     pub fn youtube_link(text: &str) -> Result<YouTubeLink, NoVideo>;
     #[derive(Clone, Debug, PartialEq, Eq)]
@@ -5178,9 +5210,10 @@ actions!(richtext, [MoveLeft, MoveRight, MoveUp, MoveDown, SelectLeft, SelectRig
 pub const BAR_CONTEXT: &str;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BarKind { Find, Link }
-pub fn beside_text(text: &Entity<RichTextView>, things: Vec<(BlockId, usize, AnyElement)>) -> BesideText;
+pub fn beside_text(text: &Entity<RichTextView>, things: Vec<(BlockId, usize, Thing)>) -> BesideText;
 pub struct BesideText { .. }
 impl BesideText {
+    pub fn close(mut self, tall: Pixels) -> Self;
     pub fn holding(mut self, number: Option<usize>) -> Self;
     pub fn under(mut self) -> Self;
 }
@@ -5237,6 +5270,8 @@ pub struct RichTextView {
     pub keep_in_middle: bool,
     pub dim_inactive: bool,
     pub set_aside: bool,
+    pub watched: Option<Watched>,
+    pub least_margin: f32,
     pub highlights: Vec<(BlockId, Range<usize>)>,
     pub underlined: Vec<(BlockId, Range<usize>)>,
     ..,
@@ -5287,6 +5322,7 @@ impl RichTextView {
     pub fn paragraphs_checked(&self) -> usize;
     pub fn paste(&mut self, plain: bool, as_markdown: bool, window: &mut Window, cx: &mut Context<Self>);
     pub fn place(&self) -> (usize, f32);
+    pub fn remove_time(&mut self, block: BlockId, time: &VideoTime, window: &mut Window, cx: &mut Context<Self>) -> bool;
     pub fn replace_all(&mut self, window: &mut Window, cx: &mut Context<Self>);
     pub fn replace_current(&mut self, window: &mut Window, cx: &mut Context<Self>);
     pub fn replace_text(&mut self, markdown: &str, window: &mut Window, cx: &mut Context<Self>);
@@ -5304,6 +5340,7 @@ impl RichTextView {
     pub fn show_passage(&mut self, passage: Selection, window: &mut Window, cx: &mut Context<Self>);
     pub fn toggle_premise(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool;
     pub fn toolbar_state(&self) -> ToolbarState;
+    pub fn under_bar(&self) -> f32;
     pub fn use_studio_style(&mut self, prose_family: impl Into<SharedString>);
     pub fn wheel(&mut self, e: &ScrollEvent, window: &mut Window, cx: &mut Context<Self>);
     pub fn with_editor(editor: Editor, window: &mut Window, cx: &mut Context<Self>) -> Self;
@@ -5337,6 +5374,8 @@ impl Shared {
 #[derive(Clone)]
 pub struct TextScroll(_);
 impl ScrollbarHandle for TextScroll {}
+pub enum Thing { There(AnyElement), Made(Box<dyn FnOnce() -> AnyElement>) }
+pub type Watched = Rc<dyn Fn(&App) -> Option<VideoTime>>;
 pub mod layout {
     pub struct BlockLayout {
         pub rev: u64,
@@ -5653,6 +5692,7 @@ pub mod capture {
         pub context: Option<CaptureContext>,
         pub source: Option<NoteSource>,
         pub lesson: Option<LessonPlace>,
+        pub video: Option<VideoTime>,
         pub offered: Option<Passage>,
         ..,
     }
@@ -6121,7 +6161,7 @@ pub mod trash {
 }
 pub mod video {
     pub use self::youtube::keep_youtube_in;
-    actions!(video, [VideoPlayPause, SpaceInVideo, VideoSkipBack, VideoSkipForward, InsertVideoTimestamp, VideoToggleMute, VideoSlower, VideoFaster, VideoToggleAutoPause]);
+    actions!(video, [VideoPlayPause, SpaceInVideo, VideoSkipBack, VideoSkipForward, InsertVideoTimestamp, VideoToggleMute, VideoSlower, VideoFaster, VideoToggleAutoPause, VideoToggleTimeLinks]);
     pub fn active_video(cx: &App) -> Option<Entity<VideoScreen>>;
     pub const CONTEXT: &str;
     pub fn init(cx: &mut App);
@@ -6159,6 +6199,8 @@ pub mod video {
     }
     impl Focusable for VideoScreen {}
     impl Render for VideoScreen {}
+    pub fn watch(time: &VideoTime, window: &mut Window, cx: &mut App);
+    pub fn watched_now(cx: &App) -> Option<VideoTime>;
     pub mod auto_pause {
         #[derive(Clone, Copy, Debug, PartialEq)]
         pub enum AutoPauseAction { None, Play, Pause, Resume { seek_to: Option<f64> } }
@@ -6242,9 +6284,11 @@ pub mod video {
         pub fn init(cx: &mut App);
         pub fn observe<T: 'static>(cx: &mut Context<T>) -> Option<Subscription>;
         pub fn toggle_pause_on_typing(window: &mut Window, cx: &mut App);
+        pub fn toggle_time_links(window: &mut Window, cx: &mut App);
         pub struct VideoSettingsPage {
             pub pause_on_typing: Entity<Toggle>,
             pub pause_on_capture: Entity<Toggle>,
+            pub time_links: Entity<Toggle>,
             ..,
         }
         impl VideoSettingsPage { pub fn new(cx: &mut Context<Self>) -> Self; }

@@ -270,7 +270,19 @@ pub fn control_names(h: &mut H) -> Vec<String> {
     nodes.values().filter_map(|n| n["aria"]["label"].as_str().map(str::to_owned)).collect()
 }
 
-/// Goes to the control of that name with Tab, and presses it.
+/// Whether the keyboard is in the text of the essay in front, where Tab indents a line.
+fn is_in_essay(h: &mut H) -> bool {
+    let ws = h.ws.clone();
+    let text = h.cx.update(|cx| {
+        let w = ws.read(cx);
+        let essay = w.active.and_then(|ix| w.tabs[ix].view.view.clone().downcast::<EssayScreen>().ok())?;
+        Some(gpui_kit::Focusable::focus_handle(essay.read(cx).editor.read(cx), cx))
+    });
+    let any = h.any();
+    text.is_some_and(|text| h.cx.update_window(any, |_, window, _| text.is_focused(window)).unwrap())
+}
+
+/// Goes to the control of that name with Tab (from the text of an essay with F6), and presses it.
 pub fn press_named(h: &mut H, name: &str) {
     control_names(h);
     let any = h.any();
@@ -280,7 +292,8 @@ pub fn press_named(h: &mut H, name: &str) {
         if tree["gpui_focus"].as_str().is_some_and(|f| tree["nodes"][f]["aria"]["label"] == name) {
             return h.press("enter");
         }
-        h.press("tab");
+        let on = if is_in_essay(h) { "f6" } else { "tab" };
+        h.press(on);
     }
     panic!("no control called {name:?} can be reached with Tab");
 }

@@ -13,7 +13,7 @@ use cb_ui_richtext::RichTextView;
 use cb_ui_screens::settings::Page;
 use cb_ui_screens::{EssayScreen, SettingsScreen, VideoScreen};
 use common::*;
-use gpui_kit::{AppContext as _, Entity};
+use gpui_kit::{AppContext as _, Entity, px};
 
 fn sample_video_path() -> PathBuf {
     PathBuf::from("Hegel Lecture 01.mp4")
@@ -303,4 +303,416 @@ fn video_settings_page_opens_and_persists_changes() {
     h.settle("video settings synced", |cx| {
         cb_ui_screens::video::settings_view::current(cx).resume_delay_ms == 4000
     });
+}
+
+/// The paragraphs of a text with the times they have.
+fn times(h: &mut H, editor: &Entity<RichTextView>) -> Vec<(String, Vec<String>)> {
+    h.cx.update(|cx| {
+        let blocks = &editor.read(cx).editor.doc.blocks;
+        blocks.iter().map(|b| (b.text().to_owned(), b.times.iter().map(|t| t.label()).collect())).collect()
+    })
+}
+
+fn labels(h: &mut H, editor: &Entity<RichTextView>) -> Vec<String> {
+    times(h, editor).into_iter().flat_map(|(_, times)| times).collect()
+}
+
+/// An empty essay with a video beside it that stands at this place. The keyboard is in the essay.
+fn watching(at: f64) -> (H, Entity<EssayScreen>, Entity<RichTextView>, Entity<VideoScreen>) {
+    let (mut h, essay, editor, video) = beside_an_essay();
+    h.with(&editor, |v, window, cx| v.load_markdown("", window, cx));
+    h.with(&video, |v, _, _| v.snapshot.position_secs = at);
+    h.render();
+    (h, essay, editor, video)
+}
+
+fn links(h: &mut H) -> bool {
+    h.cx.update(|cx| cb_ui_screens::video::settings_view::current(cx).time_links)
+}
+
+/// Where on the page a time is.
+fn place_of(h: &mut H, time: &'static str) -> gpui_kit::Bounds<gpui_kit::Pixels> {
+    h.render();
+    let any = h.any();
+    gpui_kit::VisualTestContext::from_window(any, &h.cx).debug_bounds(time).unwrap_or_else(|| panic!("no {time}"))
+}
+
+/// Clicks it, as with the mouse.
+fn click_time(h: &mut H, time: &'static str) {
+    let at = place_of(h, time).center();
+    click(h, at.x.into(), at.y.into());
+}
+
+#[test]
+fn what_is_begun_during_a_video_gets_its_time() {
+    let (mut h, _, editor, video) = watching(862.4);
+    type_text(&mut h, "Why does he say so?");
+    assert_eq!(times(&mut h, &editor), [("Why does he say so?".to_owned(), vec!["14:22".to_owned()])]);
+    // The time is that of the first letter, and going on with the paragraph changes nothing.
+    h.with(&video, |v, _, _| v.snapshot.position_secs = 900.);
+    type_text(&mut h, " And why now?");
+    assert_eq!(labels(&mut h, &editor), ["14:22"]);
+    h.press("enter");
+    assert_eq!(labels(&mut h, &editor), ["14:22"], "an empty line has none yet");
+    type_text(&mut h, "Another thing.");
+    assert_eq!(labels(&mut h, &editor), ["14:22", "15:00"]);
+    // The file has them as links, before the words.
+    let text = text(&mut h, &editor);
+    assert!(text.contains("[14:22]("), "{text}");
+    assert!(text.contains("Why does he say so? And why now?"), "{text}");
+}
+
+#[test]
+fn what_is_written_already_gets_no_time() {
+    let (mut h, _, editor, video) = beside_an_essay();
+    h.with(&video, |v, _, _| v.snapshot.position_secs = 862.);
+    type_text(&mut h, "More. ");
+    assert!(labels(&mut h, &editor).is_empty());
+}
+
+#[test]
+fn a_video_that_was_not_begun_gives_no_time() {
+    let (mut h, _, editor, _) = watching(0.);
+    type_text(&mut h, "Before it.");
+    assert!(labels(&mut h, &editor).is_empty());
+    let (mut h, _, editor, video) = watching(0.);
+    h.with(&video, |v, _, cx| v.toggle_play_pause(cx));
+    type_text(&mut h, "At once.");
+    assert_eq!(labels(&mut h, &editor), ["0:00"]);
+}
+
+#[test]
+fn the_times_stand_in_the_right_margin() {
+    let (mut h, _, editor, _) = watching(862.);
+    type_text(&mut h, &"Boredom and attention shape the imagination of a writer. ".repeat(8));
+    let place = |h: &mut H, page| {
+        let (time, page) = (place_of(h, "time 14:22"), place_of(h, page));
+        let text = h.cx.update(|cx| {
+            let shared = editor.read(cx).shared.borrow();
+            shared.visible[0].origin.x + shared.column_width.unwrap()
+        });
+        (time, text, page)
+    };
+    let at_the_edge = |h: &mut H, name| {
+        let (time, text, page) = place(h, name);
+        assert!(time.left() >= text, "beside the text: {time:?}, {text:?}");
+        let from_edge = f32::from(page.right() - time.right());
+        assert!((14. ..20.).contains(&from_edge), "at the page's edge: {time:?}, {page:?}");
+    };
+    at_the_edge(&mut h, "left-page");
+    // Alone on the page it keeps to the margin too.
+    h.press("f11");
+    assert!(!sees(&mut h, "At 14:22 in"), "focus mode shows the text alone");
+    h.press("f11");
+    let ws = h.ws.clone();
+    h.with(&ws, |ws, window, cx| ws.show_one_page(window, cx));
+    at_the_edge(&mut h, "only-page");
+    // On a very wide one it is not so far away that one could not find its paragraph.
+    let any = h.any();
+    h.cx.simulate_window_resize(any, gpui_kit::size(px(2400.), px(900.)));
+    let (time, text, page) = place(&mut h, "only-page");
+    assert!(page.right() - text > px(500.), "{page:?}");
+    let from_text = f32::from(time.left() - text);
+    assert!((200. ..300.).contains(&from_text), "{time:?}, {text:?}");
+}
+
+#[test]
+fn a_time_takes_no_room_from_the_lines_where_there_is_enough() {
+    let (mut h, _, editor, video) = watching(0.);
+    let ws = h.ws.clone();
+    h.with(&ws, |ws, window, cx| ws.show_one_page(window, cx));
+    type_text(&mut h, "Before.");
+    let width = |h: &mut H| {
+        h.render();
+        h.cx.update(|cx| editor.read(cx).shared.borrow().column_width.unwrap())
+    };
+    let before = width(&mut h);
+    h.with(&video, |v, _, _| v.snapshot.position_secs = 3700.);
+    h.with(&video, |v, _, cx| v.toggle_play_pause(cx));
+    h.press("enter");
+    type_text(&mut h, "During.");
+    assert_eq!(labels(&mut h, &editor), ["1:01:40"]);
+    assert_eq!(width(&mut h), before);
+}
+
+#[test]
+fn the_find_bar_is_in_front_of_the_times() {
+    let (mut h, _, editor, video) = watching(862.);
+    type_text(&mut h, "Why?");
+    h.with(&video, |v, _, _| v.snapshot.position_secs = 20.);
+    h.press("ctrl-f");
+    assert!(h.cx.update(|cx| editor.read(cx).open_bar_kind()).is_some());
+    use gpui_kit::test::TestWindowExt as _;
+    let any = h.any();
+    h.cx.update_window(any, |_, window, cx| window.click("bar-close", cx)).unwrap();
+    h.render();
+    assert!(h.cx.update(|cx| editor.read(cx).open_bar_kind()).is_none(), "the click is for the bar");
+    assert_eq!(h.cx.update(|cx| video.read(cx).snapshot.position_secs), 20.);
+    place_of(&mut h, "time 14:22");
+}
+
+/// The first video plays; another was opened in front of it and stands still at five minutes.
+fn two_videos() -> (H, Entity<VideoScreen>, Entity<VideoScreen>) {
+    let (mut h, essay, _, first) = watching(862.);
+    h.with(&first, |v, _, cx| v.toggle_play_pause(cx));
+    let ws = h.ws.clone();
+    h.with(&ws, |ws, window, cx| ws.open_to_read(Screen::Video { path: "Kant Lecture 02.mp4".into() }, window, cx));
+    let second = h.cx.update(|cx| {
+        let mut all = ws.read(cx).tabs.iter().filter_map(|t| t.view.view.clone().downcast::<VideoScreen>().ok());
+        all.find(|v| *v != first).expect("the other video")
+    });
+    h.with(&second, |v, _, _| v.snapshot.position_secs = 300.);
+    to_the_essay(&mut h, &essay);
+    h.cx.update(|cx| {
+        let ws = ws.read(cx);
+        assert!(ws.in_sight(second.entity_id()) && !ws.in_sight(first.entity_id()));
+    });
+    (h, first, second)
+}
+
+#[test]
+fn of_two_videos_the_one_that_is_heard_counts() {
+    let (mut h, first, second) = two_videos();
+    let now = |h: &mut H| h.cx.update(|cx| cb_ui_screens::video::watched_now(cx).map(|t| t.says()));
+    assert_eq!(now(&mut h).as_deref(), Some("At 14:22 in Hegel Lecture 01"));
+    h.with(&first, |v, _, cx| v.toggle_play_pause(cx));
+    assert_eq!(now(&mut h).as_deref(), Some("At 5:00 in Kant Lecture 02"), "the one that is seen");
+    h.with(&second, |v, _, _| v.snapshot.position_secs = 0.);
+    assert_eq!(now(&mut h), None);
+}
+
+#[test]
+fn a_video_that_waits_out_of_sight_counts_until_another_is_played() {
+    let (mut h, first, second) = two_videos();
+    futures_block(h.core.update_settings(SettingsEdit::set("/video/auto_resume", false.into())));
+    h.settle("the setting", |cx| !cb_ui_screens::video::settings_view::current(cx).auto_resume);
+    // The key that begins the paragraph has stopped it already.
+    h.press("x");
+    assert!(h.cx.update(|cx| first.read(cx).is_auto_paused()));
+    let now = |h: &mut H| h.cx.update(|cx| cb_ui_screens::video::watched_now(cx).map(|t| t.says()));
+    assert_eq!(now(&mut h).as_deref(), Some("At 14:22 in Hegel Lecture 01"));
+    // The other one is watched for a while.
+    h.with(&second, |v, _, cx| v.toggle_play_pause(cx));
+    h.with(&second, |v, _, cx| v.toggle_play_pause(cx));
+    assert!(!h.cx.update(|cx| first.read(cx).is_auto_paused()));
+    assert_eq!(now(&mut h).as_deref(), Some("At 5:00 in Kant Lecture 02"));
+}
+
+#[test]
+fn a_note_begun_from_a_video_is_about_that_one() {
+    for (at, label) in [(300., Some("5:00")), (0., None)] {
+        let (mut h, first, second) = two_videos();
+        h.with(&second, |v, window, cx| {
+            v.snapshot.position_secs = at;
+            window.focus(&v.focus, cx);
+        });
+        assert!(is_playing(&mut h, &first));
+        use gpui_kit::test::TestQueryExt as _;
+        let any = h.any();
+        let note = h.cx.update_window(any, |_, window, _| window.find_by_label("Note").bounds().center()).unwrap();
+        click(&mut h, note.x.into(), note.y.into());
+        let cap = capture_box(&mut h);
+        let (video, source) = h.cx.update(|cx| {
+            let cap = cap.read(cx);
+            (cap.video.as_ref().map(|t| t.label()), cap.source.clone().expect("the video").work)
+        });
+        assert_eq!(video.as_deref(), label);
+        assert!(source.starts_with("Kant Lecture 02"), "{source}");
+    }
+}
+
+#[test]
+fn going_back_to_one_video_stops_the_other() {
+    let (mut h, first, second) = two_videos();
+    h.with(&first, |v, _, cx| v.toggle_play_pause(cx));
+    h.with(&second, |v, _, cx| v.toggle_play_pause(cx));
+    let path = sample_video_path().to_str().unwrap().to_owned();
+    let time = cb_richtext::VideoTime::new(60, cb_richtext::Video::File(path), "Hegel Lecture 01");
+    let any = h.any();
+    h.cx.update_window(any, |_, window, cx| cb_ui_screens::video::watch(&time, window, cx)).unwrap();
+    h.render();
+    assert!(is_playing(&mut h, &first) && !is_playing(&mut h, &second));
+    assert_eq!(h.cx.update(|cx| first.read(cx).snapshot.position_secs), 60.);
+}
+
+#[test]
+fn a_discussion_is_not_told_where_the_video_is() {
+    let (mut h, essay, ..) = watching(862.);
+    type_text(&mut h, "Why does he say that all of it is one?");
+    h.press("enter");
+    h.with(&essay, |e, _, cx| e.set_pane(cb_ui_screens::essay::Pane::Discuss, cx));
+    h.render();
+    let question = h.cx.update(|cx| essay.read(cx).discuss.clone());
+    h.with(&question, |q, window, cx| q.focus(window, cx));
+    type_text(&mut h, "What is one?");
+    h.press("enter");
+    let ws = h.ws.clone();
+    let dialogue = |cx: &gpui_kit::App| {
+        ws.read(cx).tabs.iter().find_map(|t| t.view.view.clone().downcast::<cb_ui_screens::DialogueScreen>().ok())
+    };
+    h.settle("the dialogue", |cx| dialogue(cx).is_some_and(|d| d.read(cx).view.is_some()));
+    let given = h.cx.update(|cx| dialogue(cx).unwrap().read(cx).view.as_ref().unwrap().seed_text.clone());
+    assert!(given.contains("Why does he say that all of it is one?"), "{given}");
+    assert!(!given.contains("file:") && !given.contains("14:22") && !given.contains("Hegel"), "{given}");
+}
+
+fn sees(h: &mut H, name: &str) -> bool {
+    control_names(h).iter().any(|n| n.contains(name))
+}
+
+#[test]
+fn a_click_on_a_time_goes_back_and_plays() {
+    let (mut h, essay, editor, video) = watching(862.);
+    type_text(&mut h, "Why?");
+    h.with(&video, |v, _, cx| v.seek_to(2000., cx));
+    assert!(sees(&mut h, "At 14:22 in Hegel Lecture 01"), "a screen reader says it in full");
+    click_time(&mut h, "time 14:22");
+    assert_eq!(h.cx.update(|cx| video.read(cx).snapshot.position_secs), 862.);
+    assert!(is_playing(&mut h, &video));
+    let ws = h.ws.clone();
+    assert!(h.cx.update(|cx| ws.read(cx).in_use(essay.entity_id())), "the essay stays in use");
+    // One goes on writing where one was, and that stops the video.
+    type_text(&mut h, " Because.");
+    assert_eq!(times(&mut h, &editor), [("Why? Because.".to_owned(), vec!["14:22".to_owned()])]);
+    // One that plays goes on playing.
+    h.with(&video, |v, _, cx| {
+        if !v.is_playing() {
+            v.toggle_play_pause(cx);
+        }
+        v.seek_to(3000., cx);
+    });
+    click_time(&mut h, "time 14:22");
+    assert!(is_playing(&mut h, &video));
+    assert_eq!(h.cx.update(|cx| video.read(cx).snapshot.position_secs), 862.);
+}
+
+#[test]
+fn a_video_that_was_closed_opens_again_at_the_time() {
+    let folder = std::env::temp_dir().join(format!("common-times-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let file = folder.join("Plato [draft].mp4");
+    std::fs::write(&file, b"no real video").unwrap();
+    let mut h = open(Screen::Essay { doc: None });
+    let (essay, editor) = essay_with_text(&mut h);
+    h.with(&editor, |v, window, cx| v.load_markdown("", window, cx));
+    let ws = h.ws.clone();
+    h.with(&ws, |ws, window, cx| ws.open_to_read(Screen::Video { path: file.clone() }, window, cx));
+    h.render();
+    let video = find_video(&mut h);
+    to_the_essay(&mut h, &essay);
+    h.with(&video, |v, _, _| v.snapshot.position_secs = 3700.);
+    type_text(&mut h, "Why?");
+    let id = video.entity_id();
+    drop(video);
+    let close = |h: &mut H, id| {
+        h.with(&ws, |ws, window, cx| {
+            let ix = ws.tabs.iter().position(|t| t.id() == id).expect("the video's tab");
+            ws.close_tab(ix, window, cx);
+        });
+        h.render();
+    };
+    close(&mut h, id);
+    let videos = |h: &mut H| h.cx.update(|cx| ws.read(cx).tabs.iter().filter(|t| t.screen.is_video()).count());
+    assert_eq!(videos(&mut h), 0);
+    click_time(&mut h, "time 1:01:40");
+    assert_eq!(videos(&mut h), 1);
+    let video = find_video(&mut h);
+    assert_eq!(h.cx.update(|cx| video.read(cx).snapshot.position_secs), 3700.);
+    assert!(h.cx.update(|cx| ws.read(cx).in_sight(essay.entity_id())), "beside the essay");
+    // One that is no longer there is not opened, and that is said.
+    let id = video.entity_id();
+    drop(video);
+    close(&mut h, id);
+    std::fs::remove_dir_all(&folder).unwrap();
+    to_the_essay(&mut h, &essay);
+    click_time(&mut h, "time 1:01:40");
+    assert_eq!(videos(&mut h), 0);
+    let told = h.cx.update(|cx| ws.read(cx).told().map(|t| t.to_string()).unwrap_or_default());
+    assert!(told.contains("Could not find video file"), "{told}");
+}
+
+#[test]
+fn time_links_can_be_turned_off() {
+    let (mut h, essay, editor, video) = watching(862.);
+    type_text(&mut h, "One.");
+    assert!(links(&mut h), "on at first");
+    assert!(sees(&mut h, "Time links: On"));
+    use gpui_kit::test::TestQueryExt as _;
+    let any = h.any();
+    let at = h.cx.update_window(any, |_, window, _| window.find_by_label("Time links: On").bounds().center()).unwrap();
+    click(&mut h, at.x.into(), at.y.into());
+    assert!(!links(&mut h));
+    assert!(sees(&mut h, "Time links: Off"));
+    to_the_essay(&mut h, &essay);
+    h.press("enter");
+    type_text(&mut h, "Two.");
+    assert_eq!(labels(&mut h, &editor), ["14:22"], "what is there stays, and nothing is added");
+    let core = h.core.clone();
+    h.settle("it is kept", |_| !futures_block(core.settings()).video.time_links);
+    // And on again from the palette.
+    h.with(&video, |v, window, cx| window.focus(&v.focus, cx));
+    h.press("ctrl-p");
+    type_text(&mut h, "Toggle time links");
+    h.press("enter");
+    assert!(links(&mut h));
+}
+
+#[test]
+fn a_time_can_be_taken_away_and_brought_back() {
+    let (mut h, _, editor, _) = watching(862.);
+    type_text(&mut h, "Why?");
+    let (block, time) = h.cx.update(|cx| {
+        let block = &editor.read(cx).editor.doc.blocks[0];
+        (block.id, block.times[0].clone())
+    });
+    assert!(h.with(&editor, |v, window, cx| v.remove_time(block, &time, window, cx)));
+    h.render();
+    assert_eq!(text(&mut h, &editor).trim(), "Why?");
+    assert!(!sees(&mut h, "At 14:22"));
+    h.press("ctrl-z");
+    assert_eq!(labels(&mut h, &editor), ["14:22"]);
+    h.with(&editor, |v, _, _| v.read_only = true);
+    assert!(!h.with(&editor, |v, window, cx| v.remove_time(block, &time, window, cx)), "not where one only reads");
+}
+
+#[test]
+fn a_captured_note_keeps_the_place_in_the_video() {
+    let (mut h, ..) = watching(862.);
+    h.press("ctrl-j");
+    h.render();
+    let cap = capture_box(&mut h);
+    let at = |h: &mut H| h.cx.update(|cx| cap.read(cx).video.as_ref().map(|t| t.label()));
+    assert_eq!(at(&mut h).as_deref(), Some("14:22"));
+    assert!(sees(&mut h, "At 14:22 in Hegel Lecture 01. Take this off the note"));
+    type_text(&mut h, "Being is nothing.");
+    h.press("ctrl-enter");
+    let core = h.core.clone();
+    let mut origin = None;
+    h.settle("the note", |_| {
+        let newest = futures_block(core.query_entries(cb_types::EntryQuery { limit: 1, ..Default::default() })).items.remove(0);
+        let note = futures_block(core.entry_detail(newest.id)).expect("the note");
+        origin = note.summary.display_text.contains("Being is nothing").then_some(note.origin);
+        origin.is_some()
+    });
+    let Some(cb_types::EntryOrigin::Video { at }) = origin else { panic!("{origin:?}") };
+    assert_eq!(at.name, "Hegel Lecture 01");
+    assert_eq!(cb_richtext::VideoTime::read(&at.name, &at.address).map(|t| t.secs), Some(862));
+}
+
+#[test]
+fn tab_indents_a_paragraph() {
+    let (mut h, _, editor, _) = beside_an_essay();
+    let any = h.any();
+    let focused = |h: &mut H| h.cx.update_window(any, |_, window, cx| window.focused(cx)).unwrap();
+    let was = focused(&mut h);
+    h.press("ctrl-home");
+    h.press("tab");
+    let begins = |h: &mut H| h.cx.update(|cx| editor.read(cx).editor.doc.blocks[0].text().chars().take(5).collect::<String>());
+    assert_eq!(begins(&mut h), "\u{2003}\u{2003}\u{2003}Bo");
+    assert_eq!(focused(&mut h), was);
+    h.press("shift-tab");
+    assert_eq!(begins(&mut h), "Bored");
+    h.press("tab");
+    h.press("backspace");
+    assert_eq!(begins(&mut h), "Bored", "it goes as one");
 }

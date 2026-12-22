@@ -14,7 +14,7 @@ mod spelling;
 pub mod toolbar;
 
 pub use bars::BarKind;
-pub use beside::{BesideText, beside_text};
+pub use beside::{BesideText, Thing, beside_text};
 pub use scroll::TextScroll;
 pub use spelling::Dictionary;
 pub use follow::following_bar;
@@ -33,7 +33,7 @@ use gpui_kit::{
     Styled as _, Subscription, Task, UTF16Selection, Window, actions, div, point, px, size,
 };
 
-use cb_richtext::{Affinity, BlockId, BlockKind, EditIntent, Editor, FindOptions, Marks, Position, Selection, edit::ListChoice};
+use cb_richtext::{Affinity, BlockId, BlockKind, EditIntent, Editor, FindOptions, Marks, Position, Selection, VideoTime, edit::ListChoice};
 use layout::{BlockLayout, Palette, Typography, estimate_height, layout_shown};
 
 pub const CONTEXT: &str = "RichText";
@@ -203,6 +203,9 @@ pub struct PageLook {
     pub measure: f32,
 }
 
+/// Tells where the video is that someone watches while they write.
+pub type Watched = Rc<dyn Fn(&App) -> Option<VideoTime>>;
+
 /// State shared between the entity and its element: layout cache and last-frame geometry.
 pub struct Shared {
     pub cache: HashMap<BlockId, Rc<BlockLayout>>,
@@ -324,6 +327,10 @@ pub struct RichTextView {
     pub dim_inactive: bool,
     /// Another essay is being written beside this one, which is only read meanwhile: nothing in it is dimmed.
     pub set_aside: bool,
+    /// Asked when a paragraph is begun. The paragraph keeps the time it tells.
+    pub watched: Option<Watched>,
+    /// The margins are at least so wide, for what stands in them. Measured like `page_width`.
+    pub least_margin: f32,
     /// Find matches painted under the text (set by the find bar).
     pub highlights: Vec<(BlockId, Range<usize>)>,
     /// Passages with a quiet line under them.
@@ -415,6 +422,8 @@ impl RichTextView {
             keep_in_middle: false,
             dim_inactive: false,
             set_aside: false,
+            watched: None,
+            least_margin: 0.,
             highlights: Vec::new(),
             underlined: Vec::new(),
             bar: None,
@@ -654,9 +663,46 @@ impl RichTextView {
 
     /// How much of a page of this width is free at each side of the lines, measured like `page_width`.
     pub fn room_beside(&self, width: f32) -> f32 {
-        let zoom = self.text_size * self.zoom;
-        let lines = (self.typography.measure * zoom).min(width - 2. * element::margin(width / zoom) * zoom);
+        let lines = (self.typography.measure * self.text_size * self.zoom).min(width - 2. * self.margin(width));
         (width - lines) / 2.
+    }
+
+    /// The margin at each side of the text on a page of this width, measured like `page_width`.
+    pub(crate) fn margin(&self, width: f32) -> f32 {
+        let zoom = self.text_size * self.zoom;
+        (element::margin(width / zoom) * zoom).max(self.least_margin)
+    }
+
+    /// How far down the text the find or link bar reaches, measured like `page_width`. 0 without one.
+    pub fn under_bar(&self) -> f32 {
+        // From the top 8, then a row of 24 with 7 above and below it; each more with 6 between them.
+        self.bar.as_ref().map_or(0., |bar| if bar.with.is_some() { 80. } else { 50. })
+    }
+
+    /// The app's own text size, which everything goes with that is measured like `page_width`.
+    pub(crate) fn app_scale(&self) -> f32 {
+        self.typography.zoom / (self.text_size * self.zoom)
+    }
+
+    /// Asks where the video is that is being watched, when what is typed next begins a paragraph.
+    fn note_time(&mut self, cx: &App) {
+        // Letters that are put together replace each other until they are accepted. The time is that of the first.
+        let marked = self.marked.as_ref().and_then(|(id, r)| self.editor.doc.block(*id)?.text().get(r.clone()));
+        let begun = marked.is_some_and(|text| text.contains(char::is_alphabetic));
+        let watched = self.watched.clone().filter(|_| !begun && self.editor.begins_paragraph());
+        self.editor.watching(watched.and_then(|w| w(cx)));
+    }
+
+    /// Takes a time off a paragraph. The page stays where it is.
+    pub fn remove_time(&mut self, block: BlockId, time: &VideoTime, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        self.commit_composition();
+        if self.locked() || !self.editor.remove_time(block, time, Instant::now()) {
+            return false;
+        }
+        self.edited(window, cx);
+        let mut shared = self.shared.borrow_mut();
+        (shared.autoscroll, shared.centre) = (false, false);
+        true
     }
 
     /// Takes the text size and the light or dark look from the app's theme (checked on every render).
@@ -941,7 +987,7 @@ impl Render for RichTextView {
             MoveLineStart => |this, window, cx| this.move_line_edge(false, window, cx),
             MoveLineEnd => |this, window, cx| this.move_line_edge(true, window, cx),
             SelectAll => |this, window, cx| { this.editor.select_all(); this.moved(false, window, cx) },
-            // Tab outside a list has no meaning in the essay model, nor where the text can only be read: let it propagate.
+            // Tab has no meaning in a heading, a note or a table, nor where the text can only be read: let it propagate.
             Indent => |this, window, cx| if !this.locked() && this.editor.indent(now()) { this.edited(window, cx) } else { cx.propagate() },
             Outdent => |this, window, cx| if !this.locked() && this.editor.outdent(now()) { this.edited(window, cx) } else { cx.propagate() },
             ZoomIn => |this, window, cx| { this.set_zoom(this.zoom + 0.1, cx); this.moved(true, window, cx) },
@@ -1054,6 +1100,7 @@ impl EntityInputHandler for RichTextView {
         {
             self.select_utf16(r);
         }
+        self.note_time(cx);
         let now = Instant::now();
         match self.editor.is_composing() {
             true => self.editor.insert_text_with(text, EditIntent::Composition, now),
@@ -1085,6 +1132,7 @@ impl EntityInputHandler for RichTextView {
         {
             self.select_utf16(r);
         }
+        self.note_time(cx);
         self.editor.insert_text_with(new_text, EditIntent::Composition, Instant::now());
         let head = self.editor.selection().head;
         let last_line = new_text.rsplit('\n').next().unwrap_or("");

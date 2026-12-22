@@ -29,10 +29,11 @@ fn main() {
         }
     }
     // CB_BAR=changed|unsaved|aside|versions: an essay another program changed, one with text from before a crash, one with
-    // passages put aside, the versions of one, (long) one of many pages, and (premises) one with an argument and gaps.
+    // passages put aside, the versions of one, (long) one of many pages, (premises) one with an argument and gaps, and (times)
+    // one written beside a video.
     let bar = std::env::var("CB_BAR").unwrap_or_default();
     let begun_in = (bar == "move").then(|| begin_in_a_folder(&core));
-    let with_words = matches!(bar.as_str(), "changed" | "unsaved" | "aside" | "versions" | "long" | "premises" | "beside").then(|| essay_with_words(&core, &bar));
+    let with_words = matches!(bar.as_str(), "changed" | "unsaved" | "aside" | "versions" | "long" | "premises" | "beside" | "times").then(|| essay_with_words(&core, &bar));
     if bar == "folders" {
         with_folders(&core);
     }
@@ -455,6 +456,25 @@ of sand is not a substance, because nothing holds its grains together except tha
 hold themselves together.\n\n## An objection\n\nSomeone may say that the order is only in the eye of the sailor. [?] \
 That would make every ship a story told about planks.\n\n[^1]: Leibniz says as much of a flock of sheep.\n";
 
+/// CB_BAR=times: notes on a lecture, with the times in the video.
+fn with_times() -> String {
+    let at = |secs, words: &str| {
+        let video = cb_richtext::Video::YouTube("aqz-KE-bpKQ".into());
+        let time = cb_richtext::VideoTime::new(secs, video, "Lecture 4: The Ship of Theseus");
+        format!("[{}]({} \"{}\") {words}", time.label(), time.address(), time.says())
+    };
+    [
+        "# The same ship".into(),
+        at(75, "He begins with the harbour in Athens. A ship is repaired plank by plank until none of the old ones is left. Is it the same ship that set out?"),
+        at(862, "Why does he say that a thing is *nothing over and above* its parts? A heap, perhaps. But a ship?"),
+        format!("- {}\n- {}\n- The planks are kept in a shed.", at(1204, "Hobbes adds a second ship, built from the old planks."), at(1251, "So there are two with the same claim.")),
+        "\u{2003}\u{2003}\u{2003}This paragraph was written afterwards, and its first line is indented. It has no time beside it.".into(),
+        format!("## An objection\n\n{}", at(3723, "Someone may say that the order is only in the eye of the sailor. That would make every ship a story told about planks.")),
+    ]
+    .join("\n\n")
+        + "\n"
+}
+
 /// CB_BAR=notes: an essay with footnotes and a bibliography.
 const WITH_NOTES: &str = "# On boredom\n\nBoredom is not the absence of things to do; it is the absence of any reason to \
 prefer one of them.[^1] It arrives when attention has nothing to hold on to, and it stays for as long as we keep \
@@ -474,6 +494,12 @@ fn essay_with_words(core: &std::sync::Arc<dyn cb_api::CoreApi>, bar: &str) -> Sc
     match bar {
         "long" => save(&PASSAGE.repeat(8), SaveReason::Autosave).expect("saved"),
         "premises" => save(WITH_PREMISES, SaveReason::Autosave).expect("saved"),
+        "times" => {
+            save(&with_times(), SaveReason::Autosave).expect("saved");
+            let quoted = cb_types::Quoted { words: "nothing over and above".into(), at: 0 };
+            let says = "Locke would say it depends on what we are counting.".into();
+            block_on(core.keep_beside(cb_types::Beside::new(made.id, cb_types::BesideKind::Remark, says, Some(quoted), 0))).expect("kept");
+        }
         // beside: the same with remarks, objections and the steps of its argument.
         "beside" => {
             save(WITH_PREMISES, SaveReason::Autosave).expect("saved");

@@ -17,23 +17,28 @@ use unicode_segmentation::{GraphemeCursor, UnicodeSegmentation as _};
 
 use std::sync::Arc;
 
+use indent::{next_stop, prev_stop};
+
 use super::inline::{Inline, Link, LinkKind, Marks, Style};
-use super::{Block, BlockId, BlockKind, Container, ContainerId, Document, HeadingMap, ListItem, ListKind, markdown};
+use super::{Block, BlockId, BlockKind, Container, ContainerId, Document, HeadingMap, ListItem, ListKind, VideoTime, markdown};
 
 mod bibliography;
 mod find;
 mod follow;
 mod gaps;
+mod indent;
 mod meant;
 mod notes;
 mod premises;
 mod whole;
 mod sections;
+mod times;
 mod typing;
 
 pub use bibliography::{BIBLIOGRAPHY, Work};
 pub use find::FindOptions;
 pub use follow::Followed;
+pub use indent::INDENT;
 pub use notes::Fragment;
 pub use sections::Section;
 
@@ -102,6 +107,8 @@ pub enum Step {
     /// Replace `removed.len()` whole blocks starting at `index` with `inserted` (snapshots), with
     /// the position map from removed to inserted blocks.
     Blocks { index: usize, removed: Vec<Block>, inserted: Vec<Block>, map: Vec<Seg> },
+    /// The times of one block (`times.rs`).
+    Times { block: BlockId, removed: Vec<VideoTime>, inserted: Vec<VideoTime>, dirty: (bool, bool) },
     /// Another text altogether (`Editor::replace_text`), so that undo gives back the one before it, byte for byte.
     Whole { removed: Arc<Document>, inserted: Arc<Document>, map: Vec<Seg> },
 }
@@ -119,6 +126,14 @@ impl Step {
             }
             Step::Blocks { index, removed, inserted, .. } => {
                 doc.blocks.splice(*index..*index + removed.len(), inserted.iter().cloned());
+            }
+            Step::Times { block, inserted, dirty, .. } => {
+                let rev = doc.fresh_rev();
+                let ix = doc.index_of(*block).expect("times step on a missing block");
+                let b = &mut doc.blocks[ix];
+                b.times.clone_from(inserted);
+                b.dirty = dirty.1;
+                b.rev = rev;
             }
             Step::Whole { inserted, .. } => whole::put(doc, inserted),
         }
@@ -138,6 +153,12 @@ impl Step {
                 removed: inserted.clone(),
                 inserted: removed.clone(),
                 map: map.iter().map(Seg::inverted).collect(),
+            },
+            Step::Times { block, removed, inserted, dirty } => Step::Times {
+                block: *block,
+                removed: inserted.clone(),
+                inserted: removed.clone(),
+                dirty: (dirty.1, dirty.0),
             },
             Step::Whole { removed, inserted, map } => Step::Whole {
                 removed: inserted.clone(),
@@ -320,17 +341,12 @@ pub struct Editor {
     /// The mark changed last while typing, and the last opening single one (`typing.rs`).
     changed: Option<typing::Changed>,
     opened: Option<Anchor>,
+    /// Where the video is that is watched while the next letters are typed (`times.rs`).
+    watching: Option<VideoTime>,
     /// Run `Document::debug_check` after every transaction (debug builds by default).
     pub check_invariants: bool,
 }
 
-fn prev_grapheme(s: &str, off: usize) -> usize {
-    GraphemeCursor::new(off, s.len(), true).prev_boundary(s, 0).ok().flatten().unwrap_or(0)
-}
-
-fn next_grapheme(s: &str, off: usize) -> usize {
-    GraphemeCursor::new(off, s.len(), true).next_boundary(s, 0).ok().flatten().unwrap_or(s.len())
-}
 
 fn prev_word(s: &str, off: usize) -> usize {
     for (i, seg) in s[..off].split_word_bound_indices().rev() {
@@ -378,6 +394,7 @@ impl Editor {
             next_group: 1,
             changed: None,
             opened: None,
+            watching: None,
             check_invariants: cfg!(debug_assertions),
         };
         ed.sel = Selection::caret(ed.snap(ed.sel.head));
@@ -525,12 +542,14 @@ impl Editor {
     fn run(&mut self, intent: EditIntent, now: Instant, f: impl FnOnce(&mut Self, &mut Vec<Step>)) {
         let before = self.sel;
         let mut steps = Vec::new();
+        let begun = self.begun_at(intent);
         f(self, &mut steps);
         let tended = self.tend_notes(&mut steps);
         self.tend_premises(&mut steps);
         if steps.iter().any(|s| matches!(s, Step::Blocks { .. })) {
             self.normalize_after(&mut steps);
         }
+        self.tend_times(&mut steps, begun);
         self.sel = Selection { anchor: self.snap(self.sel.anchor), head: self.snap(self.sel.head) };
         if !steps.is_empty() {
             // What takes a note with it is an undo step of its own.
@@ -574,6 +593,8 @@ impl Editor {
                 next: self.doc.blocks.get(index + removed.len()).map(|b| b.id),
                 prev: index.checked_sub(1).and_then(|i| self.doc.blocks.get(i)).map(|b| b.id),
             },
+            // Every place in the text is where it was.
+            Step::Times { block, .. } => MapEntry::Text { block: *block, at: 0, removed: 0, inserted: 0 },
             Step::Whole { removed, inserted, map } => MapEntry::Blocks {
                 removed: removed.blocks.iter().map(|b| b.id).collect(),
                 map: map.clone(),
@@ -664,11 +685,21 @@ impl Editor {
         let (si, ei) = (self.ix(s.block), self.ix(e.block));
         if si == ei {
             self.text_step(steps, s.block, s.offset..e.offset, Inline::default());
+            // Times go with the words, also when others come at once. But letters that are being put together are replaced
+            // again and again, and have the time of the first.
+            let same_words = self.composing.is_some() && self.history.undo.last().is_some_and(|t| t.group == self.composing);
+            if !same_words && !self.doc.blocks[si].has_words() {
+                self.times_step(steps, s.block, Vec::new());
+            }
             self.sel = Selection::caret(s);
             return;
         }
         let first = self.doc.blocks[si].clone();
         let last = self.doc.blocks[ei].clone();
+        // Of each its times, if words of it are left.
+        let left = |b: &Block, r: Range<usize>| {
+            if crate::times::has_words(&b.inline.text[r]) { b.times.clone() } else { Vec::new() }
+        };
         // An atomic block where the selection starts is covered; one where it ends is not (its
         // only offset, 0, is before it).
         let keep_first = !first.kind.is_atomic();
@@ -678,6 +709,7 @@ impl Editor {
             if keep_first {
                 let mut head = self.touched(&first);
                 head.inline = first.inline.slice(0..s.offset);
+                head.times = left(&first, 0..s.offset);
                 segs.push(Seg { from: first.id, lo: 0, hi: s.offset, to: first.id, at: 0 });
                 keep.push(head);
             }
@@ -690,6 +722,7 @@ impl Editor {
             // A note never joins the text, nor another note.
             let (mut head, mut rest) = (self.touched(&first), self.touched(&last));
             head.inline = first.inline.slice(0..s.offset);
+            head.times = left(&first, 0..s.offset);
             rest.inline = tail;
             let segs = vec![
                 Seg { from: first.id, lo: 0, hi: s.offset, to: first.id, at: 0 },
@@ -738,6 +771,8 @@ impl Editor {
         if matches!(merged.kind, BlockKind::Title | BlockKind::Heading(_)) {
             merged.inline.text = merged.inline.text.replace('\n', " ");
         }
+        let first_left = if keep_first { left(&first, 0..s.offset) } else { Vec::new() };
+        merged.times = crate::times::joined(&first_left, &left(&last, e.offset..last.inline.len()));
         self.replace_blocks(steps, si, ei - si + 1, vec![merged], segs);
         self.sel = Selection::caret(caret);
     }
@@ -903,7 +938,8 @@ impl Editor {
             tail_path[d] = Container::Item(ni.clone());
             new_item = Some((d, item.id, ni));
         }
-        let tail = self.doc.new_block(tail_kind, tail_path, b.inline.slice(cut_b..len));
+        let mut tail = self.doc.new_block(tail_kind, tail_path, b.inline.slice(cut_b..len));
+        head.split_times(&mut tail);
         let tail_id = tail.id;
         let segs = vec![
             Seg { from: b.id, lo: 0, hi: cut_a, to: b.id, at: 0 },
@@ -935,7 +971,7 @@ impl Editor {
                 return ed.remove_atomic(steps, ix, false);
             }
             if p.offset > 0 {
-                let prev = prev_grapheme(&b.inline.text, p.offset);
+                let prev = prev_stop(&b.inline.text, p.offset);
                 ed.text_step(steps, p.block, prev..p.offset, Inline::default());
                 ed.sel = Selection::caret(Position { block: p.block, offset: prev });
                 return;
@@ -983,7 +1019,7 @@ impl Editor {
                 return ed.remove_atomic(steps, ix, true);
             }
             if p.offset < b.inline.len() {
-                let next = next_grapheme(&b.inline.text, p.offset);
+                let next = next_stop(&b.inline.text, p.offset);
                 ed.text_step(steps, p.block, p.offset..next, Inline::default());
                 return;
             }
@@ -1077,6 +1113,7 @@ impl Editor {
         }
         let at = merged.inline.len();
         merged.inline.append(&bb.inline);
+        merged.times = crate::times::joined(&ab.times, &bb.times);
         if matches!(merged.kind, BlockKind::Title | BlockKind::Heading(_)) {
             merged.inline.text = merged.inline.text.replace('\n', " ");
         }
@@ -1275,13 +1312,14 @@ impl Editor {
         });
     }
 
-    /// Tab in a list item: nest it (and its sub-items) under the previous sibling item.
-    /// Returns false when Tab has no meaning here (not the first leaf of an item, or the first
-    /// item of its list); the view then lets the key propagate.
+    /// Tab. In a list item: nest it (and its sub-items) under the previous sibling item. In a
+    /// paragraph: move the line in (`indent.rs`). Returns false when Tab has no meaning here (in a
+    /// heading, or in the first item of a list); the view then lets the key propagate.
     pub fn indent(&mut self, now: Instant) -> bool {
         let ids: Vec<BlockId> = self.selected_ranges().into_iter().map(|(id, _)| id).collect();
         let mut any = false;
         self.run(EditIntent::Other, now, |ed, steps| {
+            any = ed.indent_lines(steps);
             for id in ids {
                 let ix = ed.ix(id);
                 let b = ed.doc.blocks[ix].clone();
@@ -1318,12 +1356,15 @@ impl Editor {
         any
     }
 
-    /// Shift+Tab in a list item: one level out, or out of the list. Returns false outside lists.
+    /// Shift+Tab in a list item: one level out, or out of the list. In a paragraph: the line that
+    /// was moved in goes back. Returns false when there was neither.
     pub fn outdent(&mut self, now: Instant) -> bool {
         let ids: Vec<BlockId> = self.selected_ranges().into_iter().map(|(id, _)| id).collect();
         let mut any = false;
         self.run(EditIntent::Other, now, |ed, steps| {
-            for id in ids {
+            let moved = ed.outdent_lines(steps);
+            any = !moved.is_empty();
+            for id in ids.into_iter().filter(|id| !moved.contains(id)) {
                 let ix = ed.ix(id);
                 if ed.doc.blocks[ix].list_item().is_some() {
                     ed.outdent_at(steps, ix);
@@ -1408,7 +1449,8 @@ impl Editor {
                 let cb = len - t[cut..].trim_start_matches([' ', '\t']).len();
                 head.inline = b.inline.slice(0..ca);
                 let tail_kind = if b.kind == BlockKind::Title { BlockKind::Paragraph } else { b.kind.clone() };
-                let tail = ed.doc.new_block(tail_kind, super::continuation_path(&b.path), b.inline.slice(cb..len));
+                let mut tail = ed.doc.new_block(tail_kind, super::continuation_path(&b.path), b.inline.slice(cb..len));
+                head.split_times(&mut tail);
                 let tid = tail.id;
                 let segs = vec![Seg { from: b.id, lo: 0, hi: ca, to: b.id, at: 0 }, Seg { from: b.id, lo: cb, hi: len, to: tid, at: 0 }];
                 ed.replace_blocks(steps, ix, 1, vec![head, tail], segs);
@@ -1534,17 +1576,19 @@ impl Editor {
     /// it was.
     fn net_empty(&self, tx: &Transaction) -> Option<(BlockId, bool)> {
         let Some(Step::Text { block, dirty, .. }) = tx.steps.first() else { return None };
-        if !tx.steps.iter().all(|s| matches!(s, Step::Text { block: b, .. } if b == block)) {
+        if !tx.steps.iter().all(|s| matches!(s, Step::Text { block: b, .. } | Step::Times { block: b, .. } if b == block)) {
             return None;
         }
         let cur = self.doc.block(*block)?;
-        let mut inl = cur.inline.clone();
+        let (mut inl, mut times) = (cur.inline.clone(), &cur.times);
         for s in tx.steps.iter().rev() {
-            if let Step::Text { at, removed, inserted, .. } = s {
-                inl.replace(*at..*at + inserted.len(), removed);
+            match s {
+                Step::Text { at, removed, inserted, .. } => drop(inl.replace(*at..*at + inserted.len(), removed)),
+                Step::Times { removed, .. } => times = removed,
+                _ => {}
             }
         }
-        (inl == cur.inline).then_some((*block, dirty.0))
+        (inl == cur.inline && *times == cur.times).then_some((*block, dirty.0))
     }
 
     // ---------------------------------------------------------------- undo
@@ -1580,7 +1624,7 @@ impl Editor {
     fn prev_pos(&self, p: Position) -> Position {
         let ix = self.ix(p.block);
         if p.offset > 0 {
-            return Position { block: p.block, offset: prev_grapheme(&self.doc.blocks[ix].inline.text, p.offset) };
+            return Position { block: p.block, offset: prev_stop(&self.doc.blocks[ix].inline.text, p.offset) };
         }
         match ix.checked_sub(1) {
             Some(j) => self.snap(Position { block: self.doc.blocks[j].id, offset: usize::MAX }),
@@ -1592,7 +1636,7 @@ impl Editor {
         let ix = self.ix(p.block);
         let b = &self.doc.blocks[ix];
         if p.offset < b.inline.len() && !b.kind.is_atomic() {
-            return Position { block: p.block, offset: next_grapheme(&b.inline.text, p.offset) };
+            return Position { block: p.block, offset: next_stop(&b.inline.text, p.offset) };
         }
         match self.doc.blocks.get(ix + 1) {
             Some(n) => Position { block: n.id, offset: 0 },
@@ -1784,6 +1828,7 @@ impl Editor {
         let ranges = self.selected_ranges();
         let count = ranges.len();
         let mut blocks = Vec::new();
+        let mut link_first = false;
         for (k, (id, r)) in ranges.into_iter().enumerate() {
             let Some(b) = self.doc.block(id) else { continue };
             // An atomic block where the selection ends is not covered (§ delete_selection).
@@ -1795,9 +1840,17 @@ impl Editor {
                 // A part of a premise is only words.
                 nb.kind = BlockKind::Paragraph;
             }
+            let words = |text: &str| crate::times::has_words(text);
+            let part = words(&b.inline.text[..r.start]) || count == 1 && words(&b.inline.text[r.end..]);
             if !b.kind.is_atomic() {
                 // Reference links would lose their definitions: write them inline.
+                let within = r.start > 0;
                 nb.inline = b.inline.slice(r).with_inline_links();
+                link_first |= within && nb.kind.takes_times() && crate::times::opening(&nb.inline).is_some();
+            }
+            if part || !nb.has_words() {
+                // As are a few words of a paragraph, whenever it was written.
+                nb.times.clear();
             }
             nb.dirty = true;
             nb.src = None;
@@ -1833,7 +1886,9 @@ impl Editor {
             false,
         );
         doc.normalize(0..n);
-        markdown::serialize(&doc)
+        let md = markdown::serialize(&doc);
+        // A link in a sentence is one of its words. At the beginning it would be taken for a time beside them.
+        if link_first && md.starts_with('[') { format!("&#32;{md}") } else { md }
     }
 
     /// Deletes the selection as one undo step (Cut, after the caller copied it).
@@ -1997,11 +2052,9 @@ mod tests {
         ed.split_block(t0());
         ed.insert_text("after", t0());
         assert_eq!(ed.to_markdown(), "- one\n- two\n- three\n\nafter\n");
-        // Tab outside a list does nothing (the view lets the key propagate).
-        let last = ed.doc.blocks.len() - 1;
-        caret_at(&mut ed, last, 0);
+        // Tab in the first item of a list does nothing (the view lets the key propagate).
+        caret_at(&mut ed, 0, 0);
         assert!(!ed.indent(t0()));
-        assert!(!ed.outdent(t0()));
     }
 
     #[test]

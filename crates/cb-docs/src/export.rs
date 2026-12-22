@@ -136,7 +136,9 @@ fn is_first_line(body: &str, title: &str) -> bool {
         first.replace_range(at..=at + end, "");
     }
     let plain: String = first.trim_start_matches(['#', ' ']).chars().filter(|c| !matches!(c, '*' | '_' | '`' | '\\')).collect();
-    cb_types::title_from_line(&plain).is_some_and(|t| t == title)
+    // The time in a video that a line begins with is none of its words, nor is the mark of a line break at its end.
+    let words = cb_text::md::strip_markup(first.strip_suffix('\\').unwrap_or(&first));
+    [plain, words].iter().any(|line| cb_types::title_from_line(line).is_some_and(|t| t == title))
 }
 
 /// A DOCX document of `md` with citations and the bibliography rendered in `style`. The bytes re-open with docx-rs.
@@ -316,7 +318,8 @@ fn bibliography_html(cited: &[&BibItem], style: Rendered) -> String {
 }
 
 /// GitHub-flavoured Markdown with footnotes, rendered safely (raw HTML omitted, dangerous URLs dropped), with links to
-/// book entries unwrapped. Front matter is left out by the strict rule of [`front_matter`] (comrak's own detection
+/// book entries unwrapped, and those to a place in a video that is a file on this PC: they work nowhere else, and tell
+/// the names of folders. Front matter is left out by the strict rule of [`front_matter`] (comrak's own detection
 /// would take an opening `---` rule and the section after it for front matter).
 fn markdown_to_html(md: &str) -> String {
     let md = front_matter::body(md);
@@ -328,11 +331,12 @@ fn markdown_to_html(md: &str) -> String {
     options.extension.footnotes = true;
     let arena = comrak::Arena::new();
     let root = comrak::parse_document(&arena, md, &options);
-    let app_links: Vec<_> = root
-        .descendants()
-        .filter(|n| matches!(&n.data().value, NodeValue::Link(link) if is_app_link(&link.url)))
-        .collect();
-    for link in app_links {
+    let here_only = |link: &comrak::nodes::NodeLink| {
+        is_app_link(&link.url) || (!rich::is_web_url(&link.url) && cb_text::md::is_video_time(&link.title, &link.url))
+    };
+    let links: Vec<_> =
+        root.descendants().filter(|n| matches!(&n.data().value, NodeValue::Link(link) if here_only(link))).collect();
+    for link in links {
         let children: Vec<_> = link.children().collect();
         for child in children {
             link.insert_before(child);

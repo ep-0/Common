@@ -241,18 +241,7 @@ impl AutoPauseMachine {
 
 /// Formats seconds as `m:ss` (under an hour) or `h:mm:ss`.
 pub fn format_timestamp(secs: f64) -> String {
-    if !secs.is_finite() || secs <= 0.0 {
-        return "0:00".to_owned();
-    }
-    let total = secs.floor() as u64;
-    let hours = total / 3600;
-    let mins = (total % 3600) / 60;
-    let s = total % 60;
-    if hours > 0 {
-        format!("{hours}:{mins:02}:{s:02}")
-    } else {
-        format!("{mins}:{s:02}")
-    }
+    cb_richtext::times::clock(if secs.is_finite() { secs.max(0.0) as u64 } else { 0 })
 }
 
 /// Formats a timestamp tag for inserting into lecture notes: `[14:22] `.

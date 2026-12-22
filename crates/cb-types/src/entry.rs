@@ -80,6 +80,19 @@ pub enum EntryOrigin {
     Lesson {
         place: crate::LessonPlace,
     },
+    /// Written while a video was watched.
+    Video {
+        at: VideoPlace,
+    },
+}
+
+/// A place in a video, as a link in an essay names it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VideoPlace {
+    /// What the video is called.
+    pub name: String,
+    /// `https://youtu.be/...?t=862`, or `file:///...#t=862` for a file.
+    pub address: String,
 }
 
 /// The essay paragraph that was open when a capture was made.
@@ -783,6 +796,9 @@ pub struct DraftCapture {
     /// The chapter or idea it is about.
     #[serde(default)]
     pub lesson: Option<crate::LessonPlace>,
+    /// Where the video was that was watched when it was begun.
+    #[serde(default)]
+    pub video: Option<VideoPlace>,
     pub updated_at: Timestamp,
 }
 
@@ -1192,6 +1208,11 @@ mod tests {
         round_trip(&EntryOrigin::Import {
             format: "kindle".into(),
         });
+        let at = VideoPlace { name: "On boredom".into(), address: "https://youtu.be/aqz-KE-bpKQ?t=862".into() };
+        assert_eq!(
+            round_trip(&EntryOrigin::Video { at }),
+            serde_json::json!({"type": "video", "at": {"name": "On boredom", "address": "https://youtu.be/aqz-KE-bpKQ?t=862"}})
+        );
     }
 
     #[test]

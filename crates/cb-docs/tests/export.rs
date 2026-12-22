@@ -57,6 +57,26 @@ fn premises_are_numbered_wherever_the_essay_goes() {
 }
 
 #[test]
+fn a_time_in_a_video_leads_only_where_others_can_follow() {
+    let md = "[14:22](https://youtu.be/aqz-KE-bpKQ?t=862 \"At 14:22 in Big Buck Bunny\") Why *so*?\n\n\
+              [0:07](file:///C:/Users/me/Secret%20course/Plato.mp4#t=7 \"At 0:07 in Plato\") And now?\n\n\
+              \u{2003}\u{2003}\u{2003}A line that is indented.\n";
+    let page = html(md, &bib(), CiteStyle::Chicago);
+    assert!(page.contains("<a href=\"https://youtu.be/aqz-KE-bpKQ?t=862\""), "{page}");
+    assert!(page.contains(">14:22</a> Why <em>so</em>?"), "{page}");
+    assert!(page.contains("<p>0:07 And now?</p>"), "{page}");
+    assert!(page.contains("<p>\u{2003}\u{2003}\u{2003}A line"), "{page}");
+    let file = docx(md, &bib(), CiteStyle::Chicago).expect("a file");
+    let doc = format!("{:?}", docx_rs::read_docx(&file).expect("opens"));
+    assert!(doc.contains("youtu.be/aqz-KE-bpKQ"), "the online one can be clicked");
+    assert!(doc.contains("14:22") && doc.contains("0:07"));
+    assert!(doc.contains("\u{2003}\u{2003}\u{2003}A line") || doc.contains("\\u{2003}\\u{2003}\\u{2003}A line"));
+    for out in [page, doc] {
+        assert!(!out.contains("Secret") && !out.contains("file:"), "a folder on this PC is nobody's business");
+    }
+}
+
+#[test]
 fn markdown_export_renders_citations_and_appends_the_bibliography() {
     let out = markdown_with_bib(ESSAY, &bib(), CiteStyle::Chicago);
     assert!(
@@ -318,6 +338,16 @@ fn the_title_goes_above_a_text_without_one() {
     assert_eq!(with_title("## A section\n", "On time"), "# On time\n\n## A section\n");
     assert_eq!(with_title("# Time\n\nSome words.", "On time"), "# Time\n\nSome words.", "it has one");
     assert_eq!(with_title("Some words.", "Untitled"), "Some words.", "nobody named it");
+    // The first line can have the times in a video before it.
+    let online = "[14:22](https://youtu.be/aqz-KE-bpKQ?t=862 \"At 14:22 in Big Buck Bunny\")";
+    let here = "[0:07](file:///C:/Plato%20%5B1%5D.mp4#t=7 \"At 0:07 in Plato \\[1\\]\")";
+    for times in [online.to_owned(), here.to_owned(), format!("{online} {here}")] {
+        let md = format!("{times} Why does he say *so*?\n\nMore.\n");
+        assert_eq!(with_title(&md, "Why does he say so?"), md);
+        let two_lines = format!("{times} Why does he say *so*?\\\nAnd more.\n");
+        assert_eq!(with_title(&two_lines, "Why does he say so?"), two_lines);
+        assert!(with_title(&md, "On saying so").starts_with("# On saying so\n\n["));
+    }
 }
 
 /// Underlined text, and emphasis inside a word, which the editor writes as tags.

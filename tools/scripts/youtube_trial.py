@@ -5,6 +5,7 @@ It needs the internet, Windows' web view and a built prototype (all_tests.py bui
   python tools/scripts/youtube_trial.py --video <id>        with this video
   python tools/scripts/youtube_trial.py --do "wait 6000; say here; quit" --at 5,8     these steps, pictures after 5 and 8 s
   python tools/scripts/youtube_trial.py --click 1130,250@8     a click there in the player after 8 s (pixels of the picture)
+  python tools/scripts/youtube_trial.py --bar times --do "..."  beside an essay with times to click on
   python tools/scripts/youtube_trial.py --minimise 10,13     minimised after 10 s and shown again after 13 s
 
 Focus mode (F11) does not belong in the steps: it takes the window to the screen, in front of what the person does.
@@ -101,6 +102,7 @@ def main():
     a.add_argument("--at", default="7,12,15,19.5,22.7,25.7,28.5", help="pictures after so many seconds")
     a.add_argument("--click", default="", help="x,y@seconds x,y@seconds")
     a.add_argument("--minimise", default="", help="seconds,seconds")
+    a.add_argument("--bar", default="long", help="times: an essay with times in the video beside it")
     a.add_argument("--name", default="trial")
     a.add_argument("--loud", action="store_true")
     a = a.parse_args()
@@ -111,7 +113,7 @@ def main():
     os.makedirs(out, exist_ok=True)
     # Out of sight Windows would not have the web view draw.
     quiet = "--disable-features=CalculateNativeWinOcclusion" + ("" if a.loud else " --mute-audio")
-    env = {**os.environ, "CB_APART": "1", "CB_BAR": "long", "CB_OPEN": "youtube", "CB_YOUTUBE": a.video, "CB_DO": a.do,
+    env = {**os.environ, "CB_APART": "1", "CB_BAR": a.bar, "CB_OPEN": "youtube", "CB_YOUTUBE": a.video, "CB_DO": a.do,
            "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS": quiet}
     run = subprocess.Popen([exe], env=env, cwd=ROOT)
     try:

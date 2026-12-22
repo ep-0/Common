@@ -567,6 +567,8 @@ pub struct VideoSettings {
     pub skip_secs: u32,
     /// Playback speed used when a video is opened.
     pub default_speed: f32,
+    /// What is written while a video is watched gets a link to that place in it.
+    pub time_links: bool,
 }
 
 impl Default for VideoSettings {
@@ -580,6 +582,7 @@ impl Default for VideoSettings {
             pause_on_capture: true,
             skip_secs: 5,
             default_speed: 1.0,
+            time_links: true,
         }
     }
 }
@@ -1125,11 +1128,15 @@ mod tests {
         assert!(defaults.pause_on_capture);
         assert_eq!(defaults.skip_secs, 5);
         assert!((defaults.default_speed - 1.0).abs() < f32::EPSILON);
+        assert!(defaults.time_links);
         round_trip(&defaults);
 
         // Older settings files without a `video` block pick up the lecture defaults.
         let loaded: Settings = serde_json::from_str("{}").expect("parse empty settings");
         assert_eq!(loaded.video, VideoSettings::default());
+        // Those from before there were links to a time keep what they say.
+        let loaded: Settings = serde_json::from_str(r#"{"video": {"pause_on_typing": false}}"#).expect("parse older settings");
+        assert_eq!(loaded.video, VideoSettings { pause_on_typing: false, ..VideoSettings::default() });
 
         let custom = VideoSettings {
             pause_on_typing: true,
@@ -1140,6 +1147,7 @@ mod tests {
             pause_on_capture: false,
             skip_secs: 10,
             default_speed: 1.5,
+            time_links: false,
         };
         round_trip(&custom);
     }

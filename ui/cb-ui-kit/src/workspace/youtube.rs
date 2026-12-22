@@ -228,9 +228,10 @@ impl Workspace {
     /// Opens a YouTube video beside an open essay (or as a tab if nothing is open). One that is open already is shown.
     pub fn open_youtube(&mut self, link: YouTubeLink, window: &mut Window, cx: &mut Context<Self>) {
         let YouTubeLink { video, from_secs: secs } = link;
-        self.open_to_read(Screen::YouTube { video: video.clone(), title: SharedString::default() }, window, cx);
+        let screen = Screen::YouTube { video, title: SharedString::default() };
+        self.open_to_read(screen.clone(), window, cx);
         if secs > 0 {
-            cx.emit(WorkspaceEvent::YouTubeAt { video, secs });
+            cx.emit(WorkspaceEvent::VideoAt { screen, secs, play: false });
         }
     }
 }

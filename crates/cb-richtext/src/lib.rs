@@ -12,6 +12,7 @@ pub mod inline;
 pub mod markdown;
 pub mod notes;
 pub mod premises;
+pub mod times;
 
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
@@ -19,6 +20,7 @@ use std::sync::Arc;
 
 pub use edit::{Affinity, EditIntent, Editor, FindOptions, Position, Selection, Step, Transaction};
 pub use inline::{Inline, Link, LinkKind, Marks, RefForm, Run, Style};
+pub use times::{Video, VideoTime};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct BlockId(pub u64);
@@ -178,6 +180,8 @@ pub struct Block {
     pub kind: BlockKind,
     pub path: Vec<Container>,
     pub inline: Inline,
+    /// The moments of a video it was written at (`times.rs`): only beside a paragraph or a premise that has words.
+    pub times: Vec<VideoTime>,
     pub src: Option<SourceSpan>,
     pub dirty: bool,
     /// Globally unique per content state; the layout cache keys on (id, rev).
@@ -220,7 +224,10 @@ impl Block {
                 })
                 .collect()
         }
-        self.kind == other.kind && norm(&self.path) == norm(&other.path) && markdown::flat(&self.inline) == markdown::flat(&other.inline)
+        self.kind == other.kind
+            && self.times == other.times
+            && norm(&self.path) == norm(&other.path)
+            && markdown::flat(&self.inline) == markdown::flat(&other.inline)
     }
 }
 
@@ -338,10 +345,12 @@ impl Document {
         }
     }
 
-    /// A new dirty block (no source). Unassigned containers get fresh ids.
-    pub fn new_block(&mut self, kind: BlockKind, mut path: Vec<Container>, inline: Inline) -> Block {
+    /// A new dirty block (no source). Unassigned containers get fresh ids. The links to a video that `inline` begins with
+    /// become the times of the block, as when a file is read.
+    pub fn new_block(&mut self, kind: BlockKind, mut path: Vec<Container>, mut inline: Inline) -> Block {
         self.assign_ids(&mut path);
-        Block { id: self.fresh_id(), kind, path, inline, src: None, dirty: true, rev: self.fresh_rev() }
+        let times = if kind.takes_times() { times::lift(&mut inline) } else { Vec::new() };
+        Block { id: self.fresh_id(), kind, path, inline, times, src: None, dirty: true, rev: self.fresh_rev() }
     }
 
     /// Looks through the blocks one after another.
@@ -601,6 +610,8 @@ impl Document {
                 }
                 _ => {}
             }
+            assert!(b.times.is_empty() || b.kind.takes_times() && b.has_words(), "times stand beside words");
+            assert!(!b.kind.takes_times() || times::opening(&b.inline).is_none(), "a paragraph begins with its words");
             if b.kind == BlockKind::Title {
                 assert!(
                     i == self.title_slot() && b.path.is_empty() && self.heading_map == HeadingMap::TitleFirst,

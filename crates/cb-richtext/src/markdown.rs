@@ -1069,7 +1069,7 @@ pub fn parse_with(src: &str, map: Option<HeadingMap>) -> Document {
                 Some(level) => heading_kind(level, map),
                 None => leaf.kind,
             };
-            let inline = if kind == BlockKind::Raw {
+            let mut inline = if kind == BlockKind::Raw {
                 let raw = &text[range.clone()];
                 let body = match leaf.prefix_len {
                     Some(p) => {
@@ -1084,11 +1084,13 @@ pub fn parse_with(src: &str, map: Option<HeadingMap>) -> Document {
             } else {
                 leaf.inline
             };
+            let times = if kind.takes_times() { crate::times::lift(&mut inline) } else { Vec::new() };
             let b = Block {
                 id: super::BlockId(next_id),
                 kind,
                 path: leaf.path,
                 inline,
+                times,
                 src: Some(SourceSpan { range, ord: ord as u32 }),
                 dirty: false,
                 rev: next_rev,
@@ -1125,10 +1127,10 @@ fn only_references(leaves: &mut [Leaf]) {
 }
 
 /// A fragment for inserts and Paste Markdown: blocks with fragment-local container ids (the
-/// editor renames them on insert).
+/// editor renames them on insert). The times of a paragraph stand before its words, as links.
 pub fn parse_fragment(md: &str) -> Vec<(BlockKind, Vec<Container>, Inline)> {
     let d = parse_with(md, Some(HeadingMap::Plain));
-    d.blocks.into_iter().map(|b| (b.kind, b.path, b.inline)).collect()
+    d.blocks.into_iter().map(|b| (b.kind, b.path, crate::times::with_links(&b.times, b.inline))).collect()
 }
 
 /// Parses `md` (one written paragraph) followed by the document's definitions, so reference
@@ -1456,6 +1458,7 @@ impl Writer<'_> {
             }
         }
         let defs = self.defs_for(b).to_owned();
+        let times = if b.times.is_empty() { String::new() } else { inline_markdown(&crate::times::links(&b.times), "", "") + " " };
         let out = &mut self.out;
         match &b.kind {
             BlockKind::Note(label) => {
@@ -1471,6 +1474,7 @@ impl Writer<'_> {
                 out.push_str(&crate::premises::reference(label));
                 if !md.is_empty() {
                     out.push(' ');
+                    out.push_str(&times);
                     out.push_str(&md);
                 }
             }
@@ -1533,7 +1537,7 @@ impl Writer<'_> {
             }
             BlockKind::Paragraph => {
                 let mut md = inline_markdown(&b.inline, &cont, &defs);
-                if b.path.is_empty() && crate::premises::first_label(&md).is_some() {
+                if b.path.is_empty() && times.is_empty() && crate::premises::first_label(&md).is_some() {
                     // It begins with a reference and is no premise itself.
                     md.insert(0, '\\');
                 }
@@ -1547,6 +1551,9 @@ impl Writer<'_> {
                     out.push_str(&first);
                     if let Some(c) = task {
                         out.push_str(if c { "[x] " } else { "[ ] " });
+                    }
+                    if !md.is_empty() {
+                        out.push_str(&times);
                     }
                     out.push_str(&md);
                 }
@@ -2061,6 +2068,7 @@ pub struct Skel {
     pub kind: BlockKind,
     pub path: Vec<(char, u32, Option<(ListKind, bool, Option<bool>, bool)>)>,
     pub inline: Inline,
+    pub times: Vec<crate::VideoTime>,
 }
 
 pub fn skeleton<'a>(blocks: impl IntoIterator<Item = &'a Block>) -> Vec<Skel> {
@@ -2084,7 +2092,7 @@ pub fn skeleton<'a>(blocks: impl IntoIterator<Item = &'a Block>) -> Vec<Skel> {
                 BlockKind::Code { .. } | BlockKind::Raw => b.inline.clone(),
                 _ => flat(&b.inline),
             };
-            Skel { kind: b.kind.clone(), path, inline }
+            Skel { kind: b.kind.clone(), path, inline, times: b.times.clone() }
         })
         .collect()
 }

@@ -14,7 +14,11 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use cb_text::passage::{Selected, passage};
-use cb_types::{Capture, CaptureContext, DraftCapture, EntryId, EntryKind, EntryOrigin, LessonPlace, NoteSource, Passage, Provenance, Timestamp};
+use cb_richtext::VideoTime;
+use cb_types::{
+    Capture, CaptureContext, DraftCapture, EntryId, EntryKind, EntryOrigin, LessonPlace, NoteSource, Passage, Provenance, Timestamp,
+    VideoPlace,
+};
 use cb_ui_kit::shell;
 use cb_ui_kit::theme::{c, colors, px};
 use gpui_kit::assets::IconName;
@@ -108,6 +112,7 @@ fn with_other(waiting: Option<&DraftCapture>, mut draft: DraftCapture) -> DraftC
         draft.source = draft.source.or_else(|| other.source.clone());
         draft.passage = draft.passage.or_else(|| other.passage.clone());
         draft.lesson = draft.lesson.or_else(|| other.lesson.clone());
+        draft.video = draft.video.or_else(|| other.video.clone());
         draft.pending_id = Some(EntryId::new());
     }
     draft
@@ -128,6 +133,8 @@ struct About {
     lesson: Option<LessonPlace>,
     /// Stands in the box as long as nothing is written.
     question: Option<String>,
+    /// Begun from the page of a video: where that is, if it says. Else the video that is watched is asked.
+    video: Option<Option<VideoTime>>,
 }
 
 impl Global for About {}
@@ -135,6 +142,11 @@ impl Global for About {}
 /// Opens an empty box for a note about a reading. What waits in the box to be kept goes on waiting.
 pub(crate) fn open_about(source: NoteSource, window: &mut Window, cx: &mut App) {
     open_with(About { source: Some(source), ..About::default() }, window, cx);
+}
+
+/// The same for a note about what a video says at `time`. Another one may be playing beside it.
+pub(crate) fn open_about_video(source: NoteSource, time: Option<VideoTime>, window: &mut Window, cx: &mut App) {
+    open_with(About { source: Some(source), video: Some(time), ..About::default() }, window, cx);
 }
 
 /// The same for a note about a chapter or an idea of the lessons for a book.
@@ -145,7 +157,7 @@ pub(crate) fn open_about_lesson(
     window: &mut Window,
     cx: &mut App,
 ) {
-    open_with(About { source: Some(source), lesson: Some(lesson), question }, window, cx);
+    open_with(About { source: Some(source), lesson: Some(lesson), question, video: None }, window, cx);
 }
 
 fn open_with(about: About, window: &mut Window, cx: &mut App) {
@@ -186,6 +198,8 @@ pub struct CaptureOverlay {
     pub source: Option<NoteSource>,
     /// The chapter or the idea of the lessons it is about.
     pub lesson: Option<LessonPlace>,
+    /// Where the video was that was watched when the note was begun.
+    pub video: Option<VideoTime>,
     /// The lesson's question, which stands in the box as long as nothing is written.
     question: Option<SharedString>,
     /// What came in from another program. The note is a passage for as long as its words are still there.
@@ -211,7 +225,7 @@ impl CaptureOverlay {
     }
 
     fn at(home: Home, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let About { source, lesson, question } = std::mem::take(cx.default_global::<About>());
+        let About { source, lesson, question, video } = std::mem::take(cx.default_global::<About>());
         let says = if question.is_some() { "" } else { WORDS };
         let input = cx.new(|cx| TextareaState::new(window, cx).auto_grow(ROWS, ROWS).placeholder(says));
         let sub = cx.subscribe_in(&input, window, |this, _, ev: &InputEvent, window, cx| match ev {
@@ -241,6 +255,7 @@ impl CaptureOverlay {
             context,
             source,
             lesson,
+            video: None,
             question: question.map(SharedString::from),
             passage: None,
             offered: None,
@@ -295,8 +310,17 @@ impl CaptureOverlay {
             this.context = d.context;
             this.source = d.source;
             this.lesson = d.lesson;
+            this.video = d.video.and_then(|v| VideoTime::read(&v.name, &v.address));
             this.passage = d.passage;
             this.id = d.pending_id.unwrap_or(this.id);
+        } else if let Some(time) = video {
+            this.video = time;
+        } else if matches!(this.home, Home::Workspace) && this.lesson.is_none() {
+            // The workspace cannot be asked while it opens the box.
+            cx.defer_in(window, |this, _, cx| {
+                this.video = crate::video::watched_now(cx);
+                cx.notify();
+            });
         }
         this._subs.push(cx.on_release(|s, cx| s.keep_text(cx)));
         this
@@ -351,6 +375,7 @@ impl CaptureOverlay {
             source: self.source.clone(),
             passage: self.passage.clone(),
             lesson: self.lesson.clone(),
+            video: self.video.as_ref().map(place_of),
             updated_at: Timestamp::now(),
         }
     }
@@ -458,9 +483,10 @@ impl CaptureOverlay {
         let source = about.or(titled).or_else(|| brought.filter(|_| self.source.is_some()).and_then(of_passage));
         let capture = Capture {
             id: self.id,
-            origin: match self.lesson.clone() {
-                Some(place) => EntryOrigin::Lesson { place },
-                None => EntryOrigin::QuickCapture,
+            origin: match (self.lesson.clone(), &self.video) {
+                (Some(place), _) => EntryOrigin::Lesson { place },
+                (None, Some(video)) => EntryOrigin::Video { at: place_of(video) },
+                (None, None) => EntryOrigin::QuickCapture,
             },
             kind_hint: kind_hint.or(brought.map(|_| (EntryKind::Excerpt, Provenance::Heuristic))),
             text,
@@ -509,6 +535,10 @@ impl CaptureOverlay {
         .detach();
         cx.notify();
     }
+}
+
+fn place_of(time: &VideoTime) -> VideoPlace {
+    VideoPlace { name: time.name.clone(), address: time.address() }
 }
 
 /// A question in the place of the words an empty box shows. Those would stay on one line, which is too short for it.
@@ -704,6 +734,19 @@ impl Render for CaptureOverlay {
                                 cx.notify();
                             }))
                     }))
+                    .children(self.video.as_ref().filter(|_| self.lesson.is_none()).map(|time| {
+                        Button::new("capture-video")
+                            .icon(IconName::X)
+                            .label(format!("at {}", time.label()))
+                            .accessibility_label(format!("{}. Take this off the note", time.says()))
+                            .tooltip(format!("{}. Click to leave this off the note.", time.says()))
+                            .small()
+                            .ghost()
+                            .on_click(cx.listener(|s, _, _, cx| {
+                                s.video = None;
+                                cx.notify();
+                            }))
+                    }))
                     .children(self.offered.as_ref().map(|p| {
                         Button::new("capture-offered")
                             .icon(IconName::TextQuote)
@@ -763,6 +806,7 @@ mod tests {
             source: None,
             passage: None,
             lesson: None,
+            video: None,
             updated_at: Timestamp::now(),
         };
         let (a, b) = (EntryId::new(), EntryId::new());
@@ -780,5 +824,11 @@ mod tests {
         let about = |text, id| DraftCapture { lesson: Some(place.clone()), ..draft(text, id) };
         assert_eq!(with_other(Some(&about("One", a)), draft("Two", b)).lesson.as_ref(), Some(&place));
         assert_eq!(with_other(Some(&waiting), about("Two", b)).lesson.as_ref(), Some(&place));
+
+        // So does one that was begun while a video was watched.
+        let at = VideoPlace { name: "On boredom".into(), address: "https://youtu.be/aqz-KE-bpKQ?t=862".into() };
+        let watched = |text, id| DraftCapture { video: Some(at.clone()), ..draft(text, id) };
+        assert_eq!(with_other(Some(&watched("One", a)), draft("Two", b)).video.as_ref(), Some(&at));
+        assert_eq!(with_other(Some(&waiting), watched("Two", b)).video.as_ref(), Some(&at));
     }
 }

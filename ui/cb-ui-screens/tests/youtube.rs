@@ -11,7 +11,7 @@ use cb_ui_richtext::RichTextView;
 use cb_ui_screens::video::player::EngineState;
 use cb_ui_screens::{EssayScreen, VideoScreen};
 use common::*;
-use gpui_kit::{ClipboardItem, Entity, WindowVisibility, px, size};
+use gpui_kit::{AppContext as _, ClipboardItem, Entity, WindowVisibility, px, size};
 
 const BUNNY: &str = "aqz-KE-bpKQ";
 const OTHER: &str = "dQw4w9WgXcQ";
@@ -410,6 +410,16 @@ fn offline_mode_asks_before_youtube_is_reached() {
     offline(&mut h, true);
     assert!(!plays(&mut h, &video) && !connected(&mut h));
     assert!(control_names(&mut h).iter().any(|n| n == "Watch it anyway"));
+    // It is turned off while the page is hidden, and a time in the margin is clicked.
+    to_the_video(&mut h, &video);
+    let ws = h.ws.clone();
+    h.with(&ws, |ws, window, cx| ws.open(Screen::Settings, window, cx));
+    offline(&mut h, false);
+    let time = cb_richtext::VideoTime::new(100, cb_richtext::Video::YouTube(BUNNY.into()), "Big Buck Bunny");
+    let any = h.any();
+    h.cx.update_window(any, |_, window, cx| cb_ui_screens::video::watch(&time, window, cx)).unwrap();
+    a_moment(&mut h);
+    assert!(plays(&mut h, &video) && connected(&mut h));
 }
 
 #[test]

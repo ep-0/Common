@@ -4,8 +4,9 @@
 //! The address of a page was captured by the person, not found by the AI. It may lead anywhere, so one that the link
 //! policy does not know is shown in full before it opens.
 
+use cb_richtext::VideoTime;
 use cb_text::quotation;
-use cb_types::{EntryDetail, StatedSource};
+use cb_types::{EntryDetail, EntryOrigin, StatedSource};
 use cb_types::links::{OwnAddress, own_address};
 use cb_ui_kit::theme::{c, colors, px};
 use cb_ui_kit::{ScreenView, shell};
@@ -34,8 +35,31 @@ fn split(text: &str) -> Option<String> {
     Some(if rest.is_empty() { quoted } else { format!("{quoted}\n\n{rest}") })
 }
 
+/// The place in a video at which a note was begun. A click plays the video from there.
+pub(crate) fn watched(d: &EntryDetail) -> Option<AnyElement> {
+    let time = watched_at(d)?;
+    let says = time.says();
+    let link = shell::pressable(div().id("source-video"), Role::Link, says.clone())
+        .text_size(px(12.5))
+        .text_color(c(colors::ACCENT))
+        .hover(|s| s.underline())
+        .child(says)
+        .on_click(move |_, window, cx| crate::video::watch(&time, window, cx));
+    Some(div().flex().child(link).into_any_element())
+}
+
+fn watched_at(d: &EntryDetail) -> Option<VideoTime> {
+    let EntryOrigin::Video { at } = &d.origin else { return None };
+    VideoTime::read(&at.name, &at.address)
+}
+
 /// The line under a note that says where it is from. `None` when there is nothing to say, or the note says it itself.
 pub(crate) fn line(d: &EntryDetail) -> Option<AnyElement> {
+    // A note begun in the video's own page has it for a source, "Big Buck Bunny [14:22]": the link says the same.
+    let of_video = |time: &VideoTime| d.source.author.is_none() && d.source.work == Some(format!("{} [{}]", time.name, time.label()));
+    if watched_at(d).as_ref().is_some_and(of_video) {
+        return None;
+    }
     match from(&d.summary.display_text, &d.source, d.user_source.as_deref())? {
         (title, Some(address)) => page(&title, &address),
         (source, None) => Some(quiet(format!("— {source}")).into_any_element()),

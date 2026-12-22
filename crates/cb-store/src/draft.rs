@@ -130,6 +130,7 @@ mod tests {
             source: None,
             passage: None,
             lesson: None,
+            video: None,
             updated_at: Timestamp::now(),
         }
     }

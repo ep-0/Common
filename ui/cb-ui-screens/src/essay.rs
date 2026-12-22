@@ -29,6 +29,7 @@ use gpui_kit::{
     Subscription, Task, WeakEntity, Window, div,
 };
 
+use self::times::Times;
 use crate::export::GoingOut;
 use crate::insert::InsertPicker;
 use crate::{essay_look, spelling};
@@ -49,6 +50,7 @@ mod saving;
 pub mod second;
 mod stands;
 pub mod stopped;
+mod times;
 mod to_book;
 mod written;
 
@@ -222,6 +224,7 @@ impl EssayScreen {
                 ("What have I written about this?".into(), Box::new(WrittenBefore)),
             ];
             v.is_essay = true;
+            v.watched = Some(Rc::new(|cx: &App| crate::video::watched_now(cx)));
             // Nothing can be typed over a text that is not there yet.
             v.read_only = doc.is_some();
             v
@@ -683,8 +686,8 @@ impl EssayScreen {
         if para.split_whitespace().count() >= 3 {
             return para;
         }
-        let all = self.editor.read(cx).save_markdown();
-        all.chars().take(1200).collect()
+        // Only the words: a link to a video on this PC would tell what the folders are called.
+        cb_text::md::strip_markup(&self.editor.read(cx).save_markdown()).chars().take(1200).collect()
     }
 
     fn wants_suggestions(&self) -> bool {
@@ -1478,10 +1481,7 @@ impl Render for EssayScreen {
         });
         // In focus mode only the text is left, and the title while it is being changed.
         let alone = cb_ui_kit::page_alone(cx);
-        let width = self.editor.update(cx, |v, cx| {
-            v.keep_in_middle = alone && essay_look::keeps_the_middle(cx);
-            v.page_width()
-        });
+        self.editor.update(cx, |v, cx| v.keep_in_middle = alone && essay_look::keeps_the_middle(cx));
         let fits = wide >= SIDE + BESIDE_SIDE;
         self.fit_side(fits, cx);
         let side_shown = self.side_open && !alone;
@@ -1489,6 +1489,9 @@ impl Render for EssayScreen {
         let over = self.side_over;
         let page = if side_shown && !over { wide - SIDE } else { wide };
         let around = crate::around_text(page);
+        // Remarks and times stand in what is free of the page beside the lines.
+        let mut times = Times::of(&self.editor, cx);
+        let (width, free) = times::room(&self.editor, times.as_mut(), page, around, cx);
         let side = side_shown.then(|| {
             let parts = || div().flex().flex_col().gap(px(14.));
             let pane = match self.pane {
@@ -1546,10 +1549,7 @@ impl Render for EssayScreen {
             _ => 40.,
         };
         let top = px(above);
-        // Remarks stand in what is free of the page beside the lines.
-        let sheet = (page - 2. * around).min(width);
-        let free = (page - sheet) / 2. + self.editor.read(cx).room_beside(sheet);
-        let beside = self.margin.update(cx, |m, cx| m.draw(page, free, above, alone, cx));
+        let beside = self.margin.update(cx, |m, cx| m.draw(page, free, above, alone, times, cx));
         let text = div()
             .relative()
             // A click on what is seen of the text beside the panel goes back to it.

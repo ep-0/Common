@@ -571,8 +571,10 @@ fn the_only_tab_has_nothing_to_be_beside_of() {
     b.up(page.center(), 1);
     b.press("ctrl-alt-right");
     b.press("ctrl-alt-left");
-    b.press("f6");
     assert_eq!((b.sides(), b.keyboard()), ("a*|".into(), "a".into()));
+    // The way out of a text, where Tab is a letter like another.
+    b.press("f6");
+    assert_eq!((b.sides(), b.keyboard()), ("a*|".into(), "a+".into()), "on to the next control");
     b.press("ctrl-w");
     assert_eq!(b.sides(), "|");
     b.check("nothing open");

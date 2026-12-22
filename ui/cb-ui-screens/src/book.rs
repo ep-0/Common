@@ -926,6 +926,7 @@ impl BookScreen {
                         div().text_size(px(14.5)).text_color(c(colors::TEXT_STATUS)).child(format!("— {a}"))
                     }))
                     .children(crate::source::line(d))
+                    .children(crate::source::watched(d))
                     .children(self.made_from.as_ref().map(from_lesson::row))
                     .children(waiting(d).map(|text| quiet_status("note-waits", text)))
                     // In the place of the tags, which come with the rewording.

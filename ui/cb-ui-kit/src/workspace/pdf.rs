@@ -33,15 +33,32 @@ impl Workspace {
 
     /// Opens a local video file beside an open essay (or as a tab if nothing is open).
     pub fn open_video(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
-        if !path.is_file() {
-            self.tell(
-                format!("Could not find video file: {}", path.display()),
-                NoticeLevel::Error,
-                cx,
-            );
+        if self.is_video_there(&path, cx) {
+            self.open_to_read(Screen::Video { path }, window, cx);
+        }
+    }
+
+    /// Whether there is such a file. If not, that is said.
+    fn is_video_there(&mut self, path: &Path, cx: &mut Context<Self>) -> bool {
+        let there = path.is_file();
+        if !there {
+            self.tell(format!("Could not find video file: {}", path.display()), NoticeLevel::Error, cx);
+        }
+        there
+    }
+
+    /// Plays a video from a place on. One in sight goes on where it is; any other is opened first, beside an open essay.
+    pub fn watch_from(&mut self, screen: Screen, secs: u32, window: &mut Window, cx: &mut Context<Self>) {
+        let open = self.tabs.iter().find(|t| t.screen.same_tab(&screen)).map(|t| t.id());
+        if let (Screen::Video { path }, None) = (&screen, open)
+            && !self.is_video_there(path, cx)
+        {
             return;
         }
-        self.open_to_read(Screen::Video { path }, window, cx);
+        if !open.is_some_and(|id| self.in_sight(id)) {
+            self.open_to_read(screen.clone(), window, cx);
+        }
+        cx.emit(WorkspaceEvent::VideoAt { screen, secs, play: true });
     }
 
     /// Files dropped on the window from Explorer: each book or video opens beside the essay. Other files are not

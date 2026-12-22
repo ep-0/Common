@@ -283,14 +283,8 @@ impl RichTextView {
             // Markdown trims the paragraph; keep the snippet's own outer spaces.
             let lead = &fragment[..fragment.len() - fragment.trim_start_matches(' ').len()];
             let trail = &fragment[fragment.trim_end_matches(' ').len()..];
-            let now = Instant::now();
-            let mut inline = inline;
-            if !fragment.contains('\n') && !(lead.is_empty() && trail.is_empty()) {
-                let end = inline.len();
-                inline.replace(end..end, &cb_richtext::Inline::plain(trail));
-                inline.replace(0..0, &cb_richtext::Inline::plain(lead));
-            }
-            self.editor.insert_inline_at(at, inline, now);
+            let (lead, trail) = if fragment.contains('\n') { ("", "") } else { (lead, trail) };
+            self.editor.insert_words_at(at, &inline, lead, trail, Instant::now());
         } else {
             self.editor.insert_blocks_at(at, blocks, Instant::now());
         }

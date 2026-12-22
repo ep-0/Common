@@ -13,6 +13,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use cb_richtext::{Video, VideoTime};
 use cb_types::{NoteSource, NoticeLevel};
 use cb_ui_kit::shell;
 use cb_ui_kit::theme::{c, colors, px};
@@ -72,6 +73,7 @@ actions!(
         VideoSlower,
         VideoFaster,
         VideoToggleAutoPause,
+        VideoToggleTimeLinks,
     ]
 );
 
@@ -114,6 +116,11 @@ pub(crate) fn palette_commands() -> Vec<PageCommand> {
             about: is_video,
             action: Rc::new(VideoToggleAutoPause),
         },
+        PageCommand {
+            label: "Toggle time links while typing",
+            about: is_video,
+            action: Rc::new(VideoToggleTimeLinks),
+        },
     ]
 }
 
@@ -139,6 +146,38 @@ pub fn active_video(cx: &App) -> Option<Entity<VideoScreen>> {
         .or_else(|| first(&|id| Some(id) == last))
         .or(videos.first())
         .cloned()
+}
+
+/// Where the video is that somebody watches while they write, for what they begin to write now. None without a video that
+/// is seen or heard, and none while "Time links" is off.
+pub fn watched_now(cx: &App) -> Option<VideoTime> {
+    if !settings_view::current(cx).time_links {
+        return None;
+    }
+    let ws = Workspace::global(cx)?.read(cx);
+    let videos = all_videos(cx);
+    let in_sight = |v: &Entity<VideoScreen>| ws.in_sight(v.entity_id());
+    let going = |v: &Entity<VideoScreen>| v.read(cx).is_playing() || v.read(cx).is_auto_paused();
+    // It may be heard while another stands still in front of it.
+    let heard = videos.iter().find(|v| going(v) && in_sight(v)).or_else(|| videos.iter().find(|v| going(v)));
+    let video = heard.cloned().or_else(|| active_video(cx))?;
+    video.read(cx).now_at(in_sight(&video))
+}
+
+/// Goes back to a place in a video and plays it from there. A video that is not open is opened again.
+pub fn watch(time: &VideoTime, window: &mut Window, cx: &mut App) {
+    let (secs, screen) = match &time.video {
+        Video::YouTube(id) => (time.secs, Screen::YouTube { video: id.clone(), title: time.name.clone().into() }),
+        Video::File(path) => (time.secs, Screen::Video { path: path.into() }),
+    };
+    with_workspace(window, cx, move |ws, window, cx| ws.watch_from(screen, secs, window, cx));
+}
+
+/// Whether YouTube's player may lie in front of what Common draws now.
+pub(crate) fn is_youtube_in_sight(cx: &App) -> bool {
+    let Some(ws) = Workspace::global(cx) else { return false };
+    let shows = |v: &Entity<VideoScreen>| v.read(cx).youtube_id().is_some() && ws.read(cx).in_sight(v.entity_id());
+    all_videos(cx).iter().any(shows)
 }
 
 /// Stops every video that plays and notes where it is: the window is closing, which takes a moment. YouTube's player,
@@ -358,9 +397,16 @@ impl VideoScreen {
                         VideoRemote::InsertTimestamp => this.insert_timestamp(window, cx),
                     }
                 }
-                WorkspaceEvent::YouTubeAt { video, secs } => {
-                    if this.youtube_id() == Some(video) {
+                WorkspaceEvent::VideoAt { screen, secs, play } => {
+                    if this.shows(screen) {
                         this.seek_to(f64::from(*secs), cx);
+                        if *play && !this.auto_pause.is_playing() {
+                            this.toggle_play_pause(cx);
+                        }
+                        // One that is hidden by this one would go on being heard.
+                        if *play && this.auto_pause.is_playing() {
+                            this.pause_others(|_| true, cx);
+                        }
                     }
                 }
                 WorkspaceEvent::ShowLocalAi | WorkspaceEvent::ShowBackups | WorkspaceEvent::ShowVideo => {}
@@ -401,6 +447,31 @@ impl VideoScreen {
             _poll: None,
             _subs: subs,
         }
+    }
+
+    /// Whether this is the page for that video.
+    fn shows(&self, screen: &Screen) -> bool {
+        match (&self.player, screen) {
+            (Player::File { path, .. }, Screen::Video { path: other }) => path == other,
+            (Player::YouTube(_), Screen::YouTube { video, .. }) => self.youtube_id() == Some(video),
+            _ => false,
+        }
+    }
+
+    /// The place it is at, for what is written meanwhile. None for a video that nobody watches: it does not play and is
+    /// not in sight, or was never begun.
+    fn now_at(&self, in_sight: bool) -> Option<VideoTime> {
+        let going = self.auto_pause.is_playing() || self.auto_pause.is_auto_paused();
+        let secs = self.snapshot.position_secs;
+        let cannot = self.snapshot.error.is_some() || self.in_place.is_some();
+        if cannot || !(going || in_sight && secs >= 1.0) {
+            return None;
+        }
+        let video = match &self.player {
+            Player::File { path, .. } => Video::File(path.to_str()?.to_owned()),
+            Player::YouTube(_) => Video::YouTube(self.youtube_id()?.to_owned()),
+        };
+        Some(VideoTime::new(secs.max(0.0) as u32, video, &self.title))
     }
 
     /// Where it was when the app was last used.
@@ -634,7 +705,8 @@ impl VideoScreen {
             work: format!("{} [{}]", self.title, ts),
             year: None,
         };
-        crate::capture::open_about(source, window, cx);
+        let time = settings.time_links.then(|| self.now_at(true)).flatten();
+        crate::capture::open_about_video(source, time, window, cx);
         cx.notify();
     }
 
@@ -822,23 +894,31 @@ impl VideoScreen {
         self.youtube_id()?;
         let in_sight = Workspace::global(cx).is_none_or(|ws| ws.read(cx).in_sight(cx.entity_id()));
         match self.in_place {
-            Some(InPlace::Offline) => Some("Offline mode is on"),
+            // What a page that was hidden knows of it may be old.
+            Some(InPlace::Offline) if online::is_offline(cx) && !self.in_spite_of_offline => Some("Offline mode is on"),
             Some(InPlace::TooSmall) => Some("There is too little room for the video"),
-            None if !in_sight => Some("A YouTube video plays only while its page is shown"),
-            None => None,
+            _ if !in_sight => Some("A YouTube video plays only while its page is shown"),
+            _ => None,
         }
     }
 
-    /// YouTube does not want two of its videos to play at once.
+    /// This one begins to play. YouTube does not want two of its videos to play at once. And one that waits for the typing
+    /// but does not go on by itself waits no more: it is not the one that is watched.
     fn only_this_one(&self, cx: &mut Context<Self>) {
-        if self.youtube_id().is_none() {
-            return;
+        if self.youtube_id().is_some() {
+            self.pause_others(|v| v.youtube_id().is_some(), cx);
         }
+        if !settings_view::current(cx).auto_resume {
+            self.pause_others(VideoScreen::is_auto_paused, cx);
+        }
+    }
+
+    fn pause_others(&self, which: fn(&VideoScreen) -> bool, cx: &mut Context<Self>) {
         let me = cx.entity_id();
         cx.defer(move |cx| {
             for video in all_videos(cx).into_iter().filter(|v| v.entity_id() != me) {
                 video.update(cx, |v, cx| {
-                    if v.youtube_id().is_some() && v.auto_pause.intent() != PlaybackIntent::ManuallyPaused {
+                    if which(v) && v.auto_pause.intent() != PlaybackIntent::ManuallyPaused {
                         v.keep_paused(cx);
                     }
                 });
@@ -1080,20 +1160,24 @@ impl Render for VideoScreen {
         };
         let has_beside = self.has_beside(cx);
 
-        // Top quiet bar: lecture title, Take notes beside, Auto-pause indicator/toggle, Video settings.
+        // Top quiet bar: lecture title, Take notes beside, the switches for auto-pause and time links, Video settings.
         let auto_label = if settings.pause_on_typing {
             "Auto-pause: On"
         } else {
             "Auto-pause: Off"
         };
         let auto_pause = Button::new("video-auto-pause-toggle").label(auto_label).xsmall().ghost();
+        let links_label = if settings.time_links { "Time links: On" } else { "Time links: Off" };
+        let time_links = Button::new("video-time-links-toggle").label(links_label).xsmall().ghost();
         let settings_name = "Video settings";
         // A tooltip would come up under YouTube's player, which lies in front of what Common draws.
-        let (auto_pause, settings_button) = if self.youtube_id().is_some() {
-            (auto_pause, shell::bare_icon_button("video-settings-btn", IconName::Settings, 26., colors::TEXT_NAV, settings_name))
+        let (auto_pause, time_links, settings_button) = if self.youtube_id().is_some() {
+            let button = shell::bare_icon_button("video-settings-btn", IconName::Settings, 26., colors::TEXT_NAV, settings_name);
+            (auto_pause, time_links, button)
         } else {
             (
                 auto_pause.tooltip("Pause automatically while typing notes in another pane"),
+                time_links.tooltip("Put the time in the video beside each paragraph you begin"),
                 shell::icon_button("video-settings-btn", IconName::Settings, 26., colors::TEXT_NAV, settings_name),
             )
         };
@@ -1127,6 +1211,7 @@ impl Render for VideoScreen {
             .child(auto_pause.on_click(cx.listener(|_, _, window, cx| {
                 settings_view::toggle_pause_on_typing(window, cx);
             })))
+            .child(time_links.on_click(cx.listener(|_, _, window, cx| settings_view::toggle_time_links(window, cx))))
             .child(settings_button.on_click(cx.listener(|this, _, window, cx| this.open_video_settings(window, cx))));
 
         // Stage: decoded video frame (or clean opening/error placeholder). Clicking toggles Play/Pause.
@@ -1495,6 +1580,7 @@ impl Render for VideoScreen {
             .on_action(cx.listener(|_, _: &VideoToggleAutoPause, window, cx| {
                 settings_view::toggle_pause_on_typing(window, cx);
             }))
+            .on_action(cx.listener(|_, _: &VideoToggleTimeLinks, window, cx| settings_view::toggle_time_links(window, cx)))
             .on_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| {
                 if !e.keystroke.modifiers.modified() && e.keystroke.key == "0" {
                     this.seek_to(0.0, cx);

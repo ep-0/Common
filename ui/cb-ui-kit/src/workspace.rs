@@ -119,8 +119,9 @@ pub enum WorkspaceEvent {
     CaptureOpened,
     /// A workspace-wide video control shortcut (`Alt+Space`, `Alt+Left/Right`, `Ctrl+Alt+T`) was pressed.
     VideoRemote(VideoRemote),
-    /// A link to this YouTube video was opened, and it names a place to begin at.
-    YouTubeAt { video: String, secs: u32 },
+    /// The video on this page is to go to a place: a link named it (then it waits there), or somebody wants to watch it
+    /// from there on.
+    VideoAt { screen: Screen, secs: u32, play: bool },
 }
 
 /// The window narrower than this collapses the sidebar (studio-ui.md §2.1).

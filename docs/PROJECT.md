@@ -45,7 +45,7 @@ updates (§11).
 | Dialogues | six ways of talking (open, Socratic, devil's advocate, steelman, clarify, critical reader of the essay; the code knows nine more that are not offered, but stored dialogues may use them); four steps of how long the model may think; replies shown only when complete; points kept as notes or objections |
 | Lessons | Study a book chapter by chapter from a lesson file: Descartes' *Meditations*, *Gödel, Escher, Bach*, Hegel's *The Phenomenology of Spirit*, Steinbeck's *East of Eden*, and Liu Cixin's *The Three-Body Problem* are included; others can be added from a file or the clipboard |
 | Books beside the essay | Open a PDF or EPUB; quote selected words into the essay with a proper footnote (page, or Stephanus/Bekker number for Plato and Aristotle, or "bk. VII"); mark passages, keep them in Common Book, or discuss them; go from a quotation back to its page; read scanned pages with Windows' own text recognition |
-| Videos beside the essay | Open a local video file (`Ctrl+Alt+V`, command palette, or drag-and-drop) or a YouTube video by its link (`Ctrl+Alt+Y`, command palette) beside an essay or notes; automatically pause playback when typing in the other pane or Quick Capture and resume with a short rewind after typing pauses (all customizable in Settings → Video); insert `[m:ss]` timestamps into the open essay (`Ctrl+Alt+T`) with clickable timeline bookmarks, keep timestamped notes in Common Book, and control playback from any pane (`Alt+Space`, `Alt+Left`/`Alt+Right`) |
+| Videos beside the essay | Open a local video file (`Ctrl+Alt+V`, command palette, or drag-and-drop) or a YouTube video by its link (`Ctrl+Alt+Y`, command palette) beside an essay or notes; automatically pause playback when typing in the other pane or Quick Capture and resume with a short rewind after typing pauses (all customizable in Settings → Video); each paragraph begun meanwhile gets the time in the video in the right margin, and a click on it plays the video from there (§7.7); insert `[m:ss]` timestamps into the open essay (`Ctrl+Alt+T`) with clickable timeline bookmarks, keep timestamped notes in Common Book, and control playback from any pane (`Alt+Space`, `Alt+Left`/`Alt+Right`) |
 | The whole | Two pages side by side; dark and light look, four text sizes; daily backups and restore; reopens where one left off; one copy at a time |
 
 ### What it does not do, by decision
@@ -186,7 +186,8 @@ limits; never call it from the window's thread. Events come back through one sub
 The title is kept as typed (`documents.title`); the file name is made from it without what Windows forbids
 (`cb-types/src/title.rs`), and a file renamed in Explorer takes its new name as title. The database only knows about the files
 (table `documents`): versions, remarks, passages put aside, where one stopped. Deleted essays go to `<folder>\.trash`. In a file,
-a gap is `[?words]`, a premise `(@label) words`, a citation `[@key]`, a footnote standard Markdown.
+a gap is `[?words]`, a premise `(@label) words`, a citation `[@key]`, a footnote standard Markdown, a time in a video a link before the
+paragraph's words (§7.7), and an indented line begins with three em spaces (U+2003), as Markdown drops ordinary ones.
 
 **Notes are rows** in `entries`:
 
@@ -307,6 +308,23 @@ ask for, are still missing (§11, "Ready to sell").
 YouTube is reached as soon as such a tab is in sight, before anybody presses play, also when Common starts with one. In Offline mode,
 and until it is known whether that is on, it is not.
 
+### 7.7 Times in a video beside the text
+
+A paragraph or bullet begun while a video is watched gets the time in the video at its first letter. In the file it is a link that
+any program can follow, `[14:22](https://youtu.be/<id>?t=862 "At 14:22 in <name>") words`, or `file:///C:/...#t=862` for a file.
+
+- **In the model it is no part of the words** (`cb-richtext/src/times.rs`: `Block::times`): it is not counted, spell checked, found
+  or read out with them, the caret never meets it, and it goes where the paragraph goes. Only a link that agrees in text, title and
+  address is taken for one; a paragraph always keeps words, so one whose words are deleted loses its time.
+- **Where the time comes from:** `RichTextView::watched` is asked when `Editor::begins_paragraph` says so; `video::watched_now`
+  answers if "Time links" is on and the video plays, waits for the typing to end, or stands in sight at a second or later.
+- **Drawn** in the right margin by `essay/times.rs` over the page, with `beside_text`, as remarks are. They stand at the page's edge
+  (on a very wide page as far out as beside remarks), and the margin grows for them where it is narrow. Not in focus mode.
+- **A click** is `video::watch` → `Workspace::watch_from`, which opens the video if need be and emits `WorkspaceEvent::VideoAt`.
+- **Notes** caught during a video keep the place in their origin (`EntryOrigin::Video`), never in their words or source. A
+  copy of the app older than this lists such a note but cannot open it.
+- **Export:** a time stands before its paragraph; one in a file on this PC is plain text there, because its address names folders.
+
 ## 8 The window
 
 Screens are in `ui/cb-ui-screens/src/`: `essay.rs` and `essay/`, `book.rs` (Common Book), `dialogue.rs`, `lessons/`, `reader.rs`
@@ -330,6 +348,7 @@ command palette is `palette.rs` beside it. The kit never depends on the screens;
 | Ctrl+J; Ctrl+Alt+J anywhere | Catch a thought |
 | Ctrl+; or Ctrl+Shift+I | Insert from Common Book |
 | Ctrl+Alt+0…3, Ctrl+Shift+7/8/9, Ctrl+Shift+. | Paragraph styles, lists, quote |
+| Tab, Shift+Tab | Indent the line, or each selected paragraph, and back; in a list one level in or out. The way out of the text with the keyboard is F6 |
 | Ctrl+Alt+F, Ctrl+Shift+6 | Footnote, numbered premise |
 | Ctrl+Shift+G, Ctrl+G | Mark a gap, next gap (in a book: go to page) |
 | Ctrl+Shift+F, Ctrl+Shift+X | Follow a word, put a passage aside |
@@ -337,7 +356,7 @@ command palette is `palette.rs` beside it. The kit never depends on the screens;
 | Ctrl+Alt+R in Common Book | Pair two unrelated notes |
 | Ctrl+Alt+M, Ctrl+Alt+W, Ctrl+Alt+L | Remark in the margin, what have I written, leave a note for next time |
 | Ctrl+F, Ctrl+H, F3 | Find, replace, next |
-| Ctrl+Alt+Left/Right, F6 | Move the page to a side, switch sides |
+| Ctrl+Alt+Left/Right, F6 | Move the page to a side, switch sides (with one page: on to the next control) |
 | Ctrl+Enter in a book | Quote the selected words in the essay |
 | F11, F2, Ctrl+Shift+E | Focus mode, rename, export to Word |
 
@@ -349,7 +368,7 @@ writes a picture and ends. The app itself takes the first five of `CB_SCREEN`, a
 
 ## 9 Tests
 
-2,456 tests, all passing (2026-12-21), and 33 ignored; a full run needs no network, model or window.
+2,505 tests, all passing (2026-12-22), and 33 ignored; a full run needs no network, model or window.
 
 - The core is tested on a pretend Ollama and pretend web sites (`cb-testkit`, `testdata/scholar`); the window on `FakeCore`,
   headless, driven by keys and clicks (`ui/cb-ui-screens/tests/common/mod.rs`).

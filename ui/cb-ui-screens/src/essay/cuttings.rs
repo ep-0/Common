@@ -102,13 +102,16 @@ impl Cuttings {
 /// The words of a passage, without its formatting, a line for each paragraph.
 fn plain(markdown: &str) -> String {
     let blocks = cb_richtext::markdown::parse_fragment(&cb_text::premises::numbered(markdown, ""));
-    let words: Vec<String> = blocks
-        .iter()
-        .filter(|(kind, ..)| !kind.is_note())
-        .map(|(_, _, inline)| inline.text.replace(cb_richtext::inline::ATOM_CHAR, "").trim().to_owned())
-        .filter(|t| !t.is_empty())
-        .collect();
-    words.join("\n")
+    // Where a video was when a paragraph was begun is none of its words.
+    let is_time = |style: &cb_richtext::Style| {
+        style.link.as_ref().is_some_and(|l| cb_text::md::is_video_time(&l.title, &l.url))
+    };
+    let words = |inline: &cb_richtext::Inline| {
+        let text: String = inline.spans().filter(|(_, style)| !is_time(style)).map(|(r, _)| &inline.text[r]).collect();
+        text.replace(cb_richtext::inline::ATOM_CHAR, "").split(' ').filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" ")
+    };
+    let all = blocks.iter().filter(|(kind, ..)| !kind.is_note()).map(|(.., inline)| words(inline).trim().to_owned());
+    all.filter(|t| !t.is_empty()).collect::<Vec<_>>().join("\n")
 }
 
 /// The first lines of a passage, as many words as fit in about three of them.
@@ -322,7 +325,15 @@ impl EssayScreen {
 
 #[cfg(test)]
 mod tests {
-    use super::spaced;
+    use super::{plain, spaced};
+
+    #[test]
+    fn a_passage_is_listed_without_the_times_of_a_video() {
+        let time = "[0:20](https://youtu.be/aqz-KE-bpKQ?t=20 \"At 0:20 in Big Buck Bunny\")";
+        assert_eq!(plain(&format!("{time} three *four*\n\n- {time} five\n")), "three four\nfive");
+        assert_eq!(plain(&format!("(@p-abcde) {time} six\n")), "(1) six");
+        assert_eq!(plain("See [0:20](https://example.org) there.\n"), "See 0:20 there.");
+    }
 
     #[test]
     fn words_go_back_with_a_space_around_them_where_there_is_none() {

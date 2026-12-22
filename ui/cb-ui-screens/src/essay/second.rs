@@ -15,6 +15,7 @@ use gpui_kit::{
 };
 
 use super::EssayScreen;
+use super::times::{self, Times};
 use crate::{NARROW, essay_look, with_workspace};
 
 /// The essay to be shown beside, handed to the screen factory: that cannot ask the workspace while it opens a page.
@@ -128,9 +129,12 @@ impl Render for SecondView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let wide = crate::page_width(cx.entity_id(), window, cx);
         let narrow = wide < NARROW;
-        let width = self.editor.read(cx).page_width();
         let around = crate::around_text(wide);
-        let top = px(if narrow { 16. } else { 40. });
+        let mut times = Times::of(&self.editor, cx);
+        let (width, free) = times::room(&self.editor, times.as_mut(), wide, around, cx);
+        let above = if narrow { 16. } else { 40. };
+        let top = px(above);
+        let times = times.map(|t| t.lane(free, None, above, Vec::new(), cx));
         let name = div()
             .flex_1()
             .min_w_0()
@@ -151,7 +155,9 @@ impl Render for SecondView {
             .px(px(around))
             .flex()
             .justify_center()
-            .child(div().w_full().max_w(px(width)).h_full().child(self.editor.clone()));
+            .child(div().w_full().max_w(px(width)).h_full().child(self.editor.clone()))
+            // After the text: they look for its lines.
+            .children(times);
         let text = cb_ui_kit::around("essay-beside-text", &self.editor.read(cx).scroll_handle(), text).free(top);
         div()
             .id("essay-beside")
