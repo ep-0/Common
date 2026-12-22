@@ -221,7 +221,7 @@ impl EssayScreen {
         }
         self.asking.unsaved.as_ref()?;
         Some(bar(
-            "Common has newer text that was not saved.",
+            concat!(cb_types::app_name!(), " has newer text that was not saved."),
             None,
             button("bring-it-back", "Bring it back", Self::bring_back_unsaved),
             button("discard-unsaved", "Discard", Self::discard_unsaved),

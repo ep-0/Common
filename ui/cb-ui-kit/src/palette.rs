@@ -268,7 +268,9 @@ impl CommandPalette {
                     return window.defer(cx, run);
                 }
                 match screen {
-                    Some(screen @ Screen::Reading { .. }) => ws.open_to_read(screen, window, cx),
+                    Some(screen @ (Screen::Reading { .. } | Screen::Video { .. })) => {
+                        ws.open_to_read(screen, window, cx)
+                    }
                     Some(screen) => ws.open(screen, window, cx),
                     None => ws.undo_delete(window, cx),
                 }

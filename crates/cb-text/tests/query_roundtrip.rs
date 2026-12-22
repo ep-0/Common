@@ -511,7 +511,7 @@ prop_compose! {
             text, kinds, tags_all, tags_none, author, collection, source, statuses, placement, created, attribution,
             flagged_only: flags.0, untagged: flags.1, inbox: flags.2,
             starred: options.0, private: options.1, has_sources: options.2, has_links: options.3,
-            archived, trashed, sort, dir, offset: 0, limit: EntryQuery::DEFAULT_LIMIT,
+            archived, trashed, pinned_first: false, sort, dir, offset: 0, limit: EntryQuery::DEFAULT_LIMIT,
         }
     }
 }

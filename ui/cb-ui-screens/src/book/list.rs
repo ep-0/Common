@@ -26,17 +26,35 @@ const ROW: f32 = 44.;
 pub(super) struct Rows {
     pub(super) state: ListState,
     rows: Vec<(EntryId, FocusHandle)>,
+    /// The ones that were pinned when the rows were put in this order.
+    pinned: HashSet<EntryId>,
+}
+
+fn pinned_among(entries: &[EntrySummary]) -> HashSet<EntryId> {
+    entries.iter().filter(|e| e.pinned).map(|e| e.id).collect()
 }
 
 impl Rows {
     pub(super) fn new() -> Self {
-        Rows { state: ListState::new(0, ListAlignment::Top, gpui_kit::px(400.)), rows: Vec::new() }
+        Rows {
+            state: ListState::new(0, ListAlignment::Top, gpui_kit::px(400.)),
+            rows: Vec::new(),
+            pinned: HashSet::new(),
+        }
     }
 
     /// Other notes are going to be shown, from the top.
     fn start_over(&mut self) {
         self.rows.clear();
+        self.pinned.clear();
         self.state.reset(0);
+    }
+
+    /// The notes were read again. A pin that moved none of them is no reason to pass over its row later.
+    fn read_again(&mut self, entries: &[EntrySummary]) {
+        if self.rows.len() == entries.len() && self.rows.iter().zip(entries).all(|((id, _), e)| *id == e.id) {
+            self.pinned = pinned_among(entries);
+        }
     }
 
     /// Follows a change of the notes. The row at the top stays where it is, and so does the keyboard.
@@ -44,8 +62,10 @@ impl Rows {
         let same = |(row, e): &(&(EntryId, FocusHandle), &EntrySummary)| row.0 == e.id;
         let head = self.rows.iter().zip(entries).take_while(same).count();
         if head == self.rows.len() && head == entries.len() {
+            // A pin may have changed already, and the order that follows from it is still to be read.
             return;
         }
+        let was_pinned = std::mem::replace(&mut self.pinned, pinned_among(entries));
         let left = self.rows.len().min(entries.len()) - head;
         let tail = self.rows.iter().rev().zip(entries.iter().rev()).take(left).take_while(same).count();
         let (old, new) = (head..self.rows.len() - tail, head..entries.len() - tail);
@@ -68,9 +88,12 @@ impl Rows {
         if at_the_top {
             return self.state.scroll_to(ListOffset { item_ix: 0, offset_in_item: gpui_kit::px(0.) });
         }
-        // The same row, or the first one after it that is still there.
+        // The same row, or the first one after it that is still there. One that was pinned or unpinned went to another
+        // place, and the list does not go there with it.
+        let stayed = |id: &EntryId| was_pinned.contains(id) == self.pinned.contains(id);
+        let mut below = below.iter().enumerate().filter(|&(_, id)| stayed(id));
         let now: HashMap<EntryId, usize> = self.rows.iter().enumerate().map(|(ix, (id, _))| (*id, ix)).collect();
-        if let Some((gone, ix)) = below.iter().enumerate().find_map(|(gone, id)| Some((gone, *now.get(id)?))) {
+        if let Some((gone, ix)) = below.find_map(|(gone, id)| Some((gone, *now.get(id)?))) {
             let offset_in_item = if gone == 0 { top.offset_in_item } else { gpui_kit::px(0.) };
             self.state.scroll_to(ListOffset { item_ix: ix, offset_in_item });
         }
@@ -108,11 +131,15 @@ impl BookScreen {
                 if fresh {
                     s.rows.start_over();
                 }
-                let was = s.selected.and_then(|id| s.entries.iter().find(|e| e.id == id)).map(|e| e.created_at);
+                // Pins count only where they put the notes in order.
+                let pinned_first = s.pinned_first(cx);
+                let place = |e: &EntrySummary| (pinned_first && e.pinned, e.created_at);
+                let was = s.selected.and_then(|id| s.entries.iter().find(|e| e.id == id)).map(place);
                 s.entries = page.items;
                 s.total = page.total;
+                s.rows.read_again(&s.entries);
                 // Older than the last one shown: it was pushed down, and is not gone.
-                let last = s.entries.last().map(|e| e.created_at);
+                let last = s.entries.last().map(place);
                 let further_down = !fresh && s.more_to_read() && was.zip(last).is_some_and(|(was, last)| was <= last);
                 if s.selected.is_some_and(|id| s.is_listed(id)) {
                     s.unlisted = false;
@@ -130,6 +157,11 @@ impl BookScreen {
 
     fn query(&self, cx: &App) -> cb_types::EntryQuery {
         self.view.query(self.filter.read(cx).value().to_string())
+    }
+
+    /// Whether the pinned notes stand before the others in what is shown.
+    fn pinned_first(&self, cx: &App) -> bool {
+        self.view.shows_pinned_first(!self.filter.read(cx).value().trim().is_empty())
     }
 
     fn more_to_read(&self) -> bool {
@@ -176,6 +208,11 @@ impl BookScreen {
         self.rows.follow(&self.entries, cx);
     }
 
+    /// The note whose row is at the top of the list, as far as that is scrolled.
+    pub fn top_note(&self) -> Option<EntryId> {
+        self.rows.rows.get(self.rows.state.logical_scroll_top().item_ix).map(|(id, _)| *id)
+    }
+
     /// The row Tab goes to: the one the keyboard was on, the open note or the first in sight. The arrows do the rest.
     pub(super) fn tab_row(&self, window: &Window) -> usize {
         let top = self.rows.state.logical_scroll_top().item_ix;
@@ -199,8 +236,16 @@ impl BookScreen {
         let Some((e, (_, focus))) = self.entries.get(ix).zip(self.rows.rows.get(ix)) else {
             return div().into_any_element();
         };
-        let group = date_group(e.created_at, now);
-        let first = ix == 0 || date_group(self.entries[ix - 1].created_at, now) != group;
+        let pinned_first = self.pinned_first(cx);
+        let group_of = |row: &EntrySummary| {
+            if pinned_first && row.pinned {
+                "Pinned"
+            } else {
+                date_group(row.created_at, now)
+            }
+        };
+        let group = group_of(e);
+        let first = ix == 0 || group_of(&self.entries[ix - 1]) != group;
         let focus = focus.clone().tab_index(0).tab_stop(ix == tab_row);
         let row = self.render_row(ix, e, &focus, now, narrow, cx).into_any_element();
         div()

@@ -24,11 +24,13 @@ use crate::online::Online;
 use crate::citing::CitationStyle;
 use crate::set_status;
 use crate::toggle::Toggle;
+use crate::video::settings_view::VideoSettingsPage;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Page {
     Appearance,
     Writing,
+    Video,
     LocalAi,
     Backups,
     About,
@@ -66,6 +68,8 @@ pub struct SettingsScreen {
     pub citations: Entity<CitationStyle>,
     /// Writing: the note to come back to on the welcome page.
     pub earlier: Entity<Toggle>,
+    /// Video: lecture playback and auto-pause while typing.
+    pub video: Entity<VideoSettingsPage>,
     _subs: Vec<Subscription>,
 }
 
@@ -89,6 +93,13 @@ impl SettingsScreen {
                     this.page = Page::Backups;
                     cx.notify();
                 }
+                WorkspaceEvent::ShowVideo => {
+                    this.page = Page::Video;
+                    cx.notify();
+                }
+                WorkspaceEvent::TypingActivity { .. }
+                | WorkspaceEvent::CaptureOpened
+                | WorkspaceEvent::VideoRemote(_) => {}
             }));
         }
         let pending = cb_ui_kit::core(cx).settings();
@@ -138,6 +149,7 @@ impl SettingsScreen {
                     cx,
                 )
             }),
+            video: cx.new(VideoSettingsPage::new),
             _subs: subs,
         };
         s.reload(cx);
@@ -521,6 +533,7 @@ impl Render for SettingsScreen {
         let pages = [
             (Page::Appearance, "Appearance"),
             (Page::Writing, "Writing"),
+            (Page::Video, "Video"),
             (Page::LocalAi, "Local AI"),
             (Page::Backups, "Backups"),
             (Page::About, "About"),
@@ -547,6 +560,7 @@ impl Render for SettingsScreen {
         let content = match self.page {
             Page::Appearance => self.render_appearance(cx).into_any_element(),
             Page::Writing => self.render_writing(cx).into_any_element(),
+            Page::Video => self.video.clone().into_any_element(),
             Page::LocalAi => self.render_local_ai(cx).into_any_element(),
             Page::Backups => self.backups.clone().into_any_element(),
             Page::About => self.render_about().into_any_element(),

@@ -40,6 +40,18 @@ pub const INCLUDED: &[Included] = &[
         title: "Hofstadter, Gödel, Escher, Bach",
         text: include_str!("../../../../assets/lessons/godel-escher-bach.md"),
     },
+    Included {
+        title: "Hegel, The Phenomenology of Spirit",
+        text: include_str!("../../../../assets/lessons/hegel-phenomenology.md"),
+    },
+    Included {
+        title: "Steinbeck, East of Eden",
+        text: include_str!("../../../../assets/lessons/steinbeck-east-of-eden.md"),
+    },
+    Included {
+        title: "Liu Cixin, The Three-Body Problem",
+        text: include_str!("../../../../assets/lessons/cixin-three-body-problem.md"),
+    },
 ];
 
 /// The newest form of the file this version reads (`common-lessons: 1`).

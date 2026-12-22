@@ -163,8 +163,8 @@ impl Adding {
     /// The list, for whoever wrote the file.
     pub fn copy(&mut self, cx: &mut Context<Self>) {
         let (head, list) = match &self.says {
-            Says::Mistakes(list) => ("These lessons can't be added to Common yet:", list),
-            Says::LeftOut(list) => ("Left out or changed when these lessons were added to Common:", list),
+            Says::Mistakes(list) => (concat!("These lessons can't be added to ", cb_types::app_name!(), " yet:"), list),
+            Says::LeftOut(list) => (concat!("Left out or changed when these lessons were added to ", cb_types::app_name!(), ":"), list),
             Says::Known(..) => return,
         };
         let list: String = list.iter().map(|line| format!("\n- {line}")).collect();

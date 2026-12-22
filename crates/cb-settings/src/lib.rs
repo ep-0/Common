@@ -206,7 +206,7 @@ mod tests {
     #[test]
     fn user_agent_names_the_app_and_project_url_but_no_email() {
         let ua = user_agent();
-        assert!(ua.starts_with(&format!("Common/{} (+", env!("CARGO_PKG_VERSION"))));
+        assert!(ua.starts_with(&format!("{}/{} (+", cb_types::APP_NAME, env!("CARGO_PKG_VERSION"))));
         assert!(ua.contains(PROJECT_URL));
         assert!(ua.ends_with("; desktop app) reqwest/0.13"));
         assert!(!ua.contains('@'));

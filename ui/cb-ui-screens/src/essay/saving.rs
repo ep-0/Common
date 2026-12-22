@@ -11,6 +11,7 @@ use cb_ui_richtext::RichTextView;
 use gpui_kit::{App, Context, Window};
 
 use super::{EssayScreen, LastEssay, words_label};
+use crate::video::auto_pause::parse_timestamp;
 use crate::{set_page_status, set_status};
 
 /// The pause in typing after which the essay is saved.
@@ -22,10 +23,23 @@ const LONGEST_WAIT: Duration = Duration::from_secs(10);
 /// How often the text is put where it outlasts a crash, while someone types.
 const OFTEN: Duration = Duration::from_secs(2);
 
-/// The title the first line gives: none while the caret is still in that line, unless the essay is being closed.
+/// A text without the times in front of it, as "[14:22] ". Ctrl+Alt+T puts them into notes on a lecture, and they are no
+/// name for an essay.
+fn after_times(text: &str) -> &str {
+    let mut rest = text.trim_start();
+    while let Some((time, words)) = rest.strip_prefix('[').and_then(|r| r.split_once(']'))
+        && parse_timestamp(time).is_some()
+    {
+        rest = words.trim_start();
+    }
+    rest
+}
+
+/// The title the first line gives: none while the caret is still in that line, unless the essay is being closed. A line
+/// that holds only a time is passed over.
 fn title_in(v: &RichTextView, closing: bool) -> Option<String> {
     let editor = &v.editor;
-    let text = |b: &cb_richtext::Block| b.inline.text.replace(cb_richtext::inline::ATOM_CHAR, "");
+    let text = |b: &cb_richtext::Block| after_times(&b.inline.text.replace(cb_richtext::inline::ATOM_CHAR, "")).to_owned();
     let first = editor.doc.blocks.iter().find(|b| b.kind.is_textual() && !b.kind.is_note() && !text(b).trim().is_empty())?;
     if !closing && editor.selection().head.block == first.id {
         return None;
@@ -82,8 +96,7 @@ impl EssayScreen {
             }));
         }
         self.refresh_panel(cx);
-        let (me, words) = (cx.entity_id(), self.editor.read(cx).word_count());
-        set_page_status(window, cx, me, words_label(words));
+        self.update_word_status(window, cx);
         cx.notify();
     }
 
@@ -159,7 +172,7 @@ impl EssayScreen {
             let r = pending.await;
             this.update_in(cx, |s, window, cx| match r {
                 Ok(saved) => {
-                    set_page_status(window, cx, me, words_label(words));
+                    set_page_status(window, cx, me, words_label(words, s.target));
                     s.now_saved(edits, saved, window, cx);
                     if let Some(doc) = s.doc.clone() {
                         f(s, doc, window, cx);

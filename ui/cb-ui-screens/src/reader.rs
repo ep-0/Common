@@ -37,7 +37,7 @@ use crate::{page_width, set_status, with_workspace};
 
 actions!(
     reader,
-    [FindInBook, QuoteInEssay, MarkWords, CopyWords, LeaveBar, ZoomIn, ZoomOut, FitWidth, GoToPage, NameTheBook]
+    [FindInBook, QuoteInEssay, MarkWords, KeepInBook, DiscussWords, CopyWords, LeaveBar, ZoomIn, ZoomOut, FitWidth, GoToPage, NameTheBook]
 );
 
 const CONTEXT: &str = "Reader";

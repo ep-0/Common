@@ -11,7 +11,8 @@ use cb_ui_kit::Screen;
 use cb_ui_screens::ReaderScreen;
 use cb_ui_screens::reader::Problem;
 use common::{H, control_names, essay_with_text, futures_block, open, open_on, press_named, type_text};
-use gpui_kit::Entity;
+use gpui_kit::test::TestWindowExt as _;
+use gpui_kit::{Entity, px, size};
 
 /// A file of a made book: "republic", "ethics", "locked", or "broken". Each is a file of its own: the tests run side
 /// by side, and one would read a file while another writes it.
@@ -273,6 +274,22 @@ fn words_are_marked_from_the_bar_and_found_again_when_the_book_changed() {
         v.underlined.iter().map(|(id, r)| v.editor.doc.block(*id).expect("a paragraph").inline.text[r.clone()].to_owned()).collect()
     });
     assert_eq!(underlined, ["Behold! human beings"], "the moved mark is under its words, the lost one under none");
+}
+
+#[test]
+fn the_bar_of_selected_words_fits_on_the_narrowest_page() {
+    let mut h = open(Screen::Book);
+    let reader = book(&mut h, &shelf("republic"));
+    select(&mut h, &reader, "Behold! human beings");
+    assert!(sees(&mut h, "Discuss"), "there is room for all of them");
+    // The narrowest page is 360 wide, and a window like this has no sidebar and a margin of 8.
+    h.cx.simulate_window_resize(h.any(), size(px(368.), px(900.)));
+    h.render();
+    h.render();
+    let ws = h.ws.clone();
+    let more = h.with(&ws, |_, window, _| window.find("book-more").bounds());
+    assert!(more.right() <= px(368.), "{more:?}");
+    assert!(sees(&mut h, "Quote in essay") && !sees(&mut h, "Discuss"), "the menu of the words has the rest");
 }
 
 #[test]

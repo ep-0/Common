@@ -670,6 +670,8 @@ pub struct EntryQuery {
     pub archived: Visibility,
     /// `is:trashed` = Only: the Trash view.
     pub trashed: Visibility,
+    /// When true and not ranked by search relevance, pinned notes sort ahead of unpinned ones.
+    pub pinned_first: bool,
     pub sort: EntrySort,
     pub dir: SortDir,
     pub offset: u32,
@@ -705,6 +707,7 @@ impl Default for EntryQuery {
             has_links: None,
             archived: Visibility::Exclude,
             trashed: Visibility::Exclude,
+            pinned_first: false,
             sort: EntrySort::Created,
             dir: SortDir::Desc,
             offset: 0,

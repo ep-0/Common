@@ -6,6 +6,44 @@ the scroll bars as `57ea690`, ideas 20 to 36 as `3d0ff8e`, ideas 37 to 45 merged
 
 **What to build next: [`TODO.md`](TODO.md)** (2026-12-18).
 
+**The new features tested and mended, the name back to Common, installed (2026-12-21, evening):** the two entries below were written
+without a compiler. This is what building, testing, reading and trying them on this PC came to.
+- **The name is Common again** everywhere (`brand.rs`, `build.rs`, `Cargo.toml`, `xtask`, the lessons, the documents). No folder named
+  Octavo was ever made on this PC, so nothing had to be moved back.
+- **Opening any video crashed the app**, and so did skipping, the timeline, the marks and playing on after a pause: pages touched the
+  workspace while it was being changed. Also mended: the place where a video was left was forgotten; Alt+Space no longer opened the
+  window's own menu; two quick skips counted as one; a video with a letter such as ä in its name or folder did not open; each
+  picture was made twice; the screen went dark during a lecture; a message on the black page could not be read in the light look.
+- **How it behaves now:** hiding a video's tab does not stop its sound, and the shortcuts and typing still reach it. Closing the app
+  pauses it before anything is saved. Without a video open, Alt+Space, Alt+Left/Right and Ctrl+Alt+T do nothing of the video's.
+- **Notes:** "Pair two" draws from all notes, not the newest 250, and stays when notes are read again; the list no longer jumps along
+  with a note that is pinned or unpinned; a target length is found again when the app reopens its tabs; the EPUB bar fits a narrow page.
+- **Lessons:** 46 mistakes of fact or wording mended in the three new ones (*East of Eden* 22, *The Three-Body Problem* 13, Hegel 11).
+  Read against summaries and memory, not against the books: the wording of Miller's translation above all is unconfirmed.
+- **Real videos** were played through Windows' own player by `ui/cb-ui-screens/tests/real_video.rs` (`CB_REAL_VIDEO`, `PROJECT.md` §9).
+- **All 2,417 tests pass** (33 ignored): 50 more than before the two entries below.
+- **Installed** for the first time as a commercial app would be: release build, `%LOCALAPPDATA%\Programs\Common Desktop\Common.exe`,
+  Start Menu entry "Common" (`cargo xtask install`, run in the person's own terminal). It opened a library made by the older build on
+  a hidden desktop first. Notes, settings and essays stayed where they were: `%LOCALAPPDATA%\Common`, `%APPDATA%\Common` and
+  `Documents\Common Book` (in OneDrive), compared file by file before and after. Nothing of this is committed.
+- **Not tried by hand:** dragging a video from Explorer, sound, videos of a phone held sideways, long lectures.
+
+**Three new bundled lessons + Video Lecture tab with typing auto-pause (2026-12-21):**
+- **Bundled lessons:** added `assets/lessons/hegel-phenomenology.md` (Hegel, *The Phenomenology of Spirit*, 9 chapters), `assets/lessons/steinbeck-east-of-eden.md` (Steinbeck, *East of Eden*, 8 chapters, copyright-safe without verbatim quotations), and `assets/lessons/cixin-three-body-problem.md` (Liu Cixin, *The Three-Body Problem*, 8 chapters, copyright-safe without verbatim quotations), registered in `crates/cb-text/src/lessons/mod.rs`.
+- **Video Lecture tab (`Screen::Video`):** native Windows WinRT `MediaPlayer` Frame Server + D3D11 BGRA readback player (`ui/cb-ui-screens/src/video/player.rs`) with GPUI `RenderImage` display (`ui/cb-ui-screens/src/video.rs`); open via `Ctrl+Alt+V`, Command Palette ("Open a video…"), drag-and-drop (`mp4`/`m4v`/`mov`/`mkv`/`webm`/`avi`/`wmv`/`ogv`), or CLI file open; opens side-by-side beside essays and persists playback position in `session.json` (`TabState::VIDEO`).
+- **Auto-pause while typing & customizable Video settings:** deterministic `AutoPauseMachine` (`ui/cb-ui-screens/src/video/auto_pause.rs`) paired with workspace keystroke observation (`Workspace::observe_typing` / `is_typing_keystroke` in `ui/cb-ui-kit/src/workspace.rs`). Defaults tuned for lecture note-taking (immediate pause on first keystroke in the notes pane or Quick Capture, 2.5 s resume delay, 2 s rewind on resume, never auto-resuming a manual pause, skipping navigation/shortcut keys). Fully customizable under **Settings → Video** (`VideoSettings` in `crates/cb-types/src/settings.rs`, validated in `crates/cb-settings/src/validate.rs`, UI in `ui/cb-ui-screens/src/video/settings_view.rs`).
+- **Lecture note-taking ergonomics:** global controls from the essay pane (`Alt+Space` play/pause, `Alt+Left`/`Alt+Right` skip, `Ctrl+Alt+T` insert `[m:ss]` timestamp into the open essay + timeline bookmark tick), "Take notes beside" button, timestamped Quick Capture note button, playback speed menu, volume/mute control, and integration tests in `ui/cb-ui-screens/tests/video.rs`.
+- **Verification note:** edited in a Linux container without a Rust/Windows MSVC toolchain; run `python tools\scripts\all_tests.py` and `cargo xtask contracts --write` on Windows to compile, run all tests, and refresh `docs/contracts.md`.
+
+**Rebranded to Octavo (undone the same day, see above) + five focused creativity features (2026-12-21):**
+- **Rebrand (`Octavo`), undone:** updated `crates/cb-types/src/brand.rs`, `versions.rs`, `app/common/build.rs` & `Cargo.toml`, `cb-settings/src/dirs.rs` (migrating cleanly from `Common` and `CommonBook`), `cb-llm/src/gate.rs`, `cb-text/src/lessons/`, `ui/cb-ui-screens`, and `xtask` (`Octavo.exe`, `dist/Octavo`, `Octavo.lnk`). *Common Book* remains the notes section inside the app.
+- **Paragraph focus dimming:** `EditorSettings::dim_other_paragraphs`, `Palette::dimmed` & `BlockLayout::dimmed` in `ui/cb-ui-richtext/src/{layout,lib,element}.rs`, `ToggleDimParagraphs` (`Ctrl+Shift+D`) in `essay.rs`, essay `⋯` menu, Command Palette, and Settings -> Essays (`essay_look.rs`).
+- **Two unrelated notes pairing:** deterministic pairing engine with tests in `crates/cb-text/src/pair.rs`; full-page calm `PairView` in `ui/cb-ui-screens/src/book/pair.rs`, wired via `PairNotes` (`Ctrl+Alt+R`), Command Palette, and a quiet "Pair two" button in Common Book.
+- **Quiet essay word target:** `SessionState::doc_targets` in `crates/cb-types/src/settings.rs` and `ui/cb-ui-kit/src/workspace/session.rs`; `SetTargetLength` action, inline bar, `parse_target_words` / `words_label`, essay `⋯` menu, and Command Palette in `ui/cb-ui-screens/src/essay.rs` & `essay/saving.rs`.
+- **Working pinned notes:** `EntryQuery::pinned_first` in `cb-types`, SQLite `cb-store/src/repo/entry_query.rs`, `FakeCore` `cb-api/src/fake/entries.rs`, and quiet "Pinned" grouping + live reload in `ui/cb-ui-screens/src/book.rs` & `book/list.rs`.
+- **EPUB Keep & Discuss parity:** `KeepInBook` and `DiscussWords` in `ui/cb-ui-screens/src/reader.rs` & `reader/epub.rs`.
+- **Verification note:** edited in a Linux container without a Rust/Windows MSVC toolchain; run `python tools\scripts\all_tests.py` and `cargo xtask contracts --write` on Windows to compile, test, and refresh `docs/contracts.md`.
+
 **Clean-up (2026-12-21):** [`PROJECT.md`](PROJECT.md) was written for whoever goes on with this. The folder `target\paused` that
 older entries name is gone: the app from before ideas 37 to 45 is `dist\previous\Common-before-37.exe`, the two books for the
 trials are in `testdata\real-books` (not in git), and the scripts worth keeping are in `tools\scripts`. Plans and samples that

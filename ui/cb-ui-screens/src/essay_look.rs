@@ -88,6 +88,10 @@ impl Look {
         let look = PageLook { font: self.font.clone(), size: s.font_size, measure };
         editor.update(cx, |v, cx| {
             v.smart_punctuation = s.smart_punctuation;
+            if v.dim_inactive != s.dim_other_paragraphs {
+                v.dim_inactive = s.dim_other_paragraphs;
+                cx.notify();
+            }
             v.set_look(look, cx);
         });
     }
@@ -124,12 +128,43 @@ pub(crate) fn keeps_the_middle(cx: &App) -> bool {
     cx.try_global::<Shared>().is_some_and(|s| s.0.read(cx).settings.typewriter)
 }
 
+/// Whether paragraphs other than the one being written are dimmed.
+pub(crate) fn dims_other_paragraphs(cx: &App) -> bool {
+    cx.try_global::<Shared>().is_some_and(|s| s.0.read(cx).settings.dim_other_paragraphs)
+}
+
+/// Turns dimming of other paragraphs on or off, for good.
+pub(crate) fn toggle_dim_other_paragraphs(window: &mut Window, cx: &mut App) {
+    let on = !dims_other_paragraphs(cx);
+    if let Some(shared) = cx.try_global::<Shared>().map(|s| s.0.clone()) {
+        shared.update(cx, |l, cx| {
+            let mut next = l.settings.clone();
+            next.dim_other_paragraphs = on;
+            l.turn(next, cx);
+        });
+    }
+    set_status(
+        window,
+        cx,
+        if on { "Dimming other paragraphs" } else { "Showing all paragraphs clearly" },
+    );
+    let saved = cb_ui_kit::core(cx).update_settings(SettingsEdit::set("/editor/dim_other_paragraphs", on.into()));
+    window
+        .spawn(cx, async move |cx| {
+            if let Err(e) = saved.await {
+                cx.update(|window, cx| set_status(window, cx, format!("Couldn't save the setting: {}", e.title))).ok();
+            }
+        })
+        .detach();
+}
+
 /// Settings, Writing: the group about essays.
 pub struct EssayLookPage {
     look: Entity<Look>,
     fonts: Vec<(&'static str, &'static str)>,
     pub marks: Entity<Toggle>,
     pub middle: Entity<Toggle>,
+    pub dim_other: Entity<Toggle>,
     _sub: Subscription,
 }
 
@@ -157,6 +192,15 @@ impl EssayLookPage {
                     "In focus mode, F11.",
                     "/editor/typewriter",
                     |s| s.editor.typewriter,
+                    cx,
+                )
+            }),
+            dim_other: cx.new(|cx| {
+                Toggle::new(
+                    "Dim other paragraphs while writing",
+                    "Keeps the paragraph you are writing in full contrast (Ctrl+Shift+D).",
+                    "/editor/dim_other_paragraphs",
+                    |s| s.editor.dim_other_paragraphs,
                     cx,
                 )
             }),
@@ -223,5 +267,6 @@ impl Render for EssayLookPage {
             .child(sample)
             .child(self.marks.clone())
             .child(self.middle.clone())
+            .child(self.dim_other.clone())
     }
 }

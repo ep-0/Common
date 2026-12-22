@@ -2,13 +2,13 @@
 
 mod common;
 
-use cb_types::{Capture, EntryId, EntryOrigin, HeadlinePref, Provenance};
+use cb_types::{Capture, EntryId, EntryOrigin, EntryPatch, HeadlinePref, Provenance};
 use cb_ui_kit::Screen;
-use cb_ui_screens::book::NoteForm;
+use cb_ui_screens::book::{BookView, NoteForm};
 use cb_ui_screens::essay::Pane;
 use cb_ui_screens::{BookScreen, EssayScreen};
 use common::*;
-use gpui_kit::Entity;
+use gpui_kit::{Entity, ScrollDelta, ScrollEvent, VisualTestContext, point, px};
 
 fn note(text: &str) -> Capture {
     Capture {
@@ -35,6 +35,38 @@ fn book_with(texts: &[&str]) -> (H, Entity<BookScreen>, Vec<EntryId>) {
     let all = ids.clone();
     h.settle("the notes", |cx| all.iter().all(|id| book.read(cx).entries.iter().any(|e| e.id == *id)));
     (h, book, ids)
+}
+
+/// The page with so many notes in it and no others, newest first.
+fn book_of(count: usize) -> (H, Entity<BookScreen>, Vec<EntryId>) {
+    let mut h = open_with(Screen::Book, |s| s.entries.clear());
+    let made = (0..count).map(|n| futures_block(h.core.capture(note(&format!("Note number {n}.")))).id);
+    let mut ids: Vec<EntryId> = made.collect();
+    ids.reverse();
+    let book = h.active::<BookScreen>();
+    first_is(&mut h, &book, ids[0]);
+    (h, book, ids)
+}
+
+/// Waits until this note is the first of the list.
+fn first_is(h: &mut H, book: &Entity<BookScreen>, id: EntryId) {
+    h.settle("the first note", |cx| book.read(cx).entries.first().is_some_and(|e| e.id == id));
+}
+
+fn change(h: &H, id: EntryId, patch: EntryPatch) {
+    futures_block(h.core.patch_entry(id, patch));
+}
+
+fn pin(h: &H, id: EntryId, pinned: bool) {
+    change(h, id, EntryPatch { pinned: Some(pinned), ..Default::default() });
+}
+
+/// Turns the wheel over the list, so many pixels down.
+fn scroll(h: &mut H, down: f32) {
+    let delta = ScrollDelta::Pixels(point(px(0.), px(-down)));
+    let wheel = ScrollEvent { position: point(px(700.), px(500.)), delta, ..Default::default() };
+    VisualTestContext::from_window(h.any(), &h.cx).simulate_event(wheel);
+    h.render();
 }
 
 fn open_note(h: &mut H, book: &Entity<BookScreen>, id: EntryId) {
@@ -141,7 +173,13 @@ fn the_whole_list_can_be_walked_while_notes_arrive() {
     for n in 0..230 {
         futures_block(h.core.capture(note(&format!("Note number {n} about nothing much."))));
     }
-    let all = |h: &H| futures_block(h.core.query_entries(cb_types::EntryQuery { limit: 1000, ..Default::default() }));
+    let all = |h: &H| {
+        futures_block(h.core.query_entries(cb_types::EntryQuery {
+            pinned_first: true,
+            limit: 1000,
+            ..Default::default()
+        }))
+    };
     let first = all(&h).items[0].id;
     h.settle("the newest", |cx| book.read(cx).entries.first().is_some_and(|e| e.id == first));
     assert!(h.cx.update(|cx| book.read(cx).entries.len()) < 230, "not all at once");
@@ -169,8 +207,9 @@ fn the_whole_list_can_be_walked_while_notes_arrive() {
     // An open note stays open when others arrive, and the arrows go on from it.
     h.press("enter");
     h.settle("the last note", |cx| book.read(cx).detail.as_ref().is_some_and(|d| Some(d.summary.id) == shown.last().copied()));
+    let pinned_count = h.cx.update(|cx| book.read(cx).entries.iter().take_while(|e| e.pinned).count());
     let new = futures_block(h.core.capture(note("Another one."))).id;
-    h.settle("the new note", |cx| book.read(cx).entries.first().is_some_and(|e| e.id == new));
+    h.settle("the new note", |cx| book.read(cx).entries.get(pinned_count).is_some_and(|e| e.id == new));
     assert_eq!(h.cx.update(|cx| book.read(cx).selected), shown.last().copied());
     h.with(&book, |b, window, cx| b.focus.focus(window, cx));
     h.press("up");
@@ -270,4 +309,75 @@ fn notes_are_picked_with_the_keyboard_and_the_mouse() {
     h.press("ctrl-space");
     h.press("escape");
     assert!(picked(&mut h).is_empty());
+}
+
+#[test]
+fn pinning_a_note_keeps_it_at_the_top() {
+    let (mut h, book, ids) = book_with(&["An older note to pin.", "A newer note."]);
+    pin(&h, ids[0], true);
+    h.settle("pinned floats to top", |cx| book.read(cx).entries.first().is_some_and(|e| e.id == ids[0]));
+    pin(&h, ids[0], false);
+    h.settle("unpinned leaves top", |cx| book.read(cx).entries.first().is_some_and(|e| e.id != ids[0]));
+}
+
+#[test]
+fn the_list_does_not_go_along_with_a_note_that_is_pinned_or_unpinned() {
+    let (mut h, book, ids) = book_of(80);
+    let top = |h: &mut H| h.cx.update(|cx| book.read(cx).top_note());
+    // The pinned note is the top row, a few pixels up, and goes back to where it was written.
+    pin(&h, ids[50], true);
+    first_is(&mut h, &book, ids[50]);
+    scroll(&mut h, 5.);
+    assert_eq!(top(&mut h), Some(ids[50]));
+    pin(&h, ids[50], false);
+    first_is(&mut h, &book, ids[0]);
+    assert_eq!(top(&mut h), Some(ids[0]), "the row after it");
+
+    // The other way round, from the middle of the list.
+    scroll(&mut h, 1500.);
+    let at = top(&mut h).and_then(|top| ids.iter().position(|id| *id == top)).expect("a row");
+    assert!((20..60).contains(&at), "{at}");
+    pin(&h, ids[at], true);
+    first_is(&mut h, &book, ids[at]);
+    assert_eq!(top(&mut h), Some(ids[at + 1]));
+    pin(&h, ids[at], false);
+    first_is(&mut h, &book, ids[0]);
+    assert_eq!(top(&mut h), Some(ids[at + 1]), "a pin further up moves nothing in sight");
+
+    // A note that was pinned where it stands keeps its place when another one arrives under it.
+    scroll(&mut h, -5000.);
+    scroll(&mut h, 5.);
+    pin(&h, ids[0], true);
+    h.settle("the pin", |cx| book.read(cx).entries[0].pinned);
+    let new = futures_block(h.core.capture(note("One that came meanwhile."))).id;
+    h.settle("the new note", |cx| book.read(cx).entries[1].id == new);
+    assert_eq!(top(&mut h), Some(ids[0]));
+}
+
+#[test]
+fn an_open_note_pushed_out_of_the_archived_ones_stays_open() {
+    let (mut h, book, ids) = book_of(122);
+    // The two newest are archived later. Pins do not put the archived notes in order.
+    let archive = |h: &H, id| change(h, id, EntryPatch { archived: Some(true), ..Default::default() });
+    for id in &ids[2..] {
+        archive(&h, *id);
+    }
+    let last = ids[101];
+    pin(&h, last, true);
+    h.render();
+    h.with(&book, |b, _, cx| b.set_view(BookView::Archived, cx));
+    h.settle("the first hundred", |cx| book.read(cx).entries.len() == 100);
+    assert_eq!(h.cx.update(|cx| book.read(cx).entries.last().map(|e| (e.id, e.pinned))), Some((last, true)));
+    open_note(&mut h, &book, last);
+
+    archive(&h, ids[1]);
+    archive(&h, ids[0]);
+    h.with(&book, |b, _, cx| b.reload(cx));
+    first_is(&mut h, &book, ids[0]);
+    h.cx.update(|cx| {
+        let b = book.read(cx);
+        assert!(!b.entries.iter().any(|e| e.id == last), "there was no room for it");
+        assert_eq!(b.selected, Some(last));
+        assert!(b.detail.is_some());
+    });
 }

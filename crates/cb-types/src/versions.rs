@@ -48,7 +48,7 @@ pub mod kept {
         match reason {
             BEFORE_RESTORE => Some("Before you restored an older version"),
             ELSEWHERE => Some("Changed in another program"),
-            OURS => Some("Your text in Common"),
+            OURS => Some(concat!("Your text in ", crate::app_name!())),
             UNSAVED => Some("Had not been saved"),
             _ => None,
         }

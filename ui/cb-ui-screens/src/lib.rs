@@ -27,6 +27,7 @@ mod source;
 pub mod spelling;
 pub mod toggle;
 pub mod trash;
+pub mod video;
 pub mod welcome;
 
 use std::borrow::Cow;
@@ -46,11 +47,12 @@ pub use lessons::LessonsScreen;
 pub use reader::ReaderScreen;
 pub use settings::SettingsScreen;
 pub use trash::TrashScreen;
+pub use video::VideoScreen;
 pub use welcome::WelcomeScreen;
 
 actions!(
     screens,
-    [SaveEssay, RenameEssay, InsertFromBook, Submit, RenameDialogue, KeepWorkedOut, ExportToWord, ExportToPdf, PrintEssay, ToggleSpelling, GoThroughNew, AddBibliography, PutAside, WriteRemark, WriteObjection, WrittenBefore, GoToChapter, LeaveNote, ShowEssayBeside]
+    [SaveEssay, RenameEssay, InsertFromBook, Submit, RenameDialogue, KeepWorkedOut, ExportToWord, ExportToPdf, PrintEssay, ToggleSpelling, ToggleDimParagraphs, SetTargetLength, GoThroughNew, PairNotes, AddBibliography, PutAside, WriteRemark, WriteObjection, WrittenBefore, GoToChapter, LeaveNote, ShowEssayBeside]
 );
 
 /// Writes what the open essays, and the notes that are being changed, have not saved yet. The window closes when these are done.
@@ -74,8 +76,12 @@ pub fn save_open_edit(cx: &App) -> Option<cb_api::Pending<u32>> {
     review::save_open(cx)
 }
 
-/// Opens the essay in this file, from the command line or from a second copy of the app.
+/// Opens the essay or video in this file, from the command line or from a second copy of the app.
 pub fn open_file(ws: &gpui_kit::Entity<Workspace>, path: std::path::PathBuf, window: &mut gpui_kit::Window, cx: &mut App) {
+    if cb_ui_kit::workspace::Dropped::of(&path) == cb_ui_kit::workspace::Dropped::Video {
+        ws.update(cx, |ws, cx| ws.open_video(path, window, cx));
+        return;
+    }
     let opened = cb_ui_kit::core(cx).open_doc(path);
     ws.update(cx, |_, cx| {
         let opening = cx.spawn_in(window, async move |ws, cx| {
@@ -109,9 +115,11 @@ pub fn keymap() -> Vec<KeyBinding> {
         KeyBinding::new("ctrl-alt-m", WriteRemark, Some(essay::CONTEXT)),
         KeyBinding::new("ctrl-alt-w", WrittenBefore, Some(essay::CONTEXT)),
         KeyBinding::new("ctrl-alt-l", LeaveNote, Some(essay::CONTEXT)),
+        KeyBinding::new("ctrl-shift-d", ToggleDimParagraphs, Some(essay::CONTEXT)),
         KeyBinding::new("ctrl-enter", Submit, Some(capture::CONTEXT)),
         KeyBinding::new("ctrl-enter", Submit, Some(dialogue::CONTEXT)),
         KeyBinding::new("ctrl-enter", Submit, Some(book::FORM)),
+        KeyBinding::new("ctrl-alt-r", PairNotes, Some(book::CONTEXT)),
         KeyBinding::new("tab", cb_ui_kit::workspace::NextControl, Some("NoteForm > Input")),
         KeyBinding::new("shift-tab", cb_ui_kit::workspace::PreviousControl, Some("NoteForm > Input")),
         KeyBinding::new("f2", RenameDialogue, Some(dialogue::CONTEXT)),
@@ -134,21 +142,27 @@ pub fn register(cx: &mut App) {
     cx.bind_keys(keymap());
     cx.bind_keys(anywhere::keymap());
     cx.bind_keys(reader::keymap());
+    cx.bind_keys(video::keymap());
     capture::load_unkept(cx);
     spelling::init(cx);
     essay_look::init(cx);
     online::init(cx);
     lessons::init(cx);
+    video::init(cx);
     cb_ui_kit::add_page_commands(cx, essay::palette_commands());
     cb_ui_kit::add_page_commands(cx, book::palette_commands());
     cb_ui_kit::add_page_commands(cx, dialogue::keep::palette_commands());
     cb_ui_kit::add_page_commands(cx, from_lesson::palette_commands());
     cb_ui_kit::add_page_commands(cx, reader::palette_commands());
+    cb_ui_kit::add_page_commands(cx, video::palette_commands());
     cb_ui_kit::add_command(cx, "An earlier note", earlier::open_another);
     cb_ui_kit::set_empty_page_extra(cx, |cx| earlier::Earlier::shared(cx).into());
     cb_ui_kit::set_place_reader(cx, |view, cx| {
         if let Ok(lessons) = view.clone().downcast::<LessonsScreen>() {
             return lessons.read(cx).place(cx);
+        }
+        if let Ok(video) = view.clone().downcast::<VideoScreen>() {
+            return video.read(cx).place();
         }
         view.clone().downcast::<EssayScreen>().map(|e| e.read(cx).place(cx)).unwrap_or_default()
     });
@@ -190,6 +204,11 @@ pub fn register(cx: &mut App) {
         }
         Screen::Reading { id } => {
             let v = cx.new(|cx| ReaderScreen::new(id, window, cx));
+            let focus = v.read(cx).focus.clone();
+            ScreenView { view: v.into(), focus: Some(focus) }
+        }
+        Screen::Video { path } => {
+            let v = cx.new(|cx| VideoScreen::new(path, window, cx));
             let focus = v.read(cx).focus.clone();
             ScreenView { view: v.into(), focus: Some(focus) }
         }
@@ -278,7 +297,7 @@ pub(crate) fn say(window: &mut gpui_kit::Window, cx: &mut App, text: impl Into<S
 
 gpui_kit::assets::icon_assets!(
     pub ScreenIcons,
-    [Lightbulb, CircleQuestionMark, TextQuote, Gem, BookMarked, MessageCircle, CornerDownLeft, RotateCcw, PenLine, Quote, FolderOpen, Lock, LockOpen, Glasses, Bookmark, MessageSquareText, MoveHorizontal]
+    [Lightbulb, CircleQuestionMark, TextQuote, Gem, BookMarked, MessageCircle, CornerDownLeft, RotateCcw, RotateCw, Play, Pause, Volume2, VolumeX, PenLine, Quote, FolderOpen, Lock, LockOpen, Glasses, Bookmark, MessageSquareText, MoveHorizontal]
 );
 
 /// `cb_ui_kit::StudioAssets` plus the icons the screens use (pass to `application().with_assets`).

@@ -298,7 +298,10 @@ impl Body<'_> {
                 let shown = shown.trim();
                 self.problems.remark(
                     n,
-                    format!("\"{shown}:\" isn't a label Common knows, so it was read as part of what stands before it."),
+                    format!(
+                        "\"{shown}:\" isn't a label {} knows, so it was read as part of what stands before it.",
+                        cb_types::APP_NAME
+                    ),
                 );
             }
         }
@@ -352,7 +355,8 @@ impl Body<'_> {
             self.problems.stop(
                 n,
                 format!(
-                    "\"### {name}\" isn't a part Common knows. The parts are Argument, Idea, Terms, Connects with and Essay questions."
+                    "\"### {name}\" isn't a part {} knows. The parts are Argument, Idea, Terms, Connects with and Essay questions.",
+                    cb_types::APP_NAME
                 ),
             );
             return;

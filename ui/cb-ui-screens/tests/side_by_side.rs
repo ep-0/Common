@@ -8,7 +8,7 @@ mod common;
 
 use std::time::Duration;
 
-use cb_types::{CourseId, DocId, EntryKind, EntryQuery, LessonRef, SaveReason, TurnRole, TurnStatus};
+use cb_types::{CourseId, DocId, EntryKind, EntryQuery, LessonRef, SaveReason, SettingsEdit, TurnRole, TurnStatus};
 use cb_ui_kit::Screen;
 use cb_ui_kit::workspace::DropTarget;
 use cb_ui_screens::essay::Pane;
@@ -423,6 +423,41 @@ fn two_essays(h: &mut H, texts: [&str; 2], pane: Pane) -> [Entity<EssayScreen>; 
     h.render();
     h.render();
     [one, two]
+}
+
+/// Which paragraphs of an essay are dimmed, as it was drawn last.
+fn dimmed(h: &mut H, essay: &Entity<EssayScreen>) -> Vec<bool> {
+    h.cx.update(|cx| {
+        let shared = essay.read(cx).editor.read(cx).shared.clone();
+        let drawn = shared.borrow();
+        drawn.visible.iter().map(|p| p.layout.dimmed).collect()
+    })
+}
+
+/// "Dim other paragraphs" is about the essay that is being written. One that is read beside it is all there.
+#[test]
+fn an_essay_beside_the_one_being_written_is_not_dimmed() {
+    const TEXT: &str = "First.\n\nSecond.\n\nThird.\n";
+    let mut h = window();
+    futures_block(h.core.update_settings(SettingsEdit::set("/editor/dim_other_paragraphs", true.into())));
+    let (old, _) = essay(&mut h, "Old", TEXT);
+    h.settle("the setting", |cx| old.read(cx).editor.read(cx).dim_inactive);
+    assert_eq!(dimmed(&mut h, &old), [false, true, true]);
+
+    let (new, _) = essay(&mut h, "New", TEXT);
+    put(&mut h, new.entity_id(), true);
+    assert_eq!(sides(&mut h), "Old'|New*");
+    assert_eq!(dimmed(&mut h, &old), [false; 3], "it is read");
+    assert_eq!(dimmed(&mut h, &new), [false, true, true], "it is written");
+    h.press("f6");
+    assert_eq!(sides(&mut h), "Old*|New'");
+    assert_eq!(dimmed(&mut h, &old), [false, true, true]);
+    assert_eq!(dimmed(&mut h, &new), [false; 3]);
+
+    // Beside anything else it stays as it is: it would light up and go dim again with every click there and back.
+    lessons(&mut h);
+    assert_eq!(sides(&mut h), "Old Reading the Meno*|New'");
+    assert_eq!(dimmed(&mut h, &new), [false, true, true]);
 }
 
 /// Every essay numbers its headings from one, so a heading of the other one could be taken for one of its own.

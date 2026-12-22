@@ -262,18 +262,25 @@ impl State {
             .filter(|e| self.matches(e, q))
             .map(|e| (sort_key(e, q.sort, &terms), e.seq, e))
             .collect();
+        let pin_first = q.pinned_first && !(q.sort == EntrySort::Relevance && !terms.is_empty());
         keyed.sort_by(|a, b| {
-            let by_key = match (&a.0, &b.0) {
-                (None, None) => Ordering::Equal,
-                // Empty values sort last in both directions.
-                (None, Some(_)) => Ordering::Greater,
-                (Some(_), None) => Ordering::Less,
-                (Some(x), Some(y)) => match q.dir {
-                    SortDir::Asc => x.cmp(y),
-                    SortDir::Desc => y.cmp(x),
-                },
+            let by_pin = if pin_first {
+                b.2.detail.summary.pinned.cmp(&a.2.detail.summary.pinned)
+            } else {
+                Ordering::Equal
             };
-            by_key.then_with(|| b.1.cmp(&a.1))
+            by_pin
+                .then_with(|| match (&a.0, &b.0) {
+                    (None, None) => Ordering::Equal,
+                    // Empty values sort last in both directions.
+                    (None, Some(_)) => Ordering::Greater,
+                    (Some(_), None) => Ordering::Less,
+                    (Some(x), Some(y)) => match q.dir {
+                        SortDir::Asc => x.cmp(y),
+                        SortDir::Desc => y.cmp(x),
+                    },
+                })
+                .then_with(|| b.1.cmp(&a.1))
         });
         keyed.into_iter().map(|(_, _, e)| e).collect()
     }

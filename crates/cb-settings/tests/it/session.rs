@@ -42,6 +42,7 @@ fn sample() -> SessionState {
         essays_open: false,
         folders_open: vec!["Metaphysics".into()],
         dialogues_open: true,
+        doc_targets: [("0192f0c4-0000-7000-8000-000000000002".parse().expect("id"), 1500)].into(),
         unsent: vec![cb_types::Unsent {
             text: "Is a hole a thing?".into(),
             ..Default::default()

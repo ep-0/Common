@@ -179,10 +179,18 @@ impl Element for DocElement {
         sh.scroll = Some(anchor);
 
         // Lay out only what is visible (plus one block of overscan each side).
+        let dim_others = view.dim_inactive && !view.read_only && !view.set_aside && sh.only.is_none();
+        let active_blocks = dim_others.then(|| {
+            let sel = view.editor.selection();
+            let a = ix_of(sel.anchor.block).unwrap_or(0);
+            let h = ix_of(sel.head.block).unwrap_or(a);
+            a.min(h)..=a.max(h)
+        });
+        let is_dimmed = |bix: usize| active_blocks.as_ref().is_some_and(|r| !r.contains(&bix));
         let mut visible = Vec::new();
         let mut y = bounds.origin.y - anchor.offset;
         if ix > 0 && !sh.hides(blocks[ix - 1].id) {
-            let l = sh.layout(&blocks[ix - 1], width, t, &view.palette, window);
+            let l = sh.layout_dimmed(&blocks[ix - 1], width, t, &view.palette, is_dimmed(ix - 1), window);
             visible.push(Placed { id: blocks[ix - 1].id, ix: ix - 1, origin: point(column_x, y - l.height), layout: l });
         }
         let mut j = ix;
@@ -191,7 +199,7 @@ impl Element for DocElement {
                 j += 1;
                 continue;
             }
-            let l = sh.layout(&blocks[j], width, t, &view.palette, window);
+            let l = sh.layout_dimmed(&blocks[j], width, t, &view.palette, is_dimmed(j), window);
             let h = l.height;
             visible.push(Placed { id: blocks[j].id, ix: j, origin: point(column_x, y), layout: l });
             y += h;
@@ -251,9 +259,11 @@ impl Element for DocElement {
             visible.iter().map(|v| (doc.blocks[v.ix].clone(), doc.display_number(v.ix))).collect();
         let misspelled: Vec<_> = vis.iter().map(|(b, _)| view.misspelled(b)).collect();
 
+        let dim_p = p.dimmed();
         window.with_content_mask(Some(ContentMask { bounds }), |window| {
             for ((v, (b, number)), misspelled) in visible.iter().zip(&vis).zip(&misspelled) {
                 let l = &v.layout;
+                let bp = if l.dimmed { &dim_p } else { &p };
                 let text_origin = v.origin + l.text_origin;
                 let lh = l.m.line_height;
 
@@ -263,7 +273,7 @@ impl Element for DocElement {
                     match c {
                         Container::Quote { .. } => {
                             let bar = Bounds::new(point(x + px(2.), v.origin.y), size(px(3. * t.zoom), l.height));
-                            window.paint_quad(fill(bar, p.quote_bar));
+                            window.paint_quad(fill(bar, bp.quote_bar));
                             x += px(QUOTE_INDENT * t.zoom);
                         }
                         Container::Item(_) => x += px(ITEM_INDENT * t.zoom),
@@ -273,13 +283,13 @@ impl Element for DocElement {
                 // Code background.
                 if matches!(b.kind, cb_richtext::BlockKind::Code { .. }) {
                     let bg = Bounds::new(point(text_origin.x - px(8.), text_origin.y - px(4.)), size(l.width - l.m.indent + px(16.), l.text_height + px(8.)));
-                    window.paint_quad(fill(bg, p.code_bg));
+                    window.paint_quad(fill(bg, bp.code_bg));
                 }
 
                 // Horizontal rule.
                 if b.kind == cb_richtext::BlockKind::Rule {
                     let r = Bounds::new(point(text_origin.x, text_origin.y + lh / 2.), size(l.width - l.m.indent, px(1.)));
-                    window.paint_quad(fill(r, p.rule));
+                    window.paint_quad(fill(r, bp.rule));
                 }
 
                 // List marker for the first leaf of an item.
@@ -288,9 +298,9 @@ impl Element for DocElement {
                     if let Some(checked) = item.checked {
                         let s = (l.m.font_size * 0.8).round();
                         let bx = Bounds::new(point(mx + px(2.), text_origin.y + (lh - s) / 2.), size(s, s));
-                        window.paint_quad(gpui_kit::outline(bx, p.muted, BorderStyle::Solid));
+                        window.paint_quad(gpui_kit::outline(bx, bp.muted, BorderStyle::Solid));
                         if checked {
-                            window.paint_quad(fill(bx.inset(px(3.)), p.text));
+                            window.paint_quad(fill(bx.inset(px(3.)), bp.text));
                         }
                     } else {
                         let label: SharedString = match item.kind {
@@ -304,7 +314,7 @@ impl Element for DocElement {
                         let run = TextRun {
                             len: label.len(),
                             font: font(t.body.clone()),
-                            color: p.text,
+                            color: bp.text,
                             background_color: None,
                             underline: None,
                             strikethrough: None,
@@ -383,7 +393,7 @@ impl Element for DocElement {
                     }
                 }
 
-                shared.borrow().numbers.paint(v, b, &t, &p, window, cx);
+                shared.borrow().numbers.paint(v, b, &t, bp, window, cx);
 
                 // Passages with a remark.
                 for (_, r) in underlined.iter().filter(|(id, _)| *id == b.id) {
@@ -394,7 +404,7 @@ impl Element for DocElement {
                         if s < e {
                             let (x0, x1) = (l.x_for(ri, s), l.x_for(ri, e));
                             let y = text_origin.y + row.y + lh / 2. + super::spelling::line_below(l.m.font_size) + px(2.);
-                            window.paint_quad(fill(Bounds::new(point(text_origin.x + x0, y), size(x1 - x0, px(1.))), p.remark));
+                            window.paint_quad(fill(Bounds::new(point(text_origin.x + x0, y), size(x1 - x0, px(1.))), bp.remark));
                         }
                     }
                 }
@@ -408,7 +418,7 @@ impl Element for DocElement {
                         }
                         let (x0, x1) = (l.x_for(ri, s), l.x_for(ri, e));
                         let y = text_origin.y + row.y + lh / 2. + super::spelling::line_below(l.m.font_size);
-                        let line = UnderlineStyle { thickness: px(t.zoom.max(1.)), color: Some(p.squiggle), wavy: true };
+                        let line = UnderlineStyle { thickness: px(t.zoom.max(1.)), color: Some(bp.squiggle), wavy: true };
                         window.paint_underline(point(text_origin.x + x0, y), x1 - x0, &line);
                     }
                 }

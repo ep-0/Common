@@ -31,7 +31,8 @@ pub use palette::{CommandPalette, PageCommand, add_command, add_page_commands};
 pub use scroll::{around, scrolls};
 pub use working::{AnswerNow, WorkingLine};
 pub use workspace::{
-    EssayRow, Place, Screen, ScreenFactory, ScreenView, Workspace, set_empty_page_extra, set_place_reader, set_screen_factory,
+    EssayRow, Place, Screen, ScreenFactory, ScreenView, VideoRemote, Workspace, set_empty_page_extra, set_place_reader,
+    set_screen_factory,
 };
 
 /// The core handle every screen talks to.
@@ -63,6 +64,11 @@ pub fn init(cx: &mut App, core: Arc<dyn CoreApi>) {
     add_command(cx, "Open a book…", |window, cx| {
         if let Some(ws) = Workspace::global(cx) {
             ws.update(cx, |ws, cx| ws.ask_for_pdf(window, cx));
+        }
+    });
+    add_command(cx, "Open a video…", |window, cx| {
+        if let Some(ws) = Workspace::global(cx) {
+            ws.update(cx, |ws, cx| ws.ask_for_video(window, cx));
         }
     });
     cx.bind_keys(name_box::keymap());

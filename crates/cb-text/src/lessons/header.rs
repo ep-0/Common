@@ -52,7 +52,7 @@ pub(super) fn read<'a, 'l>(all: &'a [Line<'l>], course: &mut Course, problems: &
     let digits: String = format.chars().take_while(char::is_ascii_digit).collect();
     match digits.parse::<u32>() {
         Ok(n) if n > FORMAT => {
-            problems.stop(line, "these lessons need a newer version of Common.");
+            problems.stop(line, concat!("these lessons need a newer version of ", cb_types::app_name!(), "."));
             return None;
         }
         Ok(FORMAT) => {}

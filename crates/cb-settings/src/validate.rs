@@ -128,6 +128,23 @@ pub(crate) fn problems(s: &Settings) -> Vec<Problem> {
 
     out.range_f("/ui/ui_scale", f64::from(s.ui.ui_scale), 0.5, 3.0);
 
+    let v = &s.video;
+    out.range_i("/video/resume_delay_ms", v.resume_delay_ms, 500, 30_000);
+    out.range_i(
+        "/video/rewind_on_resume_secs",
+        v.rewind_on_resume_secs,
+        0,
+        15,
+    );
+    out.range_i("/video/pause_after_chars", v.pause_after_chars, 1, 10);
+    out.range_i("/video/skip_secs", v.skip_secs, 1, 60);
+    out.range_f(
+        "/video/default_speed",
+        f64::from(v.default_speed),
+        0.5,
+        2.5,
+    );
+
     out.0
 }
 
@@ -543,6 +560,23 @@ mod tests {
                 Box::new(|s| s.capture.global_hotkey = Some("win shift j".into())),
             ),
             ("/ui/ui_scale", Box::new(|s| s.ui.ui_scale = 0.0)),
+            (
+                "/video/resume_delay_ms",
+                Box::new(|s| s.video.resume_delay_ms = 100),
+            ),
+            (
+                "/video/rewind_on_resume_secs",
+                Box::new(|s| s.video.rewind_on_resume_secs = 30),
+            ),
+            (
+                "/video/pause_after_chars",
+                Box::new(|s| s.video.pause_after_chars = 0),
+            ),
+            ("/video/skip_secs", Box::new(|s| s.video.skip_secs = 0)),
+            (
+                "/video/default_speed",
+                Box::new(|s| s.video.default_speed = 4.0),
+            ),
         ];
         for (pointer, break_it) in cases {
             let mut s = valid();

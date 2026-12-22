@@ -11,7 +11,9 @@ use std::time::Duration;
 
 use cb_epub::{EpubError, Kind};
 use cb_richtext::{BlockId, Position, Selection};
-use cb_types::{BookFile, BookMark, BookMarkId, Timestamp};
+use cb_types::{
+    BookFile, BookMark, BookMarkId, Capture, EntryId, EntryKind, EntryOrigin, NoteSource, Provenance, Seed, Timestamp,
+};
 use cb_ui_kit::shell;
 use cb_ui_kit::theme::{c, colors, px};
 use cb_ui_richtext::RichTextView;
@@ -27,11 +29,11 @@ use gpui_kit::{
 
 use super::words::{escaped, insert_cited, quotation};
 use super::{
-    CONTEXT, CopyWords, FindInBook, FitWidth, LeaveBar, MarkWords, NameTheBook, Problem, QuoteInEssay, ReaderScreen,
-    SETTLED, ZoomIn, ZoomOut,
+    CONTEXT, CopyWords, DiscussWords, FindInBook, FitWidth, KeepInBook, LeaveBar, MarkWords, NameTheBook, Problem,
+    QuoteInEssay, ReaderScreen, SETTLED, ZoomIn, ZoomOut,
 };
-use crate::essay::last_essay;
-use crate::{page_width, set_status};
+use crate::essay::{last_essay, start_and_open};
+use crate::{NARROW, page_width, set_status};
 
 /// How long Find waits after a key before it looks through the book.
 const TYPED: Duration = Duration::from_millis(150);
@@ -422,8 +424,12 @@ impl ReaderScreen {
             v.use_studio_style(prose);
             v.read_only = true;
             v.name = "Text of the book".into();
-            let (quote, mark): (Box<dyn gpui_kit::Action>, Box<dyn gpui_kit::Action>) = (Box::new(QuoteInEssay), Box::new(MarkWords));
-            v.selection_commands = vec![("Quote in essay".into(), quote), ("Mark".into(), mark)];
+            v.selection_commands = vec![
+                ("Quote in essay".into(), Box::new(QuoteInEssay)),
+                ("Mark".into(), Box::new(MarkWords)),
+                ("Keep in Common Book".into(), Box::new(KeepInBook)),
+                ("Discuss".into(), Box::new(DiscussWords)),
+            ];
             // They act on the book, not on its text, so they are offered though the text can only be read.
             v.reading_commands = true;
             v
@@ -627,6 +633,43 @@ impl ReaderScreen {
         if let Some(passage) = self.epub_passage(cx) {
             self.mark_epub(&passage, window, cx);
         }
+    }
+
+    /// Keeps the selected words as a quotation in the Common Book, with the book and chapter.
+    pub fn keep_epub_as_note(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(p), Some(row)) = (self.epub_passage(cx), self.row.as_ref()) else { return };
+        let source = NoteSource { author: row.author.clone(), work: row.name(), year: None };
+        let kept = cb_ui_kit::core(cx).capture(Capture {
+            id: EntryId::new(),
+            text: p.words,
+            origin: EntryOrigin::QuickCapture,
+            kind_hint: Some((EntryKind::Quote, Provenance::User)),
+            author: source.author.clone(),
+            work: Some(source.work.clone()),
+            locator: Some(p.place.clone()),
+            user_source: Some(format!("{}, {}", source.line(), p.place)),
+            tags: Vec::new(),
+            private: false,
+            enrich: true,
+            context: None,
+        });
+        cx.spawn_in(window, async move |_, cx| {
+            let said = match kept.await {
+                Ok(_) => "Kept in the Common Book".to_owned(),
+                Err(e) => format!("Couldn't keep it: {}", e.title),
+            };
+            cx.update(|window, cx| set_status(window, cx, said)).ok();
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// Begins a dialogue about the selected words.
+    pub fn discuss_epub(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(p), Some(row)) = (self.epub_passage(cx), self.row.as_ref()) else { return };
+        let author = row.author.as_deref().map(|a| format!("{a}, ")).unwrap_or_default();
+        let text = format!("\u{201c}{}\u{201d}\n\n{author}{}, {}", p.words, row.name(), p.place);
+        start_and_open(Seed::Text(text), None, |_, _| {}, window, cx);
     }
 
     /// Marks the words in the book, in each of their chapters, unless they are marked already.
@@ -913,20 +956,22 @@ impl ReaderScreen {
             .on_action(cx.listener(|this, _: &FindInBook, window, cx| this.find_epub(window, cx)))
             .on_action(cx.listener(|this, _: &QuoteInEssay, window, cx| this.quote_epub(window, cx)))
             .on_action(cx.listener(|this, _: &MarkWords, window, cx| this.mark_selected_epub(window, cx)))
+            .on_action(cx.listener(|this, _: &KeepInBook, window, cx| this.keep_epub_as_note(window, cx)))
+            .on_action(cx.listener(|this, _: &DiscussWords, window, cx| this.discuss_epub(window, cx)))
             .on_action(cx.listener(|this, _: &CopyWords, _, cx| this.copy_epub(cx)))
             .on_action(cx.listener(|this, _: &LeaveBar, window, cx| this.leave_bar_epub(window, cx)))
             .on_action(cx.listener(|this, _: &ZoomIn, _, cx| this.zoom_epub(Some(1.1), cx)))
             .on_action(cx.listener(|this, _: &ZoomOut, _, cx| this.zoom_epub(Some(1. / 1.1), cx)))
             .on_action(cx.listener(|this, _: &FitWidth, _, cx| this.zoom_epub(None, cx)))
             .on_action(cx.listener(|this, _: &NameTheBook, window, cx| this.ask_for_names(window, cx)))
-            .child(self.render_epub_bar(cx))
+            .child(self.render_epub_bar(width, cx))
             .children(self.render_epub_finding(cx))
             .children(self.render_naming(cx))
             .child(body)
             .into_any_element()
     }
 
-    fn render_epub_bar(&self, cx: &mut Context<Self>) -> Div {
+    fn render_epub_bar(&self, width: f32, cx: &mut Context<Self>) -> Div {
         let title = self.row.as_ref().map(BookFile::name).unwrap_or_default();
         let bar = div()
             .flex_none()
@@ -945,6 +990,8 @@ impl ReaderScreen {
         let Some(e) = self.epub.as_ref().filter(|_| self.problem.is_none()) else { return bar };
         let me = cx.entity().downgrade();
         let selected = !e.view.read(cx).editor.selection().is_collapsed();
+        // On a narrow page Keep and Discuss would push the last buttons out of it. A right click has them too.
+        let roomy = selected && width >= NARROW;
         let quote = selected.then(|| {
             Button::new("quote-in-essay").label("Quote in essay").small().primary().on_click(cx.listener(
                 |this: &mut Self, _, window, cx| this.quote_epub(window, cx),
@@ -954,6 +1001,21 @@ impl ReaderScreen {
             Button::new("mark-words").label("Mark").small().ghost().on_click(cx.listener(
                 |this: &mut Self, _, window, cx| this.mark_selected_epub(window, cx),
             ))
+        });
+        let keep = roomy.then(|| {
+            Button::new("keep-epub-words")
+                .label("Keep")
+                .tooltip("Keep in Common Book")
+                .small()
+                .ghost()
+                .on_click(cx.listener(|this: &mut Self, _, window, cx| this.keep_epub_as_note(window, cx)))
+        });
+        let discuss = roomy.then(|| {
+            Button::new("discuss-epub-words")
+                .label("Discuss")
+                .small()
+                .ghost()
+                .on_click(cx.listener(|this: &mut Self, _, window, cx| this.discuss_epub(window, cx)))
         });
         // The caret was put in a marked passage.
         let unmark = (!selected && self.epub_mark_at_caret(cx).is_some()).then(|| {
@@ -991,6 +1053,8 @@ impl ReaderScreen {
         );
         bar.children(quote)
             .children(mark)
+            .children(keep)
+            .children(discuss)
             .children(unmark)
             .children(contents)
             .child(icon("find-in-book", IconName::Search, "Find").on_click(cx.listener(|this, _, window, cx| this.find_epub(window, cx))))

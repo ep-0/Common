@@ -210,9 +210,19 @@ proposed: typewriter scrolling, citation styles.
 43. [x] **Scanned books** (M): pages that are only pictures get their words from Windows' own text recognition, on this PC, so they
     can be selected, found and quoted. What was read is kept for the next opening. Tried on a real 1907 scan.
 44. [x] **EPUB beside the essay** (M): "Open a book…" takes .epub too; quoted with the book or chapter ("bk. VII", "bk. I, ch. 2").
-    Not yet: the floating bar under a selection, "Discuss" and "Keep in Common Book" for EPUB words.
+    Selection actions now include "Keep in Common Book" and "Discuss" alongside "Quote in essay" and "Mark".
 45. [x] **Finish the book reader** (S): PDF and EPUB files dropped on the window open; a quoted book is a work like other sources,
     cited in the chosen style and listed by "Add bibliography".
+
+## Added on 2026-12-21
+
+Focused additions borrowed from strong writing and thinking tools, each ignorable until asked for:
+
+46. [x] **Paragraph focus dimming** (S; iA Writer / Ulysses): dim paragraphs outside the current selection while drafting (`Ctrl+Shift+D`, essay `⋯` menu, Settings -> Essays).
+47. [x] **Two unrelated notes** (M; Zettelkasten / Oblique Strategies): "Pair two" in Common Book (`Ctrl+Alt+R` or Command Palette) sets two distant notes side by side to spark a new essay or dialogue, with "Draw another" (`R`) and no AI required.
+48. [x] **Quiet essay word target** (S; Ulysses / Scrivener): "Target length…" in the essay's `⋯` menu or Command Palette sets a per-essay word target saved in `session.json`; the status bar quietly reads "420 of 1,500 words" or "1,500 of 1,500 words · reached".
+49. [x] **Working pinned notes** (S; Bear): pinning a note in Common Book now floats it to the top under a quiet "Pinned" heading across non-archived views, with matching SQLite and `FakeCore` ordering.
+50. [x] **EPUB Keep & Discuss** (S): selecting words in an EPUB now offers "Keep in Common Book" and "Discuss" in the toolbar and right-click menu, matching PDF books.
 
 ## Later, if people ask
 

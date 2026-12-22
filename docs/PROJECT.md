@@ -25,8 +25,7 @@ window crates, one binary and one tool (`xtask`). The window is drawn with gpui 
 web view. The model is Qwen, run by [Ollama](https://ollama.com) on the same PC. Nothing of the person's writing goes to an online
 model.
 
-**State:** working and in daily use by one person, installed as `dist\Common.exe` (built on 2026-12-20, before the clean-up of
-2026-12-21). Everything is on the git branch `master`, and since 2026-12-21 also in a private repository on GitHub. What is not
+**State:** working and in daily use by one person, installed as a commercial app would be (§4). Everything is on the git branch `master`, and since 2026-12-21 also in a private repository on GitHub. What is not
 pushed is only in this folder: look at `git status` before any `stash`, `reset` or `clean`. Not on sale: no installer, signature or
 updates (§11).
 
@@ -40,12 +39,13 @@ updates (§11).
 
 | Part | What the person can do |
 |---|---|
-| Essays | Write in a WYSIWYG editor with a toolbar; title, three heading levels, lists, quotes, links, footnotes, a bibliography (Chicago, MLA, APA); find and replace; spell check that knows words of philosophy; focus mode; folders on disk; version history; trash with undo; export to Word and PDF, print |
+| Essays | Write in a WYSIWYG editor with a toolbar; title, three heading levels, lists, quotes, links, footnotes, a bibliography (Chicago, MLA, APA); find and replace; spell check that knows words of philosophy; focus mode and paragraph focus dimming; quiet per-essay word target; folders on disk; version history; trash with undo; export to Word and PDF, print |
 | While drafting | Mark a gap and come back to it; put passages aside; write remarks in the margin; number premises that renumber themselves; follow one word through the essay; write the argument out in steps; keep objections until answered; leave a line on where one stopped; see what one has written about this before |
-| Common Book | Catch a thought from anywhere (Ctrl+Alt+J, over any program); quotations recognised with their source and never reworded; reworded notes with the original one click away; tags, related notes, further reading; an inbox gone through one at a time; questions that gather the notes that bear on them |
+| Common Book | Catch a thought from anywhere (Ctrl+Alt+J, over any program); quotations recognised with their source and never reworded; reworded notes with the original one click away; tags, related notes, further reading; pinned notes kept at the top; an inbox gone through one at a time; pair two unrelated notes side by side to spark a new essay or dialogue; questions that gather the notes that bear on them |
 | Dialogues | six ways of talking (open, Socratic, devil's advocate, steelman, clarify, critical reader of the essay; the code knows nine more that are not offered, but stored dialogues may use them); four steps of how long the model may think; replies shown only when complete; points kept as notes or objections |
-| Lessons | Study a book chapter by chapter from a lesson file: Descartes' *Meditations* and *Gödel, Escher, Bach* are included; others can be added from a file or the clipboard |
-| Books beside the essay | Open a PDF or EPUB; quote selected words into the essay with a proper footnote (page, or Stephanus/Bekker number for Plato and Aristotle, or "bk. VII"); mark passages; go from a quotation back to its page; read scanned pages with Windows' own text recognition |
+| Lessons | Study a book chapter by chapter from a lesson file: Descartes' *Meditations*, *Gödel, Escher, Bach*, Hegel's *The Phenomenology of Spirit*, Steinbeck's *East of Eden*, and Liu Cixin's *The Three-Body Problem* are included; others can be added from a file or the clipboard |
+| Books beside the essay | Open a PDF or EPUB; quote selected words into the essay with a proper footnote (page, or Stephanus/Bekker number for Plato and Aristotle, or "bk. VII"); mark passages, keep them in Common Book, or discuss them; go from a quotation back to its page; read scanned pages with Windows' own text recognition |
+| Videos beside the essay | Open a local video file (`Ctrl+Alt+V`, command palette, or drag-and-drop) beside an essay or notes; automatically pause playback when typing in the other pane or Quick Capture and resume with a short rewind after typing pauses (all customizable in Settings → Video); insert `[m:ss]` timestamps into the open essay (`Ctrl+Alt+T`) with clickable timeline bookmarks, keep timestamped notes in Common Book, and control playback from any pane (`Alt+Space`, `Alt+Left`/`Alt+Right`) |
 | The whole | Two pages side by side; dark and light look, four text sizes; daily backups and restore; reopens where one left off; one copy at a time |
 
 ### What it does not do, by decision
@@ -105,9 +105,11 @@ tools\scripts\quiet_trial.ps1                           # starts and closes that
 | `shots.ps1 -Look light -Screens "essay","book+"` | Pictures of screens from the example, without a window. It does not build: run `cargo.ps1 "build -p cb-ui-screens --example prototype"` first, after every change, or it shows the old one |
 | `trials.ps1` | The trials on two real books (§9) |
 
-**Installing** is copying `target\release\common.exe` over `dist\Common.exe` while the app is closed. First copy the old one to
-`dist\previous\`. (`cargo xtask dist` and `cargo xtask install` also exist, for `dist\Common\` and `%LOCALAPPDATA%\Programs`; the
-person does not use them.)
+**Installing** (since 2026-12-21) is `tools\scripts\cargo.ps1 "xtask install"` while the app is closed. It builds the release,
+puts it at `%LOCALAPPDATA%\Programs\Common Desktop\Common.exe` and makes the Start Menu entry "Common"; `xtask install
+--uninstall` takes both away and leaves notes and essays. First copy the installed one to `dist\previous\`. Do it in the person's
+own terminal, not in the shell of an agent inside the Claude desktop app: that shell has a private copy of these folders. (Until
+then the app was `dist\Common.exe`, started from there.)
 
 **Going back after a new migration** takes more than the old program, which refuses a database that a newer one has migrated. With
 the person's yes: in the new app, Settings → Backups → the one marked "Before an update" → Restore → "At the next start" (not
@@ -193,7 +195,7 @@ a gap is `[?words]`, a premise `(@label) words`, a citation `[@key]`, a footnote
 - Beside them: tags, `resources` (further reading), `entry_links`, `embeddings`, `stage_status` (what has been done to each note),
   full-text tables.
 
-Not all of it is shown: `starred` is stored but has no button, and "Pin" has a button but changes nothing in the list. Look in
+Not all of it is shown: `starred` is stored but has no button. Pinned notes float to the top of non-archived Common Book views under a quiet "Pinned" heading. Look in
 `cb-types/src/entry.rs` before adding a column. To add a yes/no fact, follow `private`: `EntrySummary` and `EntryPatch` there,
 `cb-store/src/repo/shared.rs` (columns are read by number: add yours last), `repo/entries.rs`, the fake's `entries.rs`, `book.rs`.
 
@@ -206,7 +208,7 @@ the program knows is refused. 9 and 11 make and drop the table of the removed su
 
 | Where | What |
 |---|---|
-| `%APPDATA%\Common\config` | `settings.json`, `session.json` (open tabs), `secrets.bin`, `user.dic` |
+| `%APPDATA%\Common\config` | `settings.json`, `session.json` (open tabs and essay word targets), `secrets.bin`, `user.dic` |
 | `%LOCALAPPDATA%\Common\data` | `commonbook.sqlite3`, `logs\common.YYYY-MM-DD.log`, `recovery\` (unsaved text), `capture\` (journal of caught thoughts), `backups\`, `cache\` (print files, words read from scans) |
 
 `CB_HOME=<folder>` puts all of it, and Documents, under one folder. Settings keep keys they do not know and never overwrite a
@@ -288,7 +290,7 @@ is killed. Models in an Ollama that is not ours then stay loaded until their tim
 
 Screens are in `ui/cb-ui-screens/src/`: `essay.rs` and `essay/`, `book.rs` (Common Book), `dialogue.rs`, `lessons/`, `reader.rs`
 (books), `capture.rs`, `anywhere.rs` (the box over other programs), `settings.rs`, `history.rs`, `trash.rs`, `insert.rs`,
-`welcome.rs`. The frame around them (sidebar, tabs, two sides, status line) is `ui/cb-ui-kit/src/workspace.rs` and its folder; the
+`welcome.rs`, `video.rs` (lectures). The frame around them (sidebar, tabs, two sides, status line) is `ui/cb-ui-kit/src/workspace.rs` and its folder; the
 command palette is `palette.rs` beside it. The kit never depends on the screens; they register a `ScreenFactory`.
 
 - Colours are tokens with a dark and a light value (`theme.rs`), lengths go through `px()` so text size scales, icons must be
@@ -302,13 +304,16 @@ command palette is `palette.rs` beside it. The kit never depends on the screens;
 | Keys | Do |
 |---|---|
 | Ctrl+P / Ctrl+Shift+P | Search everything / commands only |
-| Ctrl+N, Ctrl+E, Ctrl+Alt+O, Ctrl+, | New essay, Common Book, open a book, Settings |
+| Ctrl+N, Ctrl+E, Ctrl+Alt+O, Ctrl+Alt+V, Ctrl+, | New essay, Common Book, open a book, open a video, Settings |
+| Alt+Space, Alt+Left/Right, Ctrl+Alt+T | While a video is open, from any page: play or pause, skip, put the time in the essay |
 | Ctrl+J; Ctrl+Alt+J anywhere | Catch a thought |
 | Ctrl+; or Ctrl+Shift+I | Insert from Common Book |
 | Ctrl+Alt+0…3, Ctrl+Shift+7/8/9, Ctrl+Shift+. | Paragraph styles, lists, quote |
 | Ctrl+Alt+F, Ctrl+Shift+6 | Footnote, numbered premise |
 | Ctrl+Shift+G, Ctrl+G | Mark a gap, next gap (in a book: go to page) |
 | Ctrl+Shift+F, Ctrl+Shift+X | Follow a word, put a passage aside |
+| Ctrl+Shift+D | Dim other paragraphs (essay focus) |
+| Ctrl+Alt+R in Common Book | Pair two unrelated notes |
 | Ctrl+Alt+M, Ctrl+Alt+W, Ctrl+Alt+L | Remark in the margin, what have I written, leave a note for next time |
 | Ctrl+F, Ctrl+H, F3 | Find, replace, next |
 | Ctrl+Alt+Left/Right, F6 | Move the page to a side, switch sides |
@@ -316,14 +321,14 @@ command palette is `palette.rs` beside it. The kit never depends on the screens;
 | F11, F2, Ctrl+Shift+E | Focus mode, rename, export to Word |
 
 **Looking at a screen without opening a window:** the `prototype` example reads `CB_SCREEN` (`essay`, `book`, `dialogue`,
-`settings`, `welcome`, `capture`, `trash`, `lessons`, `reading` for the book in `CB_PDF`, `capture-window`; `+` after it shows it
+`settings`, `welcome`, `capture`, `trash`, `lessons`, `reading` for the book in `CB_PDF`, `video` for `CB_VIDEO`, `capture-window`; `+` after it shows it
 in use), `CB_LOOK=light`, `CB_TEXT=1.3`, `CB_SIZE=1440x900`, `CB_BAR` (situations, such as `menu` for a note's menu: search
 `CB_BAR=` in `examples/prototype.rs`), `CB_PDF`, `CB_OPEN`, `CB_DO="press ctrl-h; type x; click X Y"`, and with `CB_SHOT=file.png`
 writes a picture and ends. The app itself takes the first five of `CB_SCREEN`, and `CB_LOG=debug`.
 
 ## 9 Tests
 
-2,367 tests, all passing (2026-12-21), and 31 ignored; a full run needs no network, model or window.
+2,417 tests, all passing (2026-12-21), and 33 ignored; a full run needs no network, model or window.
 
 - The core is tested on a pretend Ollama and pretend web sites (`cb-testkit`, `testdata/scholar`); the window on `FakeCore`,
   headless, driven by keys and clicks (`ui/cb-ui-screens/tests/common/mod.rs`).
@@ -342,6 +347,7 @@ Some test nothing by default. Those in the first three rows pass without doing a
 | `CB_IT_OLLAMA_SPAWN=1` | Starting a real Ollama: `cb-ollama-host/tests/spawn_live.rs` |
 | `CB_LIVE_NET=1` or `CB_IT_NET=1` | The real scholarly sites: `cb-scholar` |
 | `CB_REAL_EPUB`, `CB_REAL_SCAN`, `CB_REAL_OUT`, `CB_REAL_PAGES` | Real books: run `tools\scripts\trials.ps1`. The books (Plato's *Dialogues*, Standard Ebooks; Taylor's *Aristotle on his Predecessors*, 1907, Internet Archive) are in `testdata\real-books`, not in git |
+| `CB_REAL_VIDEO=<folder>` | Real videos through Windows' own player: `cb-ui-screens/tests/real_video.rs` (run after any change of `video/player.rs`; a name with a letter such as ä belongs in the folder) |
 | nothing | Known faults waiting to be fixed: `cb-llm/tests/review_*.rs`, `cb-prompts/tests/review_adversarial.rs`; timing tests for release builds |
 
 To see what the real model says: the examples `compare` and `lesson_talks` in `crates/cb-core/examples/` (how to run them is at
@@ -372,7 +378,7 @@ Open in `docs/TODO.md`:
 - An hour with a real screen reader (Narrator, NVDA). Real dragging with a mouse, OneDrive folders and catching selected text from
   every browser were not tried by hand either, nor the downloads of models, nor a Word file with footnotes opened in Word. Never
   judged on the real model: how good the notes in one request are (§7.1), the critical reader, and "Keep what you worked out".
-- EPUB lacks the bar under a selection, "Discuss" and "Keep in Common Book".
+- EPUB lacks the floating bar under a selection (selection bar buttons and right-click commands now include "Keep in Common Book" and "Discuss").
 - **Ready to sell** (left alone until asked): check the name ("Common App" is a registered trademark, for college essays);
   installer, signature, updates; setting up Ollama and the models for the buyer; OpenAlex without a key; a proper review of
   renaming, saving, deletion, backup and the move of data (built after the tag `full-rigor-checkpoint`, with fewer reviews);
@@ -392,7 +398,7 @@ Known small faults:
 - A line of only a year at the foot of a page is taken for its number; a one-line note under double-spaced text is not recognised;
   translators that a catalogue lists with no role stay as authors.
 - The journal of caught thoughts is never shortened. "Yesterday" means 24 to 48 hours ago, and dates of older notes are those of
-  UTC. A search hit on a note opens Common Book without picking the note. "Pin" on a note does nothing one can see.
+  UTC. A search hit on a note opens Common Book without picking the note.
 - `CoreApi::retry` answers "Not available in this prototype"; comments marked `TODO(prototype)` in the core say what is missing
   where.
 

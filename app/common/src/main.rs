@@ -273,6 +273,8 @@ fn install_close_handler(
         let api = Arc::clone(&api);
         let slot = Rc::clone(&slot);
         let again = Rc::clone(&again);
+        // Before what is open is remembered. It would be heard until everything is shut down.
+        cb_ui_screens::video::pause_all(cx);
         let mut unsaved = cb_ui_screens::save_open_essays(cx);
         // After the essays: one that gets its file only now is remembered too, and one that was never begun is not.
         if let Some(workspace) = Workspace::global(cx) {

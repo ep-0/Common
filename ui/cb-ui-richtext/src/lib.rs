@@ -229,9 +229,22 @@ impl Shared {
     }
 
     pub fn layout(&mut self, b: &cb_richtext::Block, width: Pixels, t: &Typography, p: &Palette, window: &Window) -> Rc<BlockLayout> {
+        self.layout_dimmed(b, width, t, p, false, window)
+    }
+
+    pub(crate) fn layout_dimmed(
+        &mut self,
+        b: &cb_richtext::Block,
+        width: Pixels,
+        t: &Typography,
+        p: &Palette,
+        dimmed: bool,
+        window: &Window,
+    ) -> Rc<BlockLayout> {
         let (shown, above) = (self.numbers.shown(b), self.numbers.above(b, t));
         if let Some(l) = self.cache.get(&b.id)
             && l.matches(b, width, t.zoom)
+            && l.dimmed == dimmed
             && l.above == above
             && shown.as_ref().is_none_or(|s| *s == *l.text)
         {
@@ -241,7 +254,7 @@ impl Shared {
         // The stale entry stays alive until the new layout is built, so its shaped pieces are
         // still in gpui's line-layout cache; its segment ends are offered for reuse.
         let prev = self.cache.get(&b.id).filter(|l| l.zoom == t.zoom).cloned();
-        let l = Rc::new(layout_shown(b, shown, above, width, t, p, window, prev.as_deref(), true));
+        let l = Rc::new(layout_shown(b, shown, above, width, t, p, dimmed, window, prev.as_deref(), true));
         self.cache.insert(b.id, l.clone());
         l
     }
@@ -307,6 +320,10 @@ pub struct RichTextView {
     pub smart_punctuation: bool,
     /// The line with the caret stays in the middle of the screen while one types and moves by keyboard.
     pub keep_in_middle: bool,
+    /// Paragraphs other than the one with the caret are dimmed while writing.
+    pub dim_inactive: bool,
+    /// Another essay is being written beside this one, which is only read meanwhile: nothing in it is dimmed.
+    pub set_aside: bool,
     /// Find matches painted under the text (set by the find bar).
     pub highlights: Vec<(BlockId, Range<usize>)>,
     /// Passages with a quiet line under them.
@@ -396,6 +413,8 @@ impl RichTextView {
             is_essay: false,
             smart_punctuation: false,
             keep_in_middle: false,
+            dim_inactive: false,
+            set_aside: false,
             highlights: Vec::new(),
             underlined: Vec::new(),
             bar: None,

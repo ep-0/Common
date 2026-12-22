@@ -14,6 +14,7 @@ mod session;
 mod sides;
 
 pub use dragging::DropTarget;
+pub use pdf::Dropped;
 pub use session::{Place, set_place_reader};
 
 use std::path::{Path, PathBuf};
@@ -51,7 +52,8 @@ const UNDO_SHOWN: Duration = Duration::from_secs(60);
 actions!(
     studio,
     [NewEssay, OpenBook, OpenSettings, Capture, OpenPalette, OpenPaletteCommands,
-        CloseTab, NextTab, PrevTab, ToggleSidebar, CloseOverlay, NextControl, PreviousControl, RenameRow, DeleteRow, OpenPdf]
+        CloseTab, NextTab, PrevTab, ToggleSidebar, CloseOverlay, NextControl, PreviousControl, RenameRow, DeleteRow,
+        OpenPdf, OpenVideo, VideoPlayPause, VideoSkipBack, VideoSkipForward, InsertVideoTimestamp]
 );
 
 pub fn keymap() -> Vec<KeyBinding> {
@@ -63,6 +65,11 @@ pub fn keymap() -> Vec<KeyBinding> {
         KeyBinding::new("ctrl-shift-p", OpenPaletteCommands, c),
         KeyBinding::new("ctrl-e", OpenBook, c),
         KeyBinding::new("ctrl-alt-o", OpenPdf, c),
+        KeyBinding::new("ctrl-alt-v", OpenVideo, c),
+        KeyBinding::new("alt-space", VideoPlayPause, c),
+        KeyBinding::new("alt-left", VideoSkipBack, c),
+        KeyBinding::new("alt-right", VideoSkipForward, c),
+        KeyBinding::new("ctrl-alt-t", InsertVideoTimestamp, c),
         KeyBinding::new("ctrl-w", CloseTab, c),
         KeyBinding::new("ctrl-tab", NextTab, c),
         KeyBinding::new("ctrl-shift-tab", PrevTab, c),
@@ -85,6 +92,15 @@ pub fn keymap() -> Vec<KeyBinding> {
     keys
 }
 
+/// Global lecture-video controls that can be triggered while typing in another pane without leaving the editor.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VideoRemote {
+    PlayPause,
+    SkipBack,
+    SkipForward,
+    InsertTimestamp,
+}
+
 /// Events the workspace emits for screens that want them.
 #[derive(Clone, Debug, PartialEq)]
 pub enum WorkspaceEvent {
@@ -92,6 +108,14 @@ pub enum WorkspaceEvent {
     ShowLocalAi,
     /// A backup was restored; Settings shows what came of it.
     ShowBackups,
+    /// Settings was opened from a video tab; Settings shows the Video page.
+    ShowVideo,
+    /// The user typed a character in another pane (or Quick Capture) while a video tab is visible.
+    TypingActivity { in_capture: bool },
+    /// The Quick Capture overlay opened while a video tab may be playing.
+    CaptureOpened,
+    /// A workspace-wide video control shortcut (`Alt+Space`, `Alt+Left/Right`, `Ctrl+Alt+T`) was pressed.
+    VideoRemote(VideoRemote),
 }
 
 /// The window narrower than this collapses the sidebar (studio-ui.md §2.1).
@@ -110,6 +134,8 @@ pub enum Screen {
     Lessons { id: Option<cb_types::CourseId> },
     /// A book, a PDF file, that is read beside an essay.
     Reading { id: cb_types::BookId },
+    /// A local video file (lecture, talk, seminar) watched beside an essay or notes.
+    Video { path: PathBuf },
     /// The same essay again, to be read while it is written on the other side. Nothing can be typed in it.
     EssayBeside { doc: DocId },
     /// What was deleted and can be brought back.
@@ -136,6 +162,13 @@ impl Screen {
             Screen::Settings => "Settings".into(),
             Screen::Lessons { .. } => "Lessons".into(),
             Screen::Reading { .. } => "Book".into(),
+            Screen::Video { path } => path
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or("Video")
+                .to_owned()
+                .into(),
             Screen::Trash => "Trash".into(),
             Screen::Capture => "Capture".into(),
         }
@@ -151,6 +184,7 @@ impl Screen {
             Screen::Settings => IconName::Settings,
             Screen::Lessons { .. } => IconName::BookMarked,
             Screen::Reading { .. } => IconName::BookOpen,
+            Screen::Video { .. } => IconName::Film,
             Screen::Trash => IconName::Trash,
             Screen::Capture => IconName::Plus,
         }
@@ -169,6 +203,7 @@ impl Screen {
             (Screen::History { doc: a, .. }, Screen::History { doc: b, .. }) => a == b,
             (Screen::Lessons { id: a }, Screen::Lessons { id: b }) => a == b,
             (Screen::Reading { id: a }, Screen::Reading { id: b }) => a == b,
+            (Screen::Video { path: a }, Screen::Video { path: b }) => a == b,
             (Screen::EssayBeside { doc: a }, Screen::EssayBeside { doc: b }) => a == b,
             (a, b) => a.is_singleton() && a == b,
         }
@@ -280,6 +315,8 @@ pub struct Workspace {
     reopening: bool,
     /// Where the pages that were opened again were left, until their text is there.
     places: std::collections::HashMap<EntityId, (usize, f32)>,
+    /// Quiet word targets set per essay.
+    doc_targets: std::collections::BTreeMap<DocId, u32>,
     /// What was written last of what is open, and the wait before it is written again.
     remembered: Option<cb_types::SessionState>,
     remembering: Option<Task<()>>,
@@ -322,6 +359,7 @@ impl Workspace {
             }
         });
         let given_up = Self::give_up_drags(cx);
+        let typing = Self::observe_typing(cx);
         // The event pump delivers SystemStatus changes; this slow poll is only a fallback for a core that
         // emits none (e.g. FakeCore before any change).
         let poll = cx.spawn(async move |this, cx| {
@@ -366,6 +404,7 @@ impl Workspace {
             all_dialogues: false,
             reopening: false,
             places: std::collections::HashMap::new(),
+            doc_targets: std::collections::BTreeMap::new(),
             remembered: None,
             remembering: None,
             renaming: None,
@@ -379,8 +418,67 @@ impl Workspace {
             window: window.window_handle(),
             _poll: poll,
             _notice_timer: None,
-            _subs: vec![sub, appearance, focus_lost, woken, given_up],
+            _subs: vec![sub, appearance, focus_lost, woken, given_up, typing],
         }
+    }
+
+    fn has_video(&self) -> bool {
+        self.tabs.iter().any(|t| matches!(t.screen, Screen::Video { .. }))
+    }
+
+    /// Whether the capture box is open over the pages.
+    pub fn capture_open(&self) -> bool {
+        self.overlay.is_some() && self.overlay_screen == Some(Screen::Capture)
+    }
+
+    /// Watches for typing keystrokes in another pane (e.g., an essay) or in Quick Capture while a video is open,
+    /// and notifies subscribers without blocking or consuming the keystroke.
+    fn observe_typing(cx: &mut Context<Self>) -> Subscription {
+        let me = cx.entity().downgrade();
+        cx.intercept_keystrokes(move |e, window, cx| {
+            // Only in a text box or an essay. Elsewhere a letter or Space is a command: it turns a page, or keeps a note.
+            if !e.context_stack.iter().any(|c| c.contains("Input") || c.contains("RichText")) {
+                return;
+            }
+            let m = e.keystroke.modifiers;
+            // A letter that is typed with AltGr comes with Ctrl and Alt.
+            let typed = e.input_preference == gpui_kit::InputPreference::CharacterInput
+                || is_typing_keystroke(
+                    e.keystroke.key.as_str(),
+                    e.keystroke.key_char.as_deref(),
+                    m.control,
+                    m.alt,
+                    m.platform,
+                );
+            if !typed {
+                return;
+            }
+            me.update(cx, |ws, cx| {
+                // Hidden or not: it is heard.
+                if !ws.has_video() {
+                    return;
+                }
+                // The capture box over other programs is a window of its own.
+                if window.window_handle() != ws.window {
+                    cx.emit(WorkspaceEvent::TypingActivity { in_capture: true });
+                    return;
+                }
+                if ws.overlay.is_some() {
+                    if ws.capture_open() {
+                        cx.emit(WorkspaceEvent::TypingActivity { in_capture: true });
+                    }
+                    return;
+                }
+                let video_in_focus = ws.tabs.iter().any(|t| {
+                    matches!(t.screen, Screen::Video { .. })
+                        && (ws.in_use(t.id()) || t.here.contains_focused(window, cx))
+                });
+                if !video_in_focus {
+                    cx.emit(WorkspaceEvent::TypingActivity { in_capture: false });
+                }
+            })
+            .ok();
+        })
     }
 
     /// Routes one core event (studio-ui.md §2.4, §8.1).
@@ -562,11 +660,18 @@ impl Workspace {
                 if let Some(f) = self.overlay.as_ref().and_then(|o| o.focus.clone()) {
                     window.focus(&f, cx);
                 }
+                if screen == Screen::Capture {
+                    cx.emit(WorkspaceEvent::CaptureOpened);
+                }
                 return;
             }
+            let is_capture = screen == Screen::Capture;
             let view = build(&screen, window, cx);
             self.show_overlay(view, window, cx);
             self.overlay_screen = Some(screen);
+            if is_capture {
+                cx.emit(WorkspaceEvent::CaptureOpened);
+            }
             return;
         }
         if let Some(ix) = self.tabs.iter().position(|t| t.screen.same_tab(&screen)) {
@@ -687,6 +792,12 @@ impl Workspace {
     pub fn show_backups(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.open(Screen::Settings, window, cx);
         cx.emit(WorkspaceEvent::ShowBackups);
+    }
+
+    /// Opens Settings on the page about lecture videos and typing auto-pause.
+    pub fn show_video_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open(Screen::Settings, window, cx);
+        cx.emit(WorkspaceEvent::ShowVideo);
     }
 
     pub fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
@@ -1295,6 +1406,21 @@ fn page<A: 'static>(
     })
 }
 
+/// A key for the video, from any page. Without a video it does what it always did: Alt+Space opens the window's menu.
+fn video_key<A: 'static>(
+    cx: &mut Context<Workspace>,
+    what: VideoRemote,
+) -> impl Fn(&A, &mut Window, &mut App) + 'static {
+    cx.listener(move |ws, _: &A, _, cx| {
+        if !ws.has_video() {
+            cx.propagate();
+        } else if what != VideoRemote::InsertTimestamp || !ws.has_overlay() {
+            // Behind a dialog nobody sees what is written in the essay. To play and to skip change no text.
+            cx.emit(WorkspaceEvent::VideoRemote(what));
+        }
+    })
+}
+
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // Below 1024 px (of the window, whatever the text size) the sidebar collapses by itself (studio-ui.md §2.1)
@@ -1351,6 +1477,11 @@ impl Render for Workspace {
             .on_action(page(cx, |ws, _: &NewEssay, window, cx| ws.open(Screen::Essay { doc: None }, window, cx)))
             .on_action(page(cx, |ws, _: &OpenBook, window, cx| ws.open(Screen::Book, window, cx)))
             .on_action(page(cx, |ws, _: &OpenPdf, window, cx| ws.ask_for_pdf(window, cx)))
+            .on_action(page(cx, |ws, _: &OpenVideo, window, cx| ws.ask_for_video(window, cx)))
+            .on_action(video_key::<VideoPlayPause>(cx, VideoRemote::PlayPause))
+            .on_action(video_key::<VideoSkipBack>(cx, VideoRemote::SkipBack))
+            .on_action(video_key::<VideoSkipForward>(cx, VideoRemote::SkipForward))
+            .on_action(video_key::<InsertVideoTimestamp>(cx, VideoRemote::InsertTimestamp))
             .on_drop(cx.listener(|ws, files: &gpui_kit::ExternalPaths, window, cx| ws.dropped(files.paths(), window, cx)))
             .on_action(page(cx, |ws, _: &OpenSettings, window, cx| ws.open(Screen::Settings, window, cx)))
             .on_action(cx.listener(|ws, _: &Capture, window, cx| ws.open(Screen::Capture, window, cx)))
@@ -1424,3 +1555,69 @@ impl Render for Workspace {
             }))
     }
 }
+
+/// Whether a keystroke counts as typing text (for auto-pausing a lecture video while taking notes).
+/// Navigation keys, function keys, modifier shortcuts, and Escape are ignored so scrolling or
+/// switching panes never interrupts playback.
+pub fn is_typing_keystroke(
+    key: &str,
+    key_char: Option<&str>,
+    ctrl: bool,
+    alt: bool,
+    platform: bool,
+) -> bool {
+    if ctrl || alt || platform {
+        return false;
+    }
+    if matches!(key, "backspace" | "delete" | "enter" | "space") {
+        return true;
+    }
+    if let Some(ch) = key_char
+        && !ch.is_empty()
+        && !ch.chars().all(char::is_control)
+    {
+        return true;
+    }
+    key.chars().count() == 1 && !key.chars().all(char::is_control)
+}
+
+#[cfg(test)]
+mod video_tests {
+    use std::path::PathBuf;
+
+    use gpui_kit::assets::IconName;
+
+    use super::{Screen, is_typing_keystroke};
+
+    #[test]
+    fn typing_keystroke_classifier_ignores_shortcuts_and_navigation() {
+        assert!(is_typing_keystroke("a", Some("a"), false, false, false));
+        assert!(is_typing_keystroke("A", Some("A"), false, false, false));
+        assert!(is_typing_keystroke("space", Some(" "), false, false, false));
+        assert!(is_typing_keystroke("backspace", None, false, false, false));
+        assert!(is_typing_keystroke("enter", None, false, false, false));
+        assert!(is_typing_keystroke("x", None, false, false, false));
+
+        // Shortcuts and navigation keys must not pause the video.
+        assert!(!is_typing_keystroke("s", Some("s"), true, false, false));
+        assert!(!is_typing_keystroke("space", Some(" "), false, true, false));
+        assert!(!is_typing_keystroke("t", Some("t"), true, true, false));
+        assert!(!is_typing_keystroke("left", None, false, false, false));
+        assert!(!is_typing_keystroke("up", None, false, false, false));
+        assert!(!is_typing_keystroke("escape", None, false, false, false));
+        assert!(!is_typing_keystroke("tab", None, false, false, false));
+        assert!(!is_typing_keystroke("f2", None, false, false, false));
+    }
+
+    #[test]
+    fn video_screen_title_icon_and_identity() {
+        let a = Screen::Video { path: PathBuf::from("C:\\Lectures\\Hegel Lecture 01.mp4") };
+        let b = Screen::Video { path: PathBuf::from("C:\\Lectures\\Hegel Lecture 01.mp4") };
+        let c = Screen::Video { path: PathBuf::from("C:\\Lectures\\Hegel Lecture 02.mp4") };
+        assert_eq!(a.default_title(), "Hegel Lecture 01");
+        assert_eq!(a.icon(), IconName::Film);
+        assert!(a.same_tab(&b));
+        assert!(!a.same_tab(&c));
+    }
+}
+

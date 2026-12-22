@@ -351,3 +351,45 @@ async fn relevance_with_text_ranks_by_bm25() {
         .expect("prefix");
     assert_eq!(prefix.total, 2);
 }
+
+#[tokio::test]
+async fn pinned_first_floats_pinned_notes_ahead_of_the_rest() {
+    let (s, _dir) = store();
+    let older = super::add(&s, "older note that will be pinned").await;
+    let newer = super::add(&s, "newer unpinned note").await;
+    s.entries()
+        .patch(
+            older.id,
+            cb_types::EntryPatch {
+                pinned: Some(true),
+                ..Default::default()
+            },
+        )
+        .await
+        .expect("pin");
+    let plain = s
+        .entries()
+        .query(EntryQuery {
+            limit: 10,
+            ..Default::default()
+        })
+        .await
+        .expect("plain");
+    assert_eq!(
+        plain.items.iter().map(|e| e.id).collect::<Vec<_>>(),
+        vec![newer.id, older.id]
+    );
+    let pinned_first = s
+        .entries()
+        .query(EntryQuery {
+            pinned_first: true,
+            limit: 10,
+            ..Default::default()
+        })
+        .await
+        .expect("pinned_first");
+    assert_eq!(
+        pinned_first.items.iter().map(|e| e.id).collect::<Vec<_>>(),
+        vec![older.id, newer.id]
+    );
+}

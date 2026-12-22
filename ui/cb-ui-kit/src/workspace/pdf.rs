@@ -1,4 +1,4 @@
-//! Opening a book, a PDF or an EPUB file, to read it beside an essay.
+//! Opening a book (PDF or EPUB) or a video lecture to view it beside an essay.
 
 use gpui_kit::PathPromptOptions;
 
@@ -18,18 +18,49 @@ impl Workspace {
         .detach();
     }
 
-    /// Files dropped on the window from Explorer: each book opens as if it was chosen with "Open a PDF". Other files
-    /// are not opened; one quiet line says so.
+    /// Asks for a local video file and opens it beside the current essay (or in a new tab).
+    pub fn ask_for_video(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let options =
+            PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some("Open a video".into()) };
+        let chosen = cx.prompt_for_paths(options);
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(files))) = chosen.await else { return };
+            let Some(file) = files.into_iter().next() else { return };
+            this.update_in(cx, |ws, window, cx| ws.open_video(file, window, cx)).ok();
+        })
+        .detach();
+    }
+
+    /// Opens a local video file beside an open essay (or as a tab if nothing is open).
+    pub fn open_video(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        if !path.is_file() {
+            self.tell(
+                format!("Could not find video file: {}", path.display()),
+                NoticeLevel::Error,
+                cx,
+            );
+            return;
+        }
+        self.open_to_read(Screen::Video { path }, window, cx);
+    }
+
+    /// Files dropped on the window from Explorer: each book or video opens beside the essay. Other files are not
+    /// opened; one quiet line says so.
     pub fn dropped(&mut self, files: &[PathBuf], window: &mut Window, cx: &mut Context<Self>) {
         let mut others = 0;
         for file in files {
             match Dropped::of(file) {
                 Dropped::Book => self.read_pdf(file.clone(), window, cx),
+                Dropped::Video => self.open_video(file.clone(), window, cx),
                 Dropped::Other => others += 1,
             }
         }
         if others > 0 {
-            let said = if others == files.len() { "Only books (PDF and EPUB files) can be opened here" } else { "Only the books were opened" };
+            let said = if others == files.len() {
+                "Only books (PDF, EPUB) and videos can be opened here"
+            } else {
+                "Only the books and videos were opened"
+            };
             self.set_status(said, cx);
         }
     }
@@ -54,6 +85,8 @@ impl Workspace {
 pub enum Dropped {
     /// A PDF or an EPUB.
     Book,
+    /// A local video file.
+    Video,
     Other,
 }
 
@@ -62,6 +95,7 @@ impl Dropped {
         let ending = file.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
         match ending.as_str() {
             "pdf" | "epub" => Dropped::Book,
+            "mp4" | "m4v" | "mov" | "mkv" | "webm" | "avi" | "wmv" | "ogv" => Dropped::Video,
             _ => Dropped::Other,
         }
     }
@@ -76,6 +110,9 @@ mod tests {
         let of = |name: &str| Dropped::of(std::path::Path::new(name));
         assert_eq!(of("C:\\Books\\Metaphysics.PDF"), Dropped::Book);
         assert_eq!(of("C:\\Books\\Republic.epub"), Dropped::Book);
+        assert_eq!(of("C:\\Lectures\\hegel-01.mp4"), Dropped::Video);
+        assert_eq!(of("C:\\Lectures\\Seminar.MKV"), Dropped::Video);
+        assert_eq!(of("C:\\Lectures\\talk.webm"), Dropped::Video);
         assert_eq!(of("C:\\Books\\notes.txt"), Dropped::Other);
         assert_eq!(of("C:\\Books\\no ending"), Dropped::Other);
     }

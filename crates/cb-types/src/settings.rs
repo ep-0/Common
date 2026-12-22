@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 use crate::depth::Depth;
 use crate::docs::CiteStyle;
 use crate::entry::RefineStyle;
+use crate::ids::DocId;
 use crate::llm::Lane;
 use crate::resource::SourceId;
 use crate::unsent::Unsent;
@@ -403,6 +404,8 @@ pub struct EditorSettings {
     pub smart_punctuation: bool,
     /// In focus mode the line one writes stays in the middle of the screen.
     pub typewriter: bool,
+    /// Keeps the paragraph being written in full contrast and dims the rest.
+    pub dim_other_paragraphs: bool,
 }
 
 /// Earlier versions wrote Georgia, 17 and 72 here without doing anything with them, so nobody chose them, nor what
@@ -433,6 +436,7 @@ impl Default for EditorSettings {
             cite_style: CiteStyle::Chicago,
             smart_punctuation: true,
             typewriter: false,
+            dim_other_paragraphs: false,
         }
     }
 }
@@ -543,6 +547,43 @@ impl Default for UiSettings {
     }
 }
 
+/// Settings for the video lecture player and automatic pause/resume while taking notes.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct VideoSettings {
+    /// Automatically pause a visible video when typing notes in another pane.
+    pub pause_on_typing: bool,
+    /// Automatically resume playback once typing stops (never resumes a video paused by hand).
+    pub auto_resume: bool,
+    /// Quiet time after the last keystroke before playback resumes, in milliseconds.
+    pub resume_delay_ms: u32,
+    /// Seconds to step back when playback resumes automatically, so the start of the sentence is not missed.
+    pub rewind_on_resume_secs: u32,
+    /// How many typed characters in a burst trigger an automatic pause (1 pauses on the first keystroke).
+    pub pause_after_chars: u32,
+    /// Also pause a visible video when opening Quick Capture (Ctrl+J).
+    pub pause_on_capture: bool,
+    /// Seconds to jump back or forward with the skip controls and shortcuts.
+    pub skip_secs: u32,
+    /// Playback speed used when a video is opened.
+    pub default_speed: f32,
+}
+
+impl Default for VideoSettings {
+    fn default() -> Self {
+        Self {
+            pause_on_typing: true,
+            auto_resume: true,
+            resume_delay_ms: 2_500,
+            rewind_on_resume_secs: 2,
+            pause_after_chars: 1,
+            pause_on_capture: true,
+            skip_secs: 5,
+            default_speed: 1.0,
+        }
+    }
+}
+
 /// Every user choice (`settings.json`, roams).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -558,6 +599,7 @@ pub struct Settings {
     pub dialogue: DialogueSettings,
     pub capture: CaptureSettings,
     pub ui: UiSettings,
+    pub video: VideoSettings,
 }
 
 impl Default for Settings {
@@ -573,6 +615,7 @@ impl Default for Settings {
             dialogue: DialogueSettings::default(),
             capture: CaptureSettings::default(),
             ui: UiSettings::default(),
+            video: VideoSettings::default(),
         }
     }
 }
@@ -600,6 +643,9 @@ pub struct SessionState {
     pub dialogues_open: bool,
     /// What was typed in dialogues, open or not, and neither sent nor kept.
     pub unsent: Vec<Unsent>,
+    /// Quiet word targets set per essay, by document id.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub doc_targets: BTreeMap<DocId, u32>,
 }
 
 impl SessionState {
@@ -653,6 +699,7 @@ impl Default for SessionState {
             folders_open: Vec::new(),
             dialogues_open: false,
             unsent: Vec::new(),
+            doc_targets: BTreeMap::new(),
         }
     }
 }
@@ -682,6 +729,8 @@ impl TabState {
     pub const LESSONS: &'static str = "lessons";
     /// A book (a PDF file) that is read beside an essay.
     pub const READING: &'static str = "reading";
+    /// A video file watched beside notes (`target` is the file path, `scroll_y` is the position in seconds).
+    pub const VIDEO: &'static str = "video";
 }
 
 /// Field-level settings edit. cb-core's settings actor applies every edit, from the UI or from core itself (a
@@ -819,6 +868,7 @@ mod tests {
         let ed = &s.editor;
         assert_eq!((ed.font_family.as_str(), ed.measure_chars), ("Source Serif 4", 75));
         assert!(ed.smart_punctuation);
+        assert!(!ed.dim_other_paragraphs);
         assert!((ed.font_size - 17.0).abs() < f32::EPSILON);
         assert_eq!((ed.autosave_idle_ms, ed.autosave_max_ms), (1500, 10_000));
         assert!((s.dialogue.presence_penalty - 1.0).abs() < f32::EPSILON);
@@ -1001,6 +1051,7 @@ mod tests {
             folders_open: vec![PathBuf::from("Metaphysics")],
             dialogues_open: true,
             unsent: vec![Unsent { text: "Is a hole a thing?".into(), ..Unsent::default() }],
+            doc_targets: BTreeMap::from([(DocId::new(), 1500)]),
         };
         round_trip(&s);
         round_trip(&SessionState::default());
@@ -1059,5 +1110,35 @@ mod tests {
         assert_eq!(without("", mixed.clone()), "b c*|a'");
         mixed.keep_tabs(|_| true);
         assert_eq!(mixed.left_share, 0.5);
+    }
+
+    #[test]
+    fn video_settings_round_trip_and_default_when_absent() {
+        let defaults = VideoSettings::default();
+        assert!(defaults.pause_on_typing);
+        assert!(defaults.auto_resume);
+        assert_eq!(defaults.resume_delay_ms, 2_500);
+        assert_eq!(defaults.rewind_on_resume_secs, 2);
+        assert_eq!(defaults.pause_after_chars, 1);
+        assert!(defaults.pause_on_capture);
+        assert_eq!(defaults.skip_secs, 5);
+        assert!((defaults.default_speed - 1.0).abs() < f32::EPSILON);
+        round_trip(&defaults);
+
+        // Older settings files without a `video` block pick up the lecture defaults.
+        let loaded: Settings = serde_json::from_str("{}").expect("parse empty settings");
+        assert_eq!(loaded.video, VideoSettings::default());
+
+        let custom = VideoSettings {
+            pause_on_typing: true,
+            auto_resume: false,
+            resume_delay_ms: 4_000,
+            rewind_on_resume_secs: 3,
+            pause_after_chars: 3,
+            pause_on_capture: false,
+            skip_secs: 10,
+            default_speed: 1.5,
+        };
+        round_trip(&custom);
     }
 }

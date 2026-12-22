@@ -925,7 +925,7 @@ mod tests {
         assert_eq!(q.default_choice, CHOICE_DENY);
         assert!(q.offer_remember);
         let same = question("qwen3.5:4b", "qwen3.5:4b");
-        assert!(same.body.contains("Common's copy"));
+        assert!(same.body.contains(&format!("{}'s copy", cb_types::APP_NAME)));
     }
 
     #[test]

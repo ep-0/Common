@@ -667,7 +667,7 @@ impl Render for CaptureOverlay {
                             .icon(if self.private { IconName::Lock } else { IconName::LockOpen })
                             .accessibility_label("Private")
                             .tooltip(if self.private {
-                                "Private: Common doesn't look online for reading about it"
+                                concat!("Private: ", cb_types::app_name!(), " doesn't look online for reading about it")
                             } else {
                                 "Don't look online for reading about this note"
                             })

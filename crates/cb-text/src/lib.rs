@@ -10,6 +10,7 @@ pub mod cite;
 pub mod foreign;
 pub mod lessons;
 pub mod md;
+pub mod pair;
 pub mod passage;
 pub mod premises;
 pub mod query;

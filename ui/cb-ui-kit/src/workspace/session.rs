@@ -36,6 +36,7 @@ fn screen_of(tab: &TabState) -> Option<Screen> {
         TabState::LESSONS if tab.target.is_empty() => Some(Screen::Lessons { id: None }),
         TabState::LESSONS => tab.target.parse().ok().map(|id| Screen::Lessons { id: Some(id) }),
         TabState::READING => tab.target.parse().ok().map(|id| Screen::Reading { id }),
+        TabState::VIDEO if !tab.target.is_empty() => Some(Screen::Video { path: PathBuf::from(&tab.target) }),
         _ => None,
     }
 }
@@ -60,6 +61,9 @@ impl Workspace {
         self.sidebar_open = last.library_visible;
         self.essays_open = last.essays_open;
         self.dialogues_open = last.dialogues_open;
+        // One that was set in the meantime counts more.
+        last.doc_targets.append(&mut self.doc_targets);
+        self.doc_targets = std::mem::take(&mut last.doc_targets);
         self.tree.open_again(std::mem::take(&mut last.folders_open));
         // Before the pages are made, which take it.
         crate::unsent::bring_back(std::mem::take(&mut last.unsent), cx);
@@ -105,9 +109,33 @@ impl Workspace {
         cx.notify();
     }
 
+    /// Whether what was open last time is still being read. Until then no essay's word target is known.
+    pub fn is_reopening(&self) -> bool {
+        self.reopening
+    }
+
     /// Where the page `view` was left, once: it asks when its text is there.
     pub fn take_place(&mut self, view: EntityId) -> Option<(usize, f32)> {
         self.places.remove(&view)
+    }
+
+    /// Quiet word target for an essay, if set.
+    pub fn doc_target(&self, doc: DocId) -> Option<u32> {
+        self.doc_targets.get(&doc).copied().filter(|n| *n > 0)
+    }
+
+    /// Sets or clears an essay's quiet word target and remembers it in the session.
+    pub fn set_doc_target(&mut self, doc: DocId, target: Option<u32>, cx: &mut Context<Self>) {
+        match target.filter(|n| *n > 0) {
+            Some(n) => {
+                self.doc_targets.insert(doc, n);
+            }
+            None => {
+                self.doc_targets.remove(&doc);
+            }
+        }
+        self.remember(cx);
+        cx.notify();
     }
 
     fn session(&self, cx: &App) -> SessionState {
@@ -116,6 +144,7 @@ impl Workspace {
             essays_open: self.essays_open,
             dialogues_open: self.dialogues_open,
             folders_open: self.tree.to_remember(),
+            doc_targets: self.doc_targets.clone(),
             ..SessionState::default()
         };
         let reader = cx.try_global::<PlaceReader>().cloned();
@@ -141,6 +170,7 @@ impl Workspace {
                 Screen::Settings => (TabState::SETTINGS, String::new()),
                 Screen::Lessons { id } => (TabState::LESSONS, id.map(|id| id.to_string()).unwrap_or_default()),
                 Screen::Reading { id } => (TabState::READING, id.to_string()),
+                Screen::Video { path } => (TabState::VIDEO, path.to_string_lossy().into_owned()),
                 _ => nothing(),
             };
             let (caret, scroll_y) = (place.caret, place.scrolled);

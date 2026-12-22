@@ -418,10 +418,15 @@ pub(crate) fn page(
     } else {
         q.limit
     };
+    let pin = if q.pinned_first && !(q.sort == EntrySort::Relevance && f.ranked) {
+        "e.pinned DESC, "
+    } else {
+        ""
+    };
     let (sql, mut all) = f.select(
         "e.seq",
         "",
-        &format!("ORDER BY {key} {dir} NULLS LAST, e.seq DESC LIMIT ? OFFSET ?"),
+        &format!("ORDER BY {pin}{key} {dir} NULLS LAST, e.seq DESC LIMIT ? OFFSET ?"),
     );
     all.push(Value::Integer(i64::from(limit)));
     all.push(Value::Integer(i64::from(q.offset)));

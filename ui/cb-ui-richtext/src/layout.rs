@@ -52,6 +52,24 @@ impl Default for Palette {
     }
 }
 
+impl Palette {
+    /// A quieter copy of this palette for paragraphs the caret is not in.
+    pub fn dimmed(&self) -> Self {
+        const DIM: f32 = 0.36;
+        Palette {
+            text: self.text.opacity(DIM),
+            muted: self.muted.opacity(DIM),
+            link: self.link.opacity(DIM),
+            quote_bar: self.quote_bar.opacity(DIM),
+            code_bg: self.code_bg.opacity(DIM),
+            rule: self.rule.opacity(DIM),
+            squiggle: self.squiggle.opacity(DIM),
+            remark: self.remark.opacity(DIM),
+            ..self.clone()
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Typography {
     pub body: SharedString,
@@ -232,6 +250,7 @@ pub struct BlockLayout {
     pub rev: u64,
     pub width: Pixels,
     pub zoom: f32,
+    pub dimmed: bool,
     pub m: Metrics,
     /// One piece per hard line.
     pub pieces: Vec<Piece>,
@@ -432,7 +451,7 @@ pub fn layout_block_with(
     prev: Option<&BlockLayout>,
     segmented: bool,
 ) -> BlockLayout {
-    layout_shown(b, None, px(0.), width, t, p, window, prev, segmented)
+    layout_shown(b, None, px(0.), width, t, p, false, window, prev, segmented)
 }
 
 /// Lays out a block: `shown` in place of its text, if it has footnote marks or references, and `above` more room over it. `prev` is the block's previous layout (still held, so its shaped segments
@@ -445,6 +464,7 @@ pub(crate) fn layout_shown(
     width: Pixels,
     t: &Typography,
     p: &Palette,
+    dimmed: bool,
     window: &Window,
     prev: Option<&BlockLayout>,
     segmented: bool,
@@ -453,7 +473,8 @@ pub(crate) fn layout_shown(
     m.space_before += above;
     let wrap = (width - m.indent).max(px(40.));
     let text: SharedString = if b.kind == BlockKind::Rule { SharedString::default() } else { shown.unwrap_or_else(|| b.inline.text.clone()).into() };
-    let runs = text_runs(b, &m, t, p);
+    let dim_p = dimmed.then(|| p.dimmed());
+    let runs = text_runs(b, &m, t, dim_p.as_ref().unwrap_or(p));
     let ts = window.text_system();
     let lh = m.line_height;
     let long_line = segmented && text.split('\n').any(|l| l.len() > SEGMENT_MIN_LINE);
@@ -547,6 +568,7 @@ pub(crate) fn layout_shown(
         rev: b.rev,
         width,
         zoom: t.zoom,
+        dimmed,
         m,
         pieces,
         line_starts,

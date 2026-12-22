@@ -10,7 +10,7 @@ gpui_kit::assets::icon_assets!(
     [
         MessagesSquare, Feather, X, Clock, Quote, ListOrdered, ListChecks, List, Bold, Italic, Underline, Strikethrough,
         Link, TextQuote, Trash,
-        Superscript, BookMarked,
+        Superscript, BookMarked, Film,
     ]
 );
 

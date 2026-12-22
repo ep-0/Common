@@ -22,6 +22,9 @@ cb-ui-kit = { workspace = true }
 gpui-kit = { workspace = true }
 image = { workspace = true }
 
+[target.'cfg(windows)'.dependencies]
+windows = { workspace = true }
+
 [dev-dependencies]
 cb-api = { workspace = true, features = ["fake"] }
 gpui-kit = { workspace = true, features = ["test-support"] }

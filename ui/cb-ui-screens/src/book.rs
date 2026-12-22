@@ -26,12 +26,15 @@ use crate::essay::{last_essay, readings, start_and_open, unreachable_note, used_
 use crate::history::NoteHistory;
 use crate::insert::used_mark;
 use crate::review::Review;
-use crate::{GoThroughNew, NARROW, cut, from_lesson, kind_icon, kind_name, relative_date, set_status, with_workspace};
+use crate::{GoThroughNew, NARROW, PairNotes, cut, from_lesson, kind_icon, kind_name, relative_date, set_status, with_workspace};
 
 pub mod bears;
 mod edit;
 mod list;
+mod pair;
 mod together;
+
+pub const CONTEXT: &str = "Book";
 
 pub use edit::NoteForm;
 pub(crate) use edit::{CONTEXT as FORM, offer_line, save_open_forms};
@@ -44,6 +47,7 @@ pub(crate) fn open_note(id: EntryId, window: &mut Window, cx: &mut gpui_kit::App
         if let Some(book) = book {
             book.update(cx, |b, cx| {
                 b.review = None;
+                b.pairing = None;
                 b.select(id, cx);
             });
         }
@@ -112,8 +116,17 @@ impl BookView {
         (shown, rest)
     }
 
+    pub(crate) fn shows_pinned_first(self, searching: bool) -> bool {
+        !searching && !matches!(self, BookView::Archived | BookView::ToRead)
+    }
+
     pub fn query(self, text: String) -> EntryQuery {
-        let mut q = EntryQuery { text: (!text.trim().is_empty()).then_some(text), ..EntryQuery::default() };
+        let searching = !text.trim().is_empty();
+        let mut q = EntryQuery {
+            text: searching.then_some(text),
+            pinned_first: self.shows_pinned_first(searching),
+            ..EntryQuery::default()
+        };
         match self {
             BookView::All => {}
             BookView::Inbox => q.inbox = true,
@@ -174,6 +187,8 @@ pub struct BookScreen {
     gathering: bool,
     /// The new notes, one at a time.
     pub review: Option<Entity<Review>>,
+    /// Two unrelated notes set side by side.
+    pub pairing: Option<Entity<pair::PairView>>,
     /// Notes being changed. They wait here while another is looked at.
     forms: HashMap<EntryId, (Entity<NoteForm>, Subscription)>,
     /// The form that was cancelled last, with what was typed in it.
@@ -211,9 +226,16 @@ impl BookScreen {
                 E::EntryUpdated(s) => {
                     this.follow_picked(s.id, Some(s), cx);
                     if let Some(row) = this.entries.iter_mut().find(|e| e.id == s.id) {
-                        // Reworded, usually: the row changes where it is.
+                        let reordered = row.pinned != s.pinned;
+                        // Reworded, usually: the row changes where it is; pinning moves it to or from the top.
                         row.clone_from(s);
-                        cx.notify();
+                        if reordered {
+                            this.reload(cx);
+                        } else {
+                            cx.notify();
+                        }
+                    } else if s.pinned {
+                        this.reload(cx);
                     }
                     Some(s.id)
                 }
@@ -266,6 +288,7 @@ impl BookScreen {
             pick_from: None,
             gathering: false,
             review: None,
+            pairing: None,
             forms: HashMap::new(),
             dropped: None,
             _load: None,
@@ -469,6 +492,67 @@ impl BookScreen {
         let focus = self.focus.clone();
         let page = cx.entity_id();
         self.review = Some(cx.new(|cx| Review::new(page, focus, Rc::new(close), cx)));
+        self.pairing = None;
+        self.menu_open = false;
+        self.focus.focus(window, cx);
+        cx.notify();
+    }
+
+    /// Sets two unrelated notes side by side so the author can see what sits between them.
+    pub fn start_pairing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let me = cx.weak_entity();
+        let close = {
+            let me = me.clone();
+            move |window: &mut Window, cx: &mut gpui_kit::App| {
+                let me = me.clone();
+                window.defer(cx, move |window, cx| {
+                    me.update(cx, |b, cx| {
+                        b.pairing = None;
+                        b.focus.focus(window, cx);
+                        cx.notify();
+                    })
+                    .ok();
+                });
+            }
+        };
+        let open_note = {
+            let me = me.clone();
+            move |id: EntryId, window: &mut Window, cx: &mut gpui_kit::App| {
+                let me = me.clone();
+                window.defer(cx, move |window, cx| {
+                    me.update(cx, |b, cx| {
+                        b.pairing = None;
+                        b.select(id, cx);
+                        b.panel.focus(window, cx);
+                    })
+                    .ok();
+                });
+            }
+        };
+        let make_essay = {
+            let me = me.clone();
+            move |notes: Vec<EntrySummary>, window: &mut Window, cx: &mut gpui_kit::App| {
+                let me = me.clone();
+                window.defer(cx, move |window, cx| {
+                    me.update(cx, |b, cx| {
+                        b.pairing = None;
+                        b.essay_from(notes, None, window, cx);
+                    })
+                    .ok();
+                });
+            }
+        };
+        let initial = if self.view == BookView::All && self.filter.read(cx).value().trim().is_empty() {
+            self.entries.clone()
+        } else {
+            Vec::new()
+        };
+        let focus = self.focus.clone();
+        let page = cx.entity_id();
+        self.pairing = Some(cx.new(|cx| {
+            pair::PairView::new(page, focus, initial, Rc::new(close), Rc::new(open_note), Rc::new(make_essay), cx)
+        }));
+        self.review = None;
         self.menu_open = false;
         self.focus.focus(window, cx);
         cx.notify();
@@ -685,13 +769,14 @@ impl BookScreen {
                     let done = if private {
                         "No longer private"
                     } else {
-                        "Private: Common doesn't look online for reading about it"
+                        concat!("Private: ", cb_types::app_name!(), " doesn't look online for reading about it")
                     };
                     b.patch(id, EntryPatch { private: Some(!private), ..Default::default() }, done, window, cx)
                 },
             )))
             .child(item("m-pin", if pinned { "Unpin" } else { "Pin" }).on_click(cx.listener(move |b, _, window, cx| {
-                b.patch(id, EntryPatch { pinned: Some(!pinned), ..Default::default() }, "Updated", window, cx)
+                let done = if pinned { "Unpinned" } else { "Pinned" };
+                b.patch(id, EntryPatch { pinned: Some(!pinned), ..Default::default() }, done, window, cx)
             })))
             .child(item("m-archive", if archived { "Unarchive" } else { "Archive" }).on_click(cx.listener(
                 move |b, _, window, cx| {
@@ -909,7 +994,7 @@ impl BookScreen {
                                             .on_click(cx.listener(move |b, _, window, cx| b.look_again(id, window, cx)))
                                     })),
                             )
-                            .children(private.then(|| shell::muted("This note is private, so Common doesn't look online for reading about it.")))
+                            .children(private.then(|| shell::muted(concat!("This note is private, so ", cb_types::app_name!(), " doesn't look online for reading about it."))))
                             // The core looks for it by itself once that is off.
                             .children(offline.then(|| crate::online::offline_note(|_, _| {})))
                             .children((self.nothing_better == Some(id)).then(|| {
@@ -1040,11 +1125,18 @@ fn reading_ids(d: &EntryDetail) -> Vec<ResourceId> {
 
 /// What the palette offers while the Common Book is in front.
 pub(crate) fn palette_commands() -> Vec<PageCommand> {
-    vec![PageCommand {
-        label: "Go through new notes",
-        about: |screen, _| matches!(screen, Screen::Book),
-        action: Rc::new(GoThroughNew),
-    }]
+    vec![
+        PageCommand {
+            label: "Go through new notes",
+            about: |screen, _| matches!(screen, Screen::Book),
+            action: Rc::new(GoThroughNew),
+        },
+        PageCommand {
+            label: "Put two notes together",
+            about: |screen, _| matches!(screen, Screen::Book),
+            action: Rc::new(PairNotes),
+        },
+    ]
 }
 
 fn section_label(text: &'static str) -> gpui_kit::Div {
@@ -1057,9 +1149,24 @@ impl Render for BookScreen {
             let keys = review.clone();
             return div()
                 .size_full()
+                .key_context(CONTEXT)
                 .track_focus(&self.focus)
+                // Not `GoThroughNew`: beginning again would forget where they are and what Undo takes back.
+                .on_action(cx.listener(|b, _: &PairNotes, window, cx| b.start_pairing(window, cx)))
                 .on_key_down(move |ev, window, cx| keys.update(cx, |r, cx| r.on_key(ev, window, cx)))
                 .child(review.clone());
+        }
+        if let Some(pairing) = &self.pairing {
+            let (keys, again) = (pairing.clone(), pairing.clone());
+            return div()
+                .size_full()
+                .key_context(CONTEXT)
+                .track_focus(&self.focus)
+                .on_action(cx.listener(|b, _: &GoThroughNew, window, cx| b.start_review(window, cx)))
+                // Another two on the same page, which knows the pairs that were seen.
+                .on_action(move |_: &PairNotes, _, cx| again.update(cx, |p, cx| p.draw(cx)))
+                .on_key_down(move |ev, window, cx| keys.update(cx, |p, cx| p.on_key(ev, window, cx)))
+                .child(pairing.clone());
         }
         let wide = crate::page_width(cx.entity_id(), window, cx);
         let narrow = wide < NARROW;
@@ -1068,7 +1175,8 @@ impl Render for BookScreen {
         // The note lies over the list then. Several are picked in the list, so that stays in sight.
         let over = wide < PANEL + BESIDE_PANEL;
         let new_ones = self.view == BookView::Inbox && !self.entries.is_empty();
-        let beside = if open && !over { PANEL } else { 0. } + if new_ones { 110. } else { 0. };
+        let can_pair = self.view != BookView::ToRead && self.entries.len() >= 2 && !new_ones && !narrow;
+        let beside = if open && !over { PANEL } else { 0. } + if new_ones { 110. } else if can_pair { 100. } else { 0. };
         let (tabs, rest) = self.view.that_fit(wide - 32. - beside);
         let tabs = tabs.into_iter().map(|v| {
             let on = v == self.view;
@@ -1151,11 +1259,13 @@ impl Render for BookScreen {
         let (below, beside) = if over { (panel, None) } else { (None, panel) };
         div()
             .size_full()
+            .key_context(CONTEXT)
             .relative()
             .flex()
             .flex_col()
             .track_focus(&self.focus)
             .on_action(cx.listener(|b, _: &GoThroughNew, window, cx| b.start_review(window, cx)))
+            .on_action(cx.listener(|b, _: &PairNotes, window, cx| b.start_pairing(window, cx)))
             .on_key_down(cx.listener(|b, ev: &gpui_kit::KeyDownEvent, window, cx| b.on_key(ev, window, cx)))
             .child(shell::page_header(
                 "Common Book",
@@ -1200,6 +1310,16 @@ impl Render for BookScreen {
                                                 .ghost()
                                                 .tooltip("Go through the new notes one by one")
                                                 .on_click(cx.listener(|b, _, window, cx| b.start_review(window, cx))),
+                                        )
+                                    }))
+                                    .children(can_pair.then(|| {
+                                        div().flex_1().flex().justify_end().child(
+                                            Button::new("pair-two")
+                                                .label("Pair two")
+                                                .small()
+                                                .ghost()
+                                                .tooltip("Set two unrelated notes side by side (Ctrl+Alt+R)")
+                                                .on_click(cx.listener(|b, _, window, cx| b.start_pairing(window, cx))),
                                         )
                                     })),
                             )

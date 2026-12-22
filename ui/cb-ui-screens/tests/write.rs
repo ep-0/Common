@@ -2,8 +2,12 @@
 
 mod common;
 
-use cb_types::ExportFormat;
-use cb_ui_kit::{CommandPalette, Screen};
+use std::cell::Cell;
+use std::rc::Rc;
+
+use cb_types::{ExportFormat, SaveReason, SessionState};
+use cb_ui_kit::workspace::WorkspaceEvent;
+use cb_ui_kit::{CommandPalette, Screen, Workspace};
 use common::*;
 use gpui_kit::test::TestWindowExt as _;
 
@@ -216,6 +220,38 @@ fn focus_mode_leaves_the_page_and_brings_everything_back() {
     assert!(around_the_page(&mut h).contains(&"Sidebar"), "the Common Book needs what is around it");
 }
 
+/// The bar for the target length is a part of the page: Escape closes it first, as it closes the one for finding.
+#[test]
+fn escape_closes_the_target_bar_before_it_leaves_focus_mode() {
+    let mut h = open(Screen::Essay { doc: None });
+    let (essay, editor) = writing(&mut h, ON_TIME);
+    let full_screen = |h: &mut H| h.with(&h.ws.clone(), |_, window, _| window.is_fullscreen());
+    let asks = |h: &mut H| control_names(h).iter().any(|n| n == "Target length in words");
+
+    h.press("f11");
+    h.press("ctrl-p");
+    type_text(&mut h, "Set target length");
+    h.press("enter");
+    assert!(asks(&mut h));
+    type_text(&mut h, "900");
+    h.press("escape");
+    assert!(!asks(&mut h), "the bar is closed");
+    assert!(full_screen(&mut h), "the page is still alone");
+    assert_eq!(h.cx.update(|cx| essay.read(cx).target), None, "nothing was set");
+    type_text(&mut h, "Alone. ");
+    let text = markdown(&mut h, &editor);
+    assert!(text.contains("Alone. ") && !text.contains("900"), "the keyboard is back in the text: {text}");
+    h.press("escape");
+    assert!(!full_screen(&mut h));
+
+    // With everything around the page it is the same key.
+    h.with(&essay, |e, window, cx| e.edit_target(window, cx));
+    h.render();
+    assert!(asks(&mut h));
+    h.press("escape");
+    assert!(!asks(&mut h));
+}
+
 #[test]
 fn a_title_keeps_its_question_mark_everywhere() {
     let mut h = open(Screen::Essay { doc: None });
@@ -328,6 +364,32 @@ fn an_essay_is_called_by_its_first_line_until_it_is_named() {
     h.cx.update(|cx| assert_eq!(essay.read(cx).title(), "My essay"));
 }
 
+/// Ctrl+Alt+T puts the time of a lecture into the notes on it. The words after it name the essay.
+#[test]
+fn a_time_in_front_of_the_first_words_is_not_in_the_name() {
+    let mut h = open(Screen::Book);
+    let mut called = |lines: [(&str, &str); 2], name: &str| {
+        h.press("ctrl-n");
+        let essay = h.active::<cb_ui_screens::EssayScreen>();
+        let editor = h.cx.update(|cx| essay.read(cx).editor.clone());
+        for (time, words) in lines {
+            h.with(&editor, |v, window, cx| v.insert_at_caret(time, window, cx));
+            h.render();
+            type_text(&mut h, words);
+            h.press("enter");
+        }
+        h.settle("the file", |cx| essay.read(cx).doc.is_some());
+        h.with(&essay, |e, window, cx| e.save(SaveReason::Explicit, window, cx));
+        h.settle(name, |cx| essay.read(cx).title() == name);
+        let text = markdown(&mut h, &editor);
+        assert!(lines.iter().all(|(time, _)| text.contains(time.trim())), "the times stay in the text: {text}");
+    };
+    let first = "Hegel begins with sense-certainty";
+    called([("[0:12] ", first), ("[0:40] ", "It is the poorest truth")], first);
+    // A line that holds only a time gives no name. The next one does.
+    called([("[1:02:03] ", ""), ("[1:02:10] ", "Perception comes next")], "Perception comes next");
+}
+
 #[test]
 fn naming_an_empty_essay_makes_its_file() {
     let mut h = open(Screen::Essay { doc: None });
@@ -408,6 +470,36 @@ fn the_next_start_opens_what_was_open() {
     third.cx.update(|cx| assert!(ws.read(cx).told().is_none()));
 }
 
+/// Someone starts the app by opening the file of an essay, and its text is there before what was open last time.
+#[test]
+fn a_word_target_is_found_when_the_text_comes_first() {
+    let mut h = open(Screen::Welcome);
+    let doc = futures_block(h.core.new_doc(None, "Waiting".into())).meta.id;
+    futures_block(h.core.save_doc(doc, "One waits for something.\n".into(), SaveReason::Autosave));
+    let session = SessionState { doc_targets: [(doc, 1500)].into(), ..SessionState::default() };
+    futures_block(h.core.save_session(session));
+    let ws = h.ws.clone();
+    h.with(&ws, |ws, window, cx| {
+        // Answers are taken in the order in which they were asked for, so the text is asked for before the session.
+        ws.open(Screen::Essay { doc: Some(doc) }, window, cx);
+        let mut starting = Workspace::reopening(window, cx);
+        (starting.tabs, starting.active) = (std::mem::take(&mut ws.tabs), ws.active);
+        *ws = starting;
+    });
+    let essay = h.active::<cb_ui_screens::EssayScreen>();
+    while h.cx.update(|cx| essay.read(cx).doc.is_none()) {
+        assert!(h.cx.executor().tick(), "its text comes");
+    }
+    h.cx.update(|cx| {
+        assert!(ws.read(cx).is_reopening(), "the text came first");
+        assert_eq!(essay.read(cx).target, None);
+    });
+
+    h.render();
+    assert_eq!(h.cx.update(|cx| essay.read(cx).target), Some(1500));
+    assert_eq!(status(&mut h), "4 of 1,500 words");
+}
+
 #[test]
 fn a_quotation_comes_with_its_source_and_the_works_are_listed() {
     let mut h = open(Screen::Essay { doc: None });
@@ -453,4 +545,36 @@ fn words_in_a_footnote_are_found_and_do_not_name_the_essay() {
     type_text(&mut h, "space");
     h.press("ctrl-alt-enter");
     assert_eq!(markdown(&mut h, &editor), "space[^1] flies.\n\n[^1]: space, not space.\n");
+}
+
+/// An input method makes no keystrokes. The workspace is told of its words, so that a lecture beside the essay waits, and
+/// of nothing else that changes the text.
+#[test]
+fn words_from_an_input_method_count_as_typing() {
+    use gpui_kit::EntityInputHandler as _;
+    let mut h = open(Screen::Essay { doc: None });
+    let (_, editor) = essay_with_text(&mut h);
+    let told = Rc::new(Cell::new(0));
+    let (ws, count) = (h.ws.clone(), told.clone());
+    let _listening = h.cx.update(|cx| {
+        cx.subscribe(&ws, move |_, ev: &WorkspaceEvent, _| {
+            if *ev == (WorkspaceEvent::TypingActivity { in_capture: false }) {
+                count.set(count.get() + 1);
+            }
+        })
+    });
+    for so_far in ["n", "ni"] {
+        h.with(&editor, |v, window, cx| v.replace_and_mark_text_in_range(None, so_far, None, window, cx));
+        h.render();
+    }
+    assert_eq!(told.get(), 2);
+
+    h.with(&editor, |v, window, cx| v.replace_text_in_range(None, "\u{4f60}", window, cx));
+    h.render();
+    assert!(markdown(&mut h, &editor).contains('\u{4f60}'));
+    h.with(&editor, |v, window, cx| v.insert_at_caret("[0:12] ", window, cx));
+    h.render();
+    h.press("ctrl-b");
+    h.press("ctrl-z");
+    assert_eq!(told.get(), 2, "a time that is put in, formatting and undo are not typing");
 }

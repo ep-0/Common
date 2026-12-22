@@ -2770,6 +2770,10 @@ pub mod md {
     pub fn paragraphs(text: &str) -> Vec<Range<usize>>;
     pub fn strip_markup(text: &str) -> String;
 }
+pub mod pair {
+    pub fn canonical_pair(a: EntryId, b: EntryId) -> (EntryId, EntryId);
+    pub fn pick_unrelated_pair(entries: &[EntrySummary], seen: &[(EntryId, EntryId)], salt: u64) -> Option<(usize, usize)>;
+}
 pub mod passage {
     pub fn clean_title(title: &str, window: bool) -> String;
     pub const MOST: usize;
@@ -3475,6 +3479,7 @@ pub mod entry {
         pub has_links: Option<bool>,
         pub archived: Visibility,
         pub trashed: Visibility,
+        pub pinned_first: bool,
         pub sort: EntrySort,
         pub dir: SortDir,
         pub offset: u32,
@@ -4179,6 +4184,7 @@ pub mod settings {
         pub cite_style: CiteStyle,
         pub smart_punctuation: bool,
         pub typewriter: bool,
+        pub dim_other_paragraphs: bool,
     }
     impl Default for EditorSettings {}
     #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -4296,6 +4302,7 @@ pub mod settings {
         pub folders_open: Vec<PathBuf>,
         pub dialogues_open: bool,
         pub unsent: Vec<Unsent>,
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")] pub doc_targets: BTreeMap<DocId, u32>,
     }
     impl SessionState {
         pub const MAX_CLOSED: usize;
@@ -4314,6 +4321,7 @@ pub mod settings {
         pub dialogue: DialogueSettings,
         pub capture: CaptureSettings,
         pub ui: UiSettings,
+        pub video: VideoSettings,
     }
     impl Default for Settings {}
     pub const SETTINGS_VERSION: u32;
@@ -4348,6 +4356,7 @@ pub mod settings {
         pub const LESSONS: &'static str;
         pub const READING: &'static str;
         pub const SETTINGS: &'static str;
+        pub const VIDEO: &'static str;
     }
     #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
     #[serde(rename_all = "snake_case")]
@@ -4366,6 +4375,19 @@ pub mod settings {
         pub earlier_note: bool,
     }
     impl Default for UiSettings {}
+    #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+    #[serde(default)]
+    pub struct VideoSettings {
+        pub pause_on_typing: bool,
+        pub auto_resume: bool,
+        pub resume_delay_ms: u32,
+        pub rewind_on_resume_secs: u32,
+        pub pause_after_chars: u32,
+        pub pause_on_capture: bool,
+        pub skip_secs: u32,
+        pub default_speed: f32,
+    }
+    impl Default for VideoSettings {}
 }
 pub mod shelf {
     pub fn folder_name(name: &str) -> Result<String, String>;
@@ -4765,6 +4787,7 @@ pub use workspace::ScreenFactory;
 pub use workspace::ScreenView;
 pub use workspace::set_empty_page_extra;
 pub use workspace::set_screen_factory;
+pub use workspace::VideoRemote;
 pub use workspace::Workspace;
 pub fn core(cx: &App) -> Arc<dyn CoreApi>;
 pub fn families(cx: &App) -> Families;
@@ -4776,7 +4799,7 @@ pub fn set_place_reader(cx: &mut App, f: impl Fn(&AnyView, &App) -> Place + 'sta
 pub struct UiCore(pub Arc<dyn CoreApi>);
 impl Global for UiCore {}
 pub mod assets {
-    gpui_kit::assets::icon_assets!(pub ExtraIcons, [MessagesSquare, Feather, X, Clock, Quote, ListOrdered, ListChecks, List, Bold, Italic, Underline, Strikethrough, Link, TextQuote, Trash, Superscript, BookMarked]);
+    gpui_kit::assets::icon_assets!(pub ExtraIcons, [MessagesSquare, Feather, X, Clock, Quote, ListOrdered, ListChecks, List, Bold, Italic, Underline, Strikethrough, Link, TextQuote, Trash, Superscript, BookMarked, Film]);
     pub struct StudioAssets;
     impl AssetSource for StudioAssets {}
 }
@@ -4960,8 +4983,11 @@ pub mod working {
     impl Render for WorkingLine {}
 }
 pub mod workspace {
-    actions!(studio, [NewEssay, OpenBook, OpenSettings, Capture, OpenPalette, OpenPaletteCommands, CloseTab, NextTab, PrevTab, ToggleSidebar, CloseOverlay, NextControl, PreviousControl, RenameRow, DeleteRow, OpenPdf]);
+    actions!(studio, [NewEssay, OpenBook, OpenSettings, Capture, OpenPalette, OpenPaletteCommands, CloseTab, NextTab, PrevTab, ToggleSidebar, CloseOverlay, NextControl, PreviousControl, RenameRow, DeleteRow, OpenPdf, OpenVideo, VideoPlayPause, VideoSkipBack, VideoSkipForward, InsertVideoTimestamp]);
     pub const CONTEXT: &str;
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum Dropped { Book, Video, Other }
+    impl Dropped { pub fn of(file: &std::path::Path) -> Dropped; }
     #[derive(Clone, Copy, Debug, PartialEq)]
     pub enum DropTarget { Page { right: bool }, Strip { right: bool, before: Option<EntityId> } }
     #[derive(Clone, Debug, PartialEq)]
@@ -4972,6 +4998,7 @@ pub mod workspace {
         pub exists: bool,
         pub folder: Option<u32>,
     }
+    pub fn is_typing_keystroke(key: &str, key_char: Option<&str>, ctrl: bool, alt: bool, platform: bool) -> bool;
     pub fn keymap() -> Vec<KeyBinding>;
     #[derive(Clone, Copy, Debug, Default, PartialEq)]
     pub struct Place { pub draft: Option<DocId>, pub caret: usize, pub scrolled: f32 }
@@ -4985,6 +5012,7 @@ pub mod workspace {
         Settings,
         Lessons { id: Option<cb_types::CourseId> },
         Reading { id: cb_types::BookId },
+        Video { path: PathBuf },
         EssayBeside { doc: DocId },
         Trash,
         Capture,
@@ -5012,6 +5040,8 @@ pub mod workspace {
         ..,
     }
     impl Tab { pub fn id(&self) -> EntityId; }
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum VideoRemote { PlayPause, SkipBack, SkipForward, InsertTimestamp }
     pub struct Workspace {
         pub tabs: Vec<Tab>,
         pub active: Option<usize>,
@@ -5028,12 +5058,15 @@ pub mod workspace {
         pub fn active_screen(&self) -> Option<&Screen>;
         pub fn ai_note(&self) -> Option<&'static str>;
         pub fn ask_for_pdf(&mut self, window: &mut Window, cx: &mut Context<Self>);
+        pub fn ask_for_video(&mut self, window: &mut Window, cx: &mut Context<Self>);
         pub fn both_in_sight(&self, window: &Window) -> bool;
+        pub fn capture_open(&self) -> bool;
         pub fn close_overlay(&mut self, window: &mut Window, cx: &mut Context<Self>);
         pub fn close_tab(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>);
         pub fn delete_dialogue(&mut self, id: DialogueId, title: SharedString, window: &mut Window, cx: &mut Context<Self>);
         pub fn delete_essay(&mut self, doc: DocId, title: SharedString, path: PathBuf, window: &mut Window, cx: &mut Context<Self>);
         pub fn delete_folder(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>);
+        pub fn doc_target(&self, doc: DocId) -> Option<u32>;
         pub fn drop_target(&self) -> Option<DropTarget>;
         pub fn dropped(&mut self, files: &[PathBuf], window: &mut Window, cx: &mut Context<Self>);
         pub fn folders(&self) -> &[ShelfFolder];
@@ -5047,6 +5080,7 @@ pub mod workspace {
         pub fn in_focus_mode(&self) -> bool;
         pub fn in_sight(&self, view: EntityId) -> bool;
         pub fn in_use(&self, view: EntityId) -> bool;
+        pub fn is_reopening(&self) -> bool;
         pub fn last_deleted(&self) -> Option<SharedString>;
         pub fn leave_focus_mode(&mut self, window: &mut Window, cx: &mut Context<Self>);
         pub fn move_into(&mut self, what: PathBuf, to: PathBuf, _window: &mut Window, cx: &mut Context<Self>);
@@ -5058,6 +5092,7 @@ pub mod workspace {
         pub fn open_beside(&mut self, screen: Screen, window: &mut Window, cx: &mut Context<Self>);
         pub fn open_palette(&mut self, commands_only: bool, window: &mut Window, cx: &mut Context<Self>);
         pub fn open_to_read(&mut self, screen: Screen, window: &mut Window, cx: &mut Context<Self>);
+        pub fn open_video(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>);
         pub fn overlay_view(&self) -> Option<&AnyView>;
         pub fn page_width(&self, view: EntityId, window: &Window) -> f32;
         pub fn read_pdf(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>);
@@ -5071,6 +5106,7 @@ pub mod workspace {
         pub fn rename_in_sidebar(&mut self, doc: DocId, window: &mut Window, cx: &mut Context<Self>);
         pub fn reopening(window: &mut Window, cx: &mut Context<Self>) -> Self;
         pub fn rows_as_text(&self) -> Vec<String>;
+        pub fn set_doc_target(&mut self, doc: DocId, target: Option<u32>, cx: &mut Context<Self>);
         pub fn set_page_status(&mut self, view: EntityId, text: impl Into<SharedString>, cx: &mut Context<Self>);
         pub fn set_screen_for(&mut self, view: &AnyView, screen: Screen, cx: &mut Context<Self>);
         pub fn set_status(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>);
@@ -5081,6 +5117,7 @@ pub mod workspace {
         pub fn show_on_side(&mut self, view: EntityId, right: bool, window: &mut Window, cx: &mut Context<Self>);
         pub fn show_one_page(&mut self, window: &mut Window, cx: &mut Context<Self>);
         pub fn show_overlay(&mut self, view: ScreenView, window: &mut Window, cx: &mut Context<Self>);
+        pub fn show_video_settings(&mut self, window: &mut Window, cx: &mut Context<Self>);
         pub fn sidebar_open(&self) -> bool;
         pub fn sidebar_shown(&self) -> bool;
         pub fn take_place(&mut self, view: EntityId) -> Option<(usize, f32)>;
@@ -5096,7 +5133,14 @@ pub mod workspace {
     impl Focusable for Workspace {}
     impl Render for Workspace {}
     #[derive(Clone, Debug, PartialEq)]
-    pub enum WorkspaceEvent { ShowLocalAi, ShowBackups }
+    pub enum WorkspaceEvent {
+        ShowLocalAi,
+        ShowBackups,
+        ShowVideo,
+        TypingActivity { in_capture: bool },
+        CaptureOpened,
+        VideoRemote(VideoRemote),
+    }
 }
 ```
 
@@ -5170,6 +5214,8 @@ pub struct RichTextView {
     pub is_essay: bool,
     pub smart_punctuation: bool,
     pub keep_in_middle: bool,
+    pub dim_inactive: bool,
+    pub set_aside: bool,
     pub highlights: Vec<(BlockId, Range<usize>)>,
     pub underlined: Vec<(BlockId, Range<usize>)>,
     ..,
@@ -5275,6 +5321,7 @@ pub mod layout {
         pub rev: u64,
         pub width: Pixels,
         pub zoom: f32,
+        pub dimmed: bool,
         pub m: Metrics,
         pub pieces: Vec<Piece>,
         pub line_starts: Vec<usize>,
@@ -5341,7 +5388,10 @@ pub mod layout {
         pub gap: Hsla,
         pub remark: Hsla,
     }
-    impl Palette { pub fn studio(light: bool) -> Self; }
+    impl Palette {
+        pub fn dimmed(&self) -> Self;
+        pub fn studio(light: bool) -> Self;
+    }
     impl Default for Palette {}
     pub enum Piece { Wrapped(WrappedLine), Long(LongLine) }
     pub const PREMISE_INDENT: f32;
@@ -5444,9 +5494,10 @@ pub use lessons::LessonsScreen;
 pub use reader::ReaderScreen;
 pub use settings::SettingsScreen;
 pub use trash::TrashScreen;
+pub use video::VideoScreen;
 pub use welcome::WelcomeScreen;
-actions!(screens, [SaveEssay, RenameEssay, InsertFromBook, Submit, RenameDialogue, KeepWorkedOut, ExportToWord, ExportToPdf, PrintEssay, ToggleSpelling, GoThroughNew, AddBibliography, PutAside, WriteRemark, WriteObjection, WrittenBefore, GoToChapter, LeaveNote, ShowEssayBeside]);
-gpui_kit::assets::icon_assets!(pub ScreenIcons, [Lightbulb, CircleQuestionMark, TextQuote, Gem, BookMarked, MessageCircle, CornerDownLeft, RotateCcw, PenLine, Quote, FolderOpen, Lock, LockOpen, Glasses, Bookmark, MessageSquareText, MoveHorizontal]);
+actions!(screens, [SaveEssay, RenameEssay, InsertFromBook, Submit, RenameDialogue, KeepWorkedOut, ExportToWord, ExportToPdf, PrintEssay, ToggleSpelling, ToggleDimParagraphs, SetTargetLength, GoThroughNew, PairNotes, AddBibliography, PutAside, WriteRemark, WriteObjection, WrittenBefore, GoToChapter, LeaveNote, ShowEssayBeside]);
+gpui_kit::assets::icon_assets!(pub ScreenIcons, [Lightbulb, CircleQuestionMark, TextQuote, Gem, BookMarked, MessageCircle, CornerDownLeft, RotateCcw, RotateCw, Play, Pause, Volume2, VolumeX, PenLine, Quote, FolderOpen, Lock, LockOpen, Glasses, Bookmark, MessageSquareText, MoveHorizontal]);
 pub fn keymap() -> Vec<KeyBinding>;
 pub fn open_file(ws: &gpui_kit::Entity<Workspace>, path: std::path::PathBuf, window: &mut gpui_kit::Window, cx: &mut App);
 pub fn register(cx: &mut App);
@@ -5506,6 +5557,7 @@ pub mod book {
         pub trashed: Vec<EntryId>,
         pub picked: Vec<EntrySummary>,
         pub review: Option<Entity<Review>>,
+        pub pairing: Option<Entity<pair::PairView>>,
         ..,
     }
     impl BookScreen {
@@ -5527,7 +5579,9 @@ pub mod book {
         pub fn select(&mut self, id: EntryId, cx: &mut Context<Self>);
         pub fn set_view(&mut self, v: BookView, cx: &mut Context<Self>);
         pub fn show_all_readings(&mut self, all: bool, cx: &mut Context<Self>);
+        pub fn start_pairing(&mut self, window: &mut Window, cx: &mut Context<Self>);
         pub fn start_review(&mut self, window: &mut Window, cx: &mut Context<Self>);
+        pub fn top_note(&self) -> Option<EntryId>;
         pub fn undo_delete(&mut self, window: &mut Window, cx: &mut Context<Self>);
     }
     impl Render for BookScreen {}
@@ -5537,6 +5591,7 @@ pub mod book {
         pub const ALL: [BookView; 7];
         pub fn query(self, text: String) -> EntryQuery;
     }
+    pub const CONTEXT: &str;
     pub struct NoteForm {
         pub text: Entity<TextareaState>,
         pub title: Entity<InputState>,
@@ -5666,6 +5721,7 @@ pub mod essay {
     pub struct EssayScreen {
         pub editor: Entity<RichTextView>,
         pub doc: Option<DocMeta>,
+        pub target: Option<u32>,
         pub pane: Pane,
         pub side_open: bool,
         pub suggestions: Vec<Suggestion>,
@@ -5687,6 +5743,7 @@ pub mod essay {
         pub fn cite_reading(&mut self, reading: Resource, window: &mut Window, cx: &mut Context<Self>);
         pub fn delete(&mut self, window: &mut Window, cx: &mut Context<Self>);
         pub fn discard_unsaved(&mut self, window: &mut Window, cx: &mut Context<Self>);
+        pub fn edit_target(&mut self, window: &mut Window, cx: &mut Context<Self>);
         pub fn export_to_pdf(&mut self, window: &mut Window, cx: &mut Context<Self>);
         pub fn export_to_word(&mut self, window: &mut Window, cx: &mut Context<Self>);
         pub fn folders(&self) -> Vec<String>;
@@ -5711,6 +5768,7 @@ pub mod essay {
         pub fn save(&mut self, reason: SaveReason, window: &mut Window, cx: &mut Context<Self>);
         pub fn set_aside(&mut self, notes: Vec<EntryId>, window: &mut Window, cx: &mut Context<Self>);
         pub fn set_pane(&mut self, pane: Pane, cx: &mut Context<Self>);
+        pub fn set_target(&mut self, target: Option<u32>, window: &mut Window, cx: &mut Context<Self>);
         pub fn show_beside(&mut self, window: &mut Window, cx: &mut Context<Self>);
         pub fn title(&self) -> SharedString;
         pub fn toggle_side(&mut self, cx: &mut Context<Self>);
@@ -5724,6 +5782,7 @@ pub mod essay {
     pub fn last_essay(cx: &App) -> Option<Entity<EssayScreen>>;
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     pub enum Pane { Outline, Argument, Related, Sources, Discuss }
+    pub fn parse_target_words(raw: &str) -> Result<Option<u32>, &'static str>;
     pub fn source_actions(r: &RankedResource) -> (Option<SafeLink>, Option<SafeLink>);
     pub mod critic {
         pub struct Critic { pub points: Vec<Point>, pub said: Option<SharedString>, .. }
@@ -5756,7 +5815,12 @@ pub mod essay {
     }
 }
 pub mod essay_look {
-    pub struct EssayLookPage { pub marks: Entity<Toggle>, pub middle: Entity<Toggle>, .. }
+    pub struct EssayLookPage {
+        pub marks: Entity<Toggle>,
+        pub middle: Entity<Toggle>,
+        pub dim_other: Entity<Toggle>,
+        ..,
+    }
     impl EssayLookPage {
         pub fn new(cx: &mut Context<Self>) -> Self;
         pub fn set(&mut self, edit: SettingsEdit, window: &mut Window, cx: &mut Context<Self>);
@@ -5899,7 +5963,7 @@ pub mod online {
     impl Render for Online {}
 }
 pub mod reader {
-    actions!(reader, [FindInBook, QuoteInEssay, MarkWords, CopyWords, LeaveBar, ZoomIn, ZoomOut, FitWidth, GoToPage, NameTheBook]);
+    actions!(reader, [FindInBook, QuoteInEssay, MarkWords, KeepInBook, DiscussWords, CopyWords, LeaveBar, ZoomIn, ZoomOut, FitWidth, GoToPage, NameTheBook]);
     pub fn keep_read_pages_in(folder: PathBuf);
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     pub enum Problem { Gone, Locked, Damaged, Protected }
@@ -5919,6 +5983,7 @@ pub mod reader {
         pub fn ask_for_names(&mut self, window: &mut Window, cx: &mut Context<Self>);
         pub fn ask_for_page(&mut self, window: &mut Window, cx: &mut Context<Self>);
         pub fn copy_words(&mut self, cx: &mut Context<Self>);
+        pub fn discuss_epub(&mut self, window: &mut Window, cx: &mut Context<Self>);
         pub fn epub_chapter(&self, cx: &App) -> Option<usize>;
         pub fn epub_contents(&self) -> Vec<String>;
         pub fn epub_is_open(&self) -> bool;
@@ -5930,6 +5995,7 @@ pub mod reader {
         pub fn go_to_part(&mut self, line: usize, window: &mut Window, cx: &mut Context<Self>);
         pub fn has_words(&self, page: usize) -> bool;
         pub fn is_open(&self) -> bool;
+        pub fn keep_epub_as_note(&mut self, window: &mut Window, cx: &mut Context<Self>);
         pub fn mark_selected(&mut self, window: &mut Window, cx: &mut Context<Self>);
         pub fn name(&mut self, title: Option<String>, author: Option<String>, window: &mut Window, cx: &mut Context<Self>);
         pub fn new(id: BookId, window: &mut Window, cx: &mut Context<Self>) -> Self;
@@ -5983,7 +6049,7 @@ pub mod review {
 }
 pub mod settings {
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-    pub enum Page { Appearance, Writing, LocalAi, Backups, About }
+    pub enum Page { Appearance, Writing, Video, LocalAi, Backups, About }
     pub struct SettingsScreen {
         pub page: Page,
         pub ui: Option<UiSettings>,
@@ -5999,6 +6065,7 @@ pub mod settings {
         pub downloading: Option<u64>,
         pub citations: Entity<CitationStyle>,
         pub earlier: Entity<Toggle>,
+        pub video: Entity<VideoSettingsPage>,
         ..,
     }
     impl SettingsScreen {
@@ -6029,6 +6096,131 @@ pub mod trash {
         pub fn restore(&mut self, item: &TrashItem, window: &mut Window, cx: &mut Context<Self>);
     }
     impl Render for TrashScreen {}
+}
+pub mod video {
+    actions!(video, [VideoPlayPause, SpaceInVideo, VideoSkipBack, VideoSkipForward, InsertVideoTimestamp, VideoToggleMute, VideoSlower, VideoFaster, VideoToggleAutoPause]);
+    pub fn active_video(cx: &App) -> Option<Entity<VideoScreen>>;
+    pub const CONTEXT: &str;
+    pub fn init(cx: &mut App);
+    pub fn keymap() -> Vec<KeyBinding>;
+    #[derive(Clone, Debug, PartialEq)]
+    pub struct LectureMark { pub secs: f64, pub label: SharedString }
+    pub fn pause_all(cx: &mut App);
+    pub struct VideoScreen {
+        pub path: PathBuf,
+        pub title: SharedString,
+        pub focus: FocusHandle,
+        pub snapshot: PlayerSnapshot,
+        pub bookmarks: Vec<LectureMark>,
+        ..,
+    }
+    impl VideoScreen {
+        pub fn insert_timestamp(&mut self, window: &mut Window, cx: &mut Context<Self>);
+        pub fn is_auto_paused(&self) -> bool;
+        pub fn is_playing(&self) -> bool;
+        pub fn keep_paused(&mut self, cx: &mut Context<Self>);
+        pub fn new(path: PathBuf, window: &mut Window, cx: &mut Context<Self>) -> Self;
+        pub fn on_typing(&mut self, in_capture: bool, cx: &mut Context<Self>);
+        pub fn place(&self) -> Place;
+        pub fn seek_to(&mut self, secs: f64, cx: &mut Context<Self>);
+        pub fn set_rate(&mut self, rate: f64, cx: &mut Context<Self>);
+        pub fn skip(&mut self, forward: bool, cx: &mut Context<Self>);
+        pub fn toggle_mute(&mut self, cx: &mut Context<Self>);
+        pub fn toggle_play_pause(&mut self, cx: &mut Context<Self>);
+    }
+    impl Focusable for VideoScreen {}
+    impl Render for VideoScreen {}
+    pub mod auto_pause {
+        #[derive(Clone, Copy, Debug, PartialEq)]
+        pub enum AutoPauseAction { None, Play, Pause, Resume { seek_to: Option<f64> } }
+        #[derive(Clone, Debug)]
+        pub struct AutoPauseMachine { .. }
+        impl AutoPauseMachine {
+            pub fn hold(&mut self, now_ms: u64);
+            pub fn intent(&self) -> PlaybackIntent;
+            pub fn is_auto_paused(&self) -> bool;
+            pub fn is_playing(&self) -> bool;
+            pub fn new() -> Self;
+            pub fn on_capture_opened(&mut self, now_ms: u64, current_pos_secs: f64, settings: &VideoSettings) -> AutoPauseAction;
+            pub fn on_media_ended(&mut self);
+            pub fn on_tick(&mut self, now_ms: u64, settings: &VideoSettings) -> AutoPauseAction;
+            pub fn on_typing(&mut self, now_ms: u64, current_pos_secs: f64, in_capture: bool, settings: &VideoSettings) -> AutoPauseAction;
+            pub fn on_user_pause(&mut self) -> AutoPauseAction;
+            pub fn on_user_play(&mut self) -> AutoPauseAction;
+            pub fn on_user_seek(&mut self, pos_secs: f64);
+            pub fn on_user_toggle(&mut self) -> AutoPauseAction;
+            pub fn resume_countdown_ms(&self, now_ms: u64, settings: &VideoSettings) -> Option<u64>;
+        }
+        impl Default for AutoPauseMachine {}
+        pub fn format_timestamp(secs: f64) -> String;
+        pub fn format_timestamp_tag(secs: f64) -> String;
+        pub fn parse_timestamp(input: &str) -> Option<f64>;
+        #[derive(Clone, Copy, Debug, PartialEq)]
+        pub enum PlaybackIntent {
+            ManuallyPaused,
+            Playing,
+            AutoPaused { paused_at_secs: f64, last_typed_ms: u64 },
+        }
+    }
+    pub mod player {
+        #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+        pub enum EngineState { #[default] Opening, Playing, Paused, Ended, Failed }
+        pub fn path_to_file_uri(path: &Path) -> String;
+        pub fn plain_path(path: &Path) -> String;
+        #[derive(Clone, Copy, Debug)]
+        pub enum PlayerCommand {
+            Play,
+            Pause,
+            Seek(f64),
+            SetRate(f64),
+            SetVolume(f64),
+            SetMuted(bool),
+            Frame,
+            Close,
+        }
+        #[derive(Clone, Debug)]
+        pub struct PlayerSnapshot {
+            pub state: EngineState,
+            pub position_secs: f64,
+            pub duration_secs: f64,
+            pub width: u32,
+            pub height: u32,
+            pub rate: f64,
+            pub volume: f64,
+            pub muted: bool,
+            pub error: Option<String>,
+        }
+        impl Default for PlayerSnapshot {}
+        pub fn scaled_dimensions(width: u32, height: u32) -> (u32, u32);
+        pub struct VideoFrame { pub width: u32, pub height: u32, pub bgra: Vec<u8> }
+        pub struct VideoPlayer { .. }
+        impl VideoPlayer {
+            pub fn open(path: PathBuf, start_pos_secs: f64, initial_rate: f64) -> Self;
+            pub fn pause(&self);
+            pub fn play(&self);
+            pub fn seek(&self, secs: f64);
+            pub fn set_muted(&self, muted: bool);
+            pub fn set_rate(&self, rate: f64);
+            pub fn set_seen(&self, seen: bool);
+            pub fn set_volume(&self, volume: f64);
+            pub fn snapshot(&self) -> PlayerSnapshot;
+            pub fn take_frame_if_newer(&self, last_seq: &mut u64) -> Option<VideoFrame>;
+        }
+        impl Drop for VideoPlayer {}
+    }
+    pub mod settings_view {
+        pub fn current(cx: &App) -> VideoSettings;
+        pub fn init(cx: &mut App);
+        pub fn observe<T: 'static>(cx: &mut Context<T>) -> Option<Subscription>;
+        pub fn toggle_pause_on_typing(window: &mut Window, cx: &mut App);
+        pub struct VideoSettingsPage {
+            pub pause_on_typing: Entity<Toggle>,
+            pub pause_on_capture: Entity<Toggle>,
+            ..,
+        }
+        impl VideoSettingsPage { pub fn new(cx: &mut Context<Self>) -> Self; }
+        impl Render for VideoSettingsPage {}
+    }
 }
 pub mod welcome {
     pub struct WelcomeScreen { .. }

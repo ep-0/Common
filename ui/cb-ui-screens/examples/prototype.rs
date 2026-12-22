@@ -36,7 +36,7 @@ fn main() {
     if bar == "folders" {
         with_folders(&core);
     }
-    // CB_SCREEN=essay|book|dialogue|settings|capture|trash|lessons|reading picks the first screen (dev convenience).
+    // CB_SCREEN=essay|book|dialogue|settings|capture|trash|lessons|reading|video picks the first screen (dev convenience).
     // "+" after it also shows the screen in use: a written essay with the side panel open, an open
     // note, a dialogue under way, the Local AI page.
     let wanted = std::env::var("CB_SCREEN").unwrap_or_default();
@@ -51,6 +51,7 @@ fn main() {
         "trash" => Screen::Trash,
         "lessons" => lessons(&core, &bar),
         "reading" => a_book(&core),
+        "video" => a_video(),
         _ => Screen::Welcome,
     };
     let first = with_words.unwrap_or(first);
@@ -275,11 +276,12 @@ fn open_too(name: &str, window: &mut Window, cx: &mut App) {
         "settings" => Screen::Settings,
         "trash" => Screen::Trash,
         "reading" => a_book(&core),
+        "video" => a_video(),
         "dialogue" => Screen::Dialogue { id: ws.read(cx).recent_dialogues.first().map(|d| d.0) },
         other => return eprintln!("CB_OPEN: what is {other:?}?"),
     };
     ws.update(cx, |ws, cx| match screen {
-        Screen::Reading { .. } => ws.open_to_read(screen, window, cx),
+        Screen::Reading { .. } | Screen::Video { .. } => ws.open_to_read(screen, window, cx),
         _ => ws.open(screen, window, cx),
     });
 }
@@ -302,6 +304,11 @@ fn a_book(core: &std::sync::Arc<dyn cb_api::CoreApi>) -> Screen {
         _ => path,
     };
     Screen::Reading { id: block_on(core.open_book(path.into())).expect("a book").id }
+}
+
+/// The video that CB_VIDEO names; CB_DO="press alt-space" plays it, CB_BAR=long CB_OPEN=video shows it beside an essay.
+fn a_video() -> Screen {
+    Screen::Video { path: std::env::var("CB_VIDEO").expect("CB_VIDEO names a video").into() }
 }
 
 /// One step of CB_DO.

@@ -102,6 +102,8 @@ pub(crate) fn open_note(id: EntryId, window: &mut Window, cx: &mut App) {
             book.update(cx, |b, cx| {
                 // Going through the new notes would hide it. A change in one of them is saved as that closes.
                 b.review = None;
+                // So would two notes side by side.
+                b.pairing = None;
                 b.select(id, cx);
             });
         }

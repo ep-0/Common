@@ -14,12 +14,13 @@ use cb_types::{
 use cb_types::links::{self, LinkKind, SafeLink, SourceLinks};
 use cb_ui_kit::shell;
 use cb_ui_kit::theme::{c, colors, px};
+use cb_ui_kit::workspace::{CloseOverlay, WorkspaceEvent};
 use cb_ui_kit::{NameBox, NameBoxDone, PageCommand, Screen, ScreenView, Workspace};
 use cb_ui_richtext::{Missing, RichTextEvent, RichTextView, following_bar, formatting_toolbar};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{Selectable as _, Sizable as _};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
+use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::{
@@ -31,7 +32,7 @@ use gpui_kit::{
 use crate::export::GoingOut;
 use crate::insert::InsertPicker;
 use crate::{essay_look, spelling};
-use crate::{AddBibliography, ExportToPdf, ExportToWord, InsertFromBook, NARROW, PrintEssay, PutAside, RenameEssay, SaveEssay, ToggleSpelling, WriteObjection, WriteRemark, WrittenBefore, LeaveNote, ShowEssayBeside, kind_icon, set_status, thousands, with_workspace};
+use crate::{AddBibliography, ExportToPdf, ExportToWord, InsertFromBook, NARROW, PrintEssay, PutAside, RenameEssay, SaveEssay, SetTargetLength, ToggleDimParagraphs, ToggleSpelling, WriteObjection, WriteRemark, WrittenBefore, LeaveNote, ShowEssayBeside, kind_icon, set_status, thousands, with_workspace};
 
 mod argument;
 mod aside;
@@ -64,6 +65,7 @@ pub(crate) fn palette_commands() -> Vec<PageCommand> {
     }
     let command = |label, action: Rc<dyn gpui_kit::Action>| PageCommand { label, about: essay, action };
     let spelling = |label, about| PageCommand { label, about, action: Rc::new(ToggleSpelling) };
+    let dim = |label, about| PageCommand { label, about, action: Rc::new(ToggleDimParagraphs) };
     vec![
         command("Find", Rc::new(cb_ui_richtext::Find)),
         command("Replace", Rc::new(cb_ui_richtext::Replace)),
@@ -78,6 +80,9 @@ pub(crate) fn palette_commands() -> Vec<PageCommand> {
         command("Leave a note for next time", Rc::new(LeaveNote)),
         command("Show this essay beside", Rc::new(ShowEssayBeside)),
         command("What have I written about this?", Rc::new(WrittenBefore)),
+        dim("Dim other paragraphs", |s, cx| essay(s, cx) && !essay_look::dims_other_paragraphs(cx)),
+        dim("Show all paragraphs clearly", |s, cx| essay(s, cx) && essay_look::dims_other_paragraphs(cx)),
+        command("Set target length", Rc::new(SetTargetLength)),
         spelling("Turn off spell check", |s, cx| essay(s, cx) && spelling::is_on(cx)),
         spelling("Turn on spell check", |s, cx| essay(s, cx) && !spelling::is_on(cx)),
         command("Add bibliography", Rc::new(AddBibliography)),
@@ -154,6 +159,12 @@ pub struct EssayScreen {
     not_a_title: Option<String>,
     /// The title is being changed.
     renaming: Option<(Entity<NameBox>, Subscription)>,
+    /// Quiet length target for this essay, in words.
+    pub target: Option<u32>,
+    /// The text was there before the workspace knew the targets: it is asked again.
+    target_later: bool,
+    /// The target length bar is open above the text.
+    setting_target: Option<(Entity<InputState>, Option<&'static str>, Subscription)>,
     error: Option<String>,
     asking: asking::Asking,
     /// The essay was to go out with gaps in it, which is asked about first.
@@ -218,6 +229,11 @@ impl EssayScreen {
         let sub = cx.subscribe_in(&editor, window, |this, _, ev: &RichTextEvent, window, cx| {
             match ev {
                 RichTextEvent::Changed { composing: false } => this.changed(window, cx),
+                // An input method (Chinese, Japanese, Korean) makes no keystrokes, by which the workspace knows that
+                // someone types. A lecture beside the essay waits for these words too.
+                RichTextEvent::Changed { composing: true } => {
+                    with_workspace(window, cx, |_, _, cx| cx.emit(WorkspaceEvent::TypingActivity { in_capture: false }));
+                }
                 RichTextEvent::SelectionChanged | RichTextEvent::Scrolled => {
                     with_workspace(window, cx, |ws, _, cx| ws.remember(cx));
                 }
@@ -278,12 +294,21 @@ impl EssayScreen {
         });
         // Kept here, because the workspace cannot be asked while it opens a page.
         let in_sight = Workspace::global(cx).map(|ws| {
-            cx.observe(&ws, |_, ws, cx| {
+            cx.observe_in(&ws, window, |s, ws, window, cx| {
+                s.look_for_target(&ws, window, cx);
                 let (ws, me) = (ws.read(cx), cx.entity_id());
                 let last = last_essay(cx).map(|e| e.entity_id()).filter(|e| *e != me);
+                // Not beside a lecture or the Common Book: a click there and back would light up the whole text.
+                let set_aside = matches!(ws.active_screen(), Some(Screen::Essay { .. })) && !ws.in_use(me);
                 if ws.in_use(me) || (ws.in_sight(me) && last.is_none_or(|e| !ws.in_sight(e))) {
                     let me = cx.entity().downgrade();
                     cx.set_global(LastEssay(me));
+                }
+                if s.editor.read(cx).set_aside != set_aside {
+                    s.editor.update(cx, |v, cx| {
+                        v.set_aside = set_aside;
+                        cx.notify();
+                    });
                 }
             })
         });
@@ -350,6 +375,9 @@ impl EssayScreen {
             offered: None,
             not_a_title: None,
             renaming: None,
+            target: None,
+            target_later: false,
+            setting_target: None,
             error: None,
             asking: asking::Asking::default(),
             going_out: None,
@@ -429,11 +457,160 @@ impl EssayScreen {
         self.doc = Some(meta);
         self.cuttings.update(cx, |p, cx| p.belong_to(id, cx));
         self.stands.update(cx, |s, cx| s.belong_to(id, cx));
+        let initial_target = self.target;
+        if initial_target.is_none()
+            && let Some(ws) = Workspace::global(cx)
+        {
+            let ws = ws.read(cx);
+            self.target = ws.doc_target(id);
+            self.target_later = self.target.is_none() && ws.is_reopening();
+        }
         with_workspace(window, cx, move |ws, _, cx| {
             ws.set_title_for(&view, title, cx);
             ws.set_screen_for(&view, Screen::Essay { doc: Some(id) }, cx);
+            if let Some(target) = initial_target {
+                ws.set_doc_target(id, Some(target), cx);
+            }
         });
+        self.update_word_status(window, cx);
         cx.notify();
+    }
+
+    /// Asks for the target again, once, when what was open last time has been read after the text of this essay. Not
+    /// later: a target that was just cleared would come back before the workspace is told.
+    fn look_for_target(&mut self, ws: &Entity<Workspace>, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.target_later || ws.read(cx).is_reopening() {
+            return;
+        }
+        self.target_later = false;
+        if self.target.is_none()
+            && let Some(id) = self.doc.as_ref().map(|d| d.id)
+        {
+            self.target = ws.read(cx).doc_target(id);
+            self.update_word_status(window, cx);
+            cx.notify();
+        }
+    }
+
+    pub(super) fn update_word_status(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let (me, words) = (cx.entity_id(), self.editor.read(cx).word_count());
+        crate::set_page_status(window, cx, me, words_label(words, self.target));
+    }
+
+    /// Opens the quiet bar above the essay to set or clear a target length in words.
+    pub fn edit_target(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let current = self.target.map(|n| n.to_string()).unwrap_or_default();
+        let len = current.len();
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder("e.g. 1500").default_value(current));
+        let sub = cx.subscribe_in(&input, window, |this, _, ev: &InputEvent, window, cx| {
+            if let InputEvent::PressEnter { .. } = ev {
+                this.apply_target_input(window, cx);
+            }
+        });
+        let box_input = input.clone();
+        cx.defer_in(window, move |_, window, cx| {
+            box_input.update(cx, |s, cx| s.set_selected_range(0..len, cx));
+            let focus = box_input.read(cx).focus_handle(cx);
+            window.focus(&focus, cx);
+        });
+        self.setting_target = Some((input, None, sub));
+        cx.notify();
+    }
+
+    pub fn set_target(&mut self, target: Option<u32>, window: &mut Window, cx: &mut Context<Self>) {
+        let target = target.filter(|n| *n > 0);
+        self.target = target;
+        self.target_later = false;
+        self.setting_target = None;
+        if let Some(id) = self.doc.as_ref().map(|d| d.id) {
+            with_workspace(window, cx, move |ws, _, cx| ws.set_doc_target(id, target, cx));
+        }
+        self.update_word_status(window, cx);
+        let msg = match target {
+            Some(n) => format!("Target length set to {} words", thousands(n as usize)),
+            None => "Target length cleared".into(),
+        };
+        set_status(window, cx, msg);
+        self.back_to_text(window, cx);
+        cx.notify();
+    }
+
+    fn apply_target_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((input, _, _)) = &self.setting_target else { return };
+        let raw = input.read(cx).value().to_string();
+        match parse_target_words(&raw) {
+            Ok(target) => self.set_target(target, window, cx),
+            Err(why) => {
+                if let Some((_, err, _)) = &mut self.setting_target {
+                    *err = Some(why);
+                }
+                cx.notify();
+            }
+        }
+    }
+
+    fn cancel_target(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.setting_target = None;
+        self.back_to_text(window, cx);
+        cx.notify();
+    }
+
+    fn target_bar(&self, cx: &mut Context<Self>) -> Option<gpui_kit::AnyElement> {
+        let (input, err, _) = self.setting_target.as_ref()?;
+        let has_target = self.target.is_some();
+        Some(
+            div()
+                .id("target-length-bar")
+                .role(Role::Group)
+                .aria_label("Target length")
+                .flex_none()
+                .px(px(20.))
+                .py(px(8.))
+                .flex()
+                .flex_row()
+                .flex_wrap()
+                .items_center()
+                .gap_x(px(10.))
+                .gap_y(px(6.))
+                .bg(c(colors::POPOVER))
+                .border_b_1()
+                .border_color(c(colors::BORDER))
+                // The action, not the key: in focus mode the workspace takes Escape before any key gets here.
+                .on_action(cx.listener(|s, _: &CloseOverlay, window, cx| s.cancel_target(window, cx)))
+                .child(div().text_size(px(13.)).text_color(c(colors::TEXT)).child("Target length"))
+                .child(div().w(px(120.)).child(Input::new(input).small().aria_label("Target length in words")))
+                .child(shell::muted("words"))
+                .children(err.map(|msg| div().text_size(px(12.)).text_color(c(colors::WARN)).child(msg)))
+                .child(div().flex_1())
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .gap(px(6.))
+                        .child(
+                            Button::new("target-set")
+                                .label("Set")
+                                .small()
+                                .outline()
+                                .on_click(cx.listener(|s, _, window, cx| s.apply_target_input(window, cx))),
+                        )
+                        .children(has_target.then(|| {
+                            Button::new("target-clear")
+                                .label("Clear")
+                                .small()
+                                .ghost()
+                                .on_click(cx.listener(|s, _, window, cx| s.set_target(None, window, cx)))
+                        }))
+                        .child(
+                            Button::new("target-cancel")
+                                .label("Cancel")
+                                .small()
+                                .ghost()
+                                .on_click(cx.listener(|s, _, window, cx| s.cancel_target(window, cx))),
+                        ),
+                )
+                .into_any_element(),
+        )
     }
 
     /// The essay was renamed, moved or brought back, here or in the sidebar.
@@ -1036,9 +1213,41 @@ pub(crate) fn source_row(ix: usize, res: &Resource, links: &SourceLinks, more: V
     div().flex().flex_col().gap(px(2.)).child(title).child(shell::muted(by.join(" · "))).children(links_line)
 }
 
-/// "1,284 words" (the status bar of an essay).
-fn words_label(words: usize) -> String {
-    if words == 1 { "1 word".into() } else { format!("{} words", thousands(words)) }
+/// Parses a quiet essay target in words. Blank or zero clears the target.
+pub fn parse_target_words(raw: &str) -> Result<Option<u32>, &'static str> {
+    let clean: String = raw.chars().filter(|c| !matches!(c, ' ' | ',' | '_' | '\t')).collect();
+    if clean.is_empty() {
+        return Ok(None);
+    }
+    let n: u32 = clean.parse().map_err(|_| "Enter a whole number of words, or leave it blank to clear.")?;
+    if n == 0 {
+        return Ok(None);
+    }
+    if n > 1_000_000 {
+        return Err("Choose a target up to 1,000,000 words.");
+    }
+    Ok(Some(n))
+}
+
+/// "1,284 words", or "420 of 1,500 words" / "1,500 of 1,500 words · reached" when a target is set.
+pub(super) fn words_label(words: usize, target: Option<u32>) -> String {
+    match target.filter(|n| *n > 0) {
+        None => {
+            if words == 1 {
+                "1 word".into()
+            } else {
+                format!("{} words", thousands(words))
+            }
+        }
+        Some(goal) => {
+            let goal_n = goal as usize;
+            if words >= goal_n {
+                format!("{} of {} words · reached", thousands(words), thousands(goal_n))
+            } else {
+                format!("{} of {} words", thousands(words), thousands(goal_n))
+            }
+        }
+    }
 }
 
 pub(crate) fn default_format(kind: EntryKind) -> InsertFormat {
@@ -1192,7 +1401,7 @@ impl Render for EssayScreen {
                     .tooltip("Rename, move, versions, bibliography, export, print, delete")
                     .small()
                     .ghost()
-                    .dropdown_menu(move |menu, _, _| {
+                    .dropdown_menu(move |menu, _, cx| {
                         let item = |label: &'static str, f: fn(&mut Self, &mut Window, &mut Context<Self>)| {
                             let me = me.clone();
                             PopupMenuItem::new(label).on_click(move |_, window, cx| {
@@ -1208,7 +1417,13 @@ impl Render for EssayScreen {
                             .item(item("Move to…", Self::move_to))
                             .item(item("Version history", Self::open_history))
                             .item(PopupMenuItem::new("Focus mode").action(Box::new(cb_ui_kit::ToggleFocusMode)))
+                            .item(
+                                PopupMenuItem::new("Dim other paragraphs")
+                                    .checked(essay_look::dims_other_paragraphs(cx))
+                                    .action(Box::new(ToggleDimParagraphs)),
+                            )
                             .item(item("Show this essay beside", Self::show_beside))
+                            .item(item("Target length…", Self::edit_target))
                             .item(item("Leave a note for next time", Self::leave_note))
                             .separator()
                             .item(item(if listed { "Update bibliography" } else { "Add bibliography" }, Self::add_bibliography))
@@ -1375,10 +1590,13 @@ impl Render for EssayScreen {
             .on_action(cx.listener(|s, _: &ExportToPdf, window, cx| s.export_to_pdf(window, cx)))
             .on_action(cx.listener(|s, _: &PrintEssay, window, cx| s.print(window, cx)))
             .on_action(|_: &ToggleSpelling, window, cx| spelling::toggle(window, cx))
+            .on_action(|_: &ToggleDimParagraphs, window, cx| essay_look::toggle_dim_other_paragraphs(window, cx))
+            .on_action(cx.listener(|s, _: &SetTargetLength, window, cx| s.edit_target(window, cx)))
             .children((!alone || self.renaming.is_some()).then(|| shell::page_header(breadcrumb, header_actions)))
             .children((!alone).then(|| formatting_toolbar(&self.editor, wide, cx)))
             .children(banner)
             .children(self.asking_bar(cx))
+            .children(self.target_bar(cx))
             .children(self.gaps_bar(cx))
             .children(following_bar(&self.editor, cx))
             .children(self.note_line(width, around, cx))
@@ -1476,5 +1694,24 @@ mod source_link_tests {
         let (p, s) = source_actions(&r);
         assert_eq!(p, None);
         assert_eq!(s.unwrap().kind, LinkKind::LibrarySearch);
+    }
+
+    #[test]
+    fn target_words_parsing_and_label() {
+        use super::{parse_target_words, words_label};
+
+        assert_eq!(parse_target_words(""), Ok(None));
+        assert_eq!(parse_target_words("   "), Ok(None));
+        assert_eq!(parse_target_words("0"), Ok(None));
+        assert_eq!(parse_target_words("1,500"), Ok(Some(1500)));
+        assert_eq!(parse_target_words(" 2 000 "), Ok(Some(2000)));
+        assert!(parse_target_words("abc").is_err());
+        assert!(parse_target_words("2000000").is_err());
+
+        assert_eq!(words_label(1, None), "1 word");
+        assert_eq!(words_label(1284, None), "1,284 words");
+        assert_eq!(words_label(420, Some(1500)), "420 of 1,500 words");
+        assert_eq!(words_label(1500, Some(1500)), "1,500 of 1,500 words · reached");
+        assert_eq!(words_label(1720, Some(1500)), "1,720 of 1,500 words · reached");
     }
 }
