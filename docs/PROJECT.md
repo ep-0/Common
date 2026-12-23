@@ -25,7 +25,7 @@ window crates, one binary and one tool (`xtask`). The window is drawn with gpui 
 web view but for YouTube's own player in a video tab (§7.6) and the web pages and PDFs of a lesson (§7.8). The model is Qwen, run by [Ollama](https://ollama.com) on the same PC. Nothing of the person's writing goes to an online
 model.
 
-**State:** working and in daily use by one person, installed as a commercial app would be (§4). The history is on the git branch `master`, and since 2026-12-21 also in a private repository on GitHub. What is not
+**State:** working and in daily use by one person, installed as a commercial app would be (§4). The history is on the git branch `master`, and since 2026-12-21 also in a public repository on GitHub. What is not
 pushed is only in this folder: look at `git status` before any `stash`, `reset` or `clean`. Not on sale: no installer, signature or
 updates (§11).
 

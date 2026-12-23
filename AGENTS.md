@@ -16,7 +16,8 @@ failed is never tried again.
 
 It was made on 2026-12-21 as a clean copy of the project, to be moved anywhere. Nothing in it depends on where it stands.
 
-- The whole git history is here, and in a private repository on the person's GitHub account (`origin`). Push only when asked.
+- The whole git history is here, and in a repository on the person's GitHub account (`origin`). **It is public**, which they know
+  and are fine with (2026-12-22): put nothing personal of theirs in a commit. Push only when asked.
 - The job in `.github\workflows\ci.yml` runs on every push to `master` and fails at once: it runs `cargo xtask ci`, whose first step
   asks for code laid out by `cargo fmt` (`docs/PROJECT.md` §9). Put `[skip ci]` in a commit message to keep it from running.
 - `testdata\real-books\` (two books for the trials) and `dist\Common.exe` (the build from before the videos) are here but not in
