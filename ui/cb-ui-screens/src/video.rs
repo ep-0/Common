@@ -14,7 +14,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use cb_richtext::{Video, VideoTime};
-use cb_types::{NoteSource, NoticeLevel};
+use cb_types::{LessonVideo, NoteSource, NoticeLevel};
 use cb_ui_kit::shell;
 use cb_ui_kit::theme::{c, colors, px};
 use cb_ui_kit::workspace::{Place, Screen, VideoRemote, Workspace, WorkspaceEvent};
@@ -26,18 +26,18 @@ use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::{
     AnyElement, AnyView, App, Bounds, ClipboardItem, Context, Entity, EntityId, FocusHandle, Focusable, FontWeight, Global,
     InteractiveElement as _, IntoElement, KeyBinding, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, ObjectFit, ParentElement as _, Pixels, Point, Render, RenderImage, Role, SharedString,
+    MouseUpEvent, ObjectFit, ParentElement as _, Pixels, Render, RenderImage, Role, SharedString,
     StatefulInteractiveElement as _, Styled as _, StyledImage as _, Subscription, Task, WeakEntity, Window, actions, canvas, div, img,
     relative,
 };
 
 use self::auto_pause::{AutoPauseAction, AutoPauseMachine, PlaybackIntent, format_timestamp, format_timestamp_tag};
 use self::player::{EngineState, PlayerSnapshot, VideoFrame, VideoPlayer};
-pub use self::youtube::keep_youtube_in;
-use self::youtube::web::{self, Event, Web};
 use self::youtube::{News, YouTubePlayer};
 use crate::essay::last_essay;
-use crate::{online, set_status, with_workspace};
+use crate::webview::{self, Event, Show, Web};
+use crate::from_lesson::{self, InLesson, lesson_with};
+use crate::{lessons, online, set_status, with_workspace};
 
 pub const CONTEXT: &str = "Video";
 
@@ -49,8 +49,6 @@ const WHILE_HIDDEN: Duration = Duration::from_millis(250);
 
 /// YouTube does not want its player shown smaller than this, in either direction.
 const LEAST_STAGE: f32 = 200.;
-/// So near to the stage a menu may reach over it from where the pointer opened it.
-const MENU_REACH: f32 = 380.;
 
 /// The place is written to the session each time it has moved this far.
 const REMEMBER_EVERY_SECS: f64 = 5.0;
@@ -171,13 +169,6 @@ pub fn watch(time: &VideoTime, window: &mut Window, cx: &mut App) {
         Video::File(path) => (time.secs, Screen::Video { path: path.into() }),
     };
     with_workspace(window, cx, move |ws, window, cx| ws.watch_from(screen, secs, window, cx));
-}
-
-/// Whether YouTube's player may lie in front of what Common draws now.
-pub(crate) fn is_youtube_in_sight(cx: &App) -> bool {
-    let Some(ws) = Workspace::global(cx) else { return false };
-    let shows = |v: &Entity<VideoScreen>| v.read(cx).youtube_id().is_some() && ws.read(cx).in_sight(v.entity_id());
-    all_videos(cx).iter().any(shows)
 }
 
 /// Stops every video that plays and notes where it is: the window is closing, which takes a moment. YouTube's player,
@@ -311,6 +302,10 @@ pub struct VideoScreen {
     under_menu: bool,
     /// The marks of videos that YouTube's player has shown before this one, by their ids.
     other_marks: Vec<(String, Vec<LectureMark>)>,
+    /// The lesson it belongs to.
+    lesson: Option<InLesson>,
+    /// Which of its videos it went on to.
+    lesson_ix: Option<usize>,
     closing: bool,
     _poll: Option<Task<()>>,
     _subs: Vec<Subscription>,
@@ -345,17 +340,18 @@ impl VideoScreen {
     /// The YouTube video with the id `video`.
     pub fn youtube(video: &str, title: SharedString, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let rate = f64::from(settings_view::current(cx).default_speed);
-        let this = Self::with(Player::YouTube(YouTubePlayer::open(video, 0.0, rate)), title, window, cx);
+        let mut this = Self::with(Player::YouTube(YouTubePlayer::open(video, 0.0, rate)), title, window, cx);
+        this.look_for_lesson(cx);
         // On its own, not kept by the page: the page may go while gpui is at work, and the web view must not be closed
-        // then (video/youtube/web.rs).
+        // then (webview.rs).
         cx.spawn_in(window, async move |this, cx| {
             let mut web = Web::default();
             let mut wait = WHILE_PAUSED;
             loop {
                 cx.background_executor().timer(wait).await;
-                let events = web.events();
+                let (page, events) = web.events();
                 let next = this.update_in(cx, |this, window, cx| {
-                    this.take_in(events, window, cx);
+                    this.take_in(page, events, window, cx);
                     let wait = this.poll_tick(cx).max(WHILE_PAUSED);
                     (wait, this.on_stage(window, cx))
                 });
@@ -399,6 +395,7 @@ impl VideoScreen {
                 }
                 WorkspaceEvent::VideoAt { screen, secs, play } => {
                     if this.shows(screen) {
+                        this.lesson_ix = None;
                         this.seek_to(f64::from(*secs), cx);
                         if *play && !this.auto_pause.is_playing() {
                             this.toggle_play_pause(cx);
@@ -443,6 +440,8 @@ impl VideoScreen {
             in_place: None,
             under_menu: false,
             other_marks: Vec::new(),
+            lesson: None,
+            lesson_ix: None,
             closing: false,
             _poll: None,
             _subs: subs,
@@ -712,6 +711,9 @@ impl VideoScreen {
 
     /// Opens a fresh essay side by side with this video for taking lecture notes.
     fn take_notes_beside(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(lesson) = &self.lesson {
+            return from_lesson::open_notes(lesson.at.clone(), window, cx);
+        }
         with_workspace(window, cx, |ws, window, cx| {
             ws.open_beside(Screen::Essay { doc: None }, window, cx);
         });
@@ -935,28 +937,46 @@ impl VideoScreen {
         }
     }
 
-    /// What the web view reports.
-    fn take_in(&mut self, events: Vec<Event>, window: &mut Window, cx: &mut Context<Self>) {
+    /// What the web view reports of its page with this number.
+    fn take_in(&mut self, page: u32, events: Vec<Event>, window: &mut Window, cx: &mut Context<Self>) {
         for event in events {
             match event {
-                Event::Message(message) => self.hear(&message, cx),
+                Event::Message(message) => self.hear_from(page, &message, cx),
+                _ if page != self.page_now() => {}
                 Event::Clicked => {
                     let me = cx.entity().downgrade();
                     cx.set_global(LastVideo(me));
                     window.focus(&self.focus, cx);
                 }
                 Event::Link(address) => cx.open_url(&address),
-                Event::Failed(trouble) => {
+                Event::Failed(fault) => {
                     if let Player::YouTube(player) = &mut self.player {
-                        player.fail(trouble);
+                        player.fail(fault.into());
                     }
                 }
+                // Only of a page to read.
+                Event::At { .. } | Event::Came | Event::Key(_) | Event::OnlyAFile => {}
             }
         }
         if let Player::YouTube(player) = &mut self.player
             && let Some(news) = player.news(false)
         {
             self.on_news(news, cx);
+        }
+    }
+
+    /// The number of the page that YouTube's player is in: each video that follows another gets a new one.
+    pub fn page_now(&self) -> u32 {
+        match &self.player {
+            Player::YouTube(player) => player.attempt(),
+            _ => 0,
+        }
+    }
+
+    /// What the page with this number tells. That of the video before may still tell something about that.
+    pub fn hear_from(&mut self, page: u32, message: &str, cx: &mut Context<Self>) {
+        if page == self.page_now() {
+            self.hear(message, cx);
         }
     }
 
@@ -997,9 +1017,95 @@ impl VideoScreen {
                 self.title = if title.is_empty() { Screen::YOUTUBE_VIDEO.into() } else { title.into() };
                 self.auto_pause.on_user_seek(0.0);
                 self.name_tab(cx);
+                self.look_for_lesson(cx);
             }
         }
         cx.notify();
+    }
+
+    /// Finds out which lesson the video belongs to, for the videos that come after it.
+    fn look_for_lesson(&mut self, cx: &mut Context<Self>) {
+        let Some(video) = self.youtube_id().map(str::to_owned) else { return };
+        if self.lesson.as_ref().is_some_and(|l| l.videos.iter().any(|v| v.youtube == video)) {
+            return;
+        }
+        self.lesson = None;
+        let core = cb_ui_kit::core(cx);
+        cx.spawn(async move |this, cx| {
+            let found = lesson_with(core, |c| c.videos.iter().any(|v| v.youtube == video)).await;
+            this.update(cx, |this, cx| {
+                // It may show another one by now.
+                if found.is_some() && this.youtube_id() == Some(&video) {
+                    this.lesson = found;
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Which video of its lesson it is, and the one after it.
+    pub fn in_lesson(&self) -> Option<(usize, usize, Option<&LessonVideo>)> {
+        let (videos, here) = (&self.lesson.as_ref()?.videos, self.youtube_id()?);
+        let part = part_at(videos, here, self.snapshot.position_secs);
+        // What was gone on to tells apart what the time in the video can't: two that begin at the same place.
+        let is_it = |ix: &usize| {
+            let begins = part.map(|ix| videos[ix].from_secs);
+            videos.get(*ix).is_some_and(|v| v.youtube == here && begins.is_none_or(|at| at == v.from_secs))
+        };
+        let at = self.lesson_ix.filter(is_it).or(part);
+        let at = at.or_else(|| videos.iter().position(|v| v.youtube == here))?;
+        Some((at + 1, videos.len(), videos.get(at + 1)))
+    }
+
+    /// Plays the next video of the lesson in place of this one.
+    pub fn go_on_in_lesson(&mut self, cx: &mut Context<Self>) {
+        let Some((ix, next)) = self.in_lesson().and_then(|(ix, _, next)| Some((ix, next?.clone()))) else { return };
+        let Player::YouTube(player) = &mut self.player else { return };
+        player.go_on_with(&next.youtube);
+        let from = f64::from(next.from_secs);
+        if from > 0.0 {
+            player.seek(from);
+        }
+        self.snapshot = player.snapshot();
+        self.auto_pause = AutoPauseMachine::new();
+        self.in_place = None;
+        self.lesson_ix = Some(ix);
+        self.on_news(News::OtherVideo { video: next.youtube, title: next.title }, cx);
+        self.auto_pause.on_user_seek(from);
+        self.remember_place(cx);
+        self.toggle_play_pause(cx);
+    }
+
+    /// Under a video that belongs to a lesson with several: which one it is, and the next.
+    fn render_in_lesson(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let (n, all, next) = self.in_lesson().filter(|(_, all, _)| *all > 1)?;
+        let on = match next {
+            Some(next) => Button::new("video-next-in-lesson")
+                .label(format!("Next: {}", next.title))
+                .on_click(cx.listener(|this, _, _, cx| this.go_on_in_lesson(cx))),
+            None => {
+                let at = self.lesson.as_ref()?.at.clone();
+                Button::new("video-back-to-lesson")
+                    .label("Back to the lesson")
+                    .on_click(move |_, window, cx| lessons::show(at.clone(), window, cx))
+            }
+        };
+        let row = div()
+            .flex_none()
+            .px(px(14.))
+            .py(px(6.))
+            .border_t_1()
+            .border_color(c(colors::BORDER))
+            .flex()
+            .flex_row()
+            .items_center()
+            .justify_between()
+            .gap(px(12.))
+            .child(shell::muted(format!("Video {n} of {all}")).flex_none())
+            .child(div().min_w_0().overflow_hidden().child(on.xsmall().outline()));
+        Some(row.into_any_element())
     }
 
     /// What the workspace has this page for.
@@ -1024,7 +1130,7 @@ impl VideoScreen {
     }
 
     /// What the web view is to show, and where. `None` closes it.
-    fn on_stage(&mut self, window: &Window, cx: &mut Context<Self>) -> Option<web::Show> {
+    fn on_stage(&mut self, window: &Window, cx: &mut Context<Self>) -> Option<Show> {
         let bounds = self.stage_bounds.get();
         let minimised = !window.is_visible();
         if minimised && self.auto_pause.intent() != PlaybackIntent::ManuallyPaused {
@@ -1051,7 +1157,10 @@ impl VideoScreen {
             }
             cx.notify();
         }
-        let free = in_sight && !offline && in_place.is_none() && !self.is_covered(bounds, window, cx);
+        let free = in_sight
+            && !offline
+            && in_place.is_none()
+            && !webview::is_covered(&mut self.under_menu, bounds, window, cx);
         let Player::YouTube(player) = &mut self.player else { return None };
         self.player_shown |= free;
         if offline && self.player_shown {
@@ -1062,27 +1171,7 @@ impl VideoScreen {
         if self.closing || offline || !self.player_shown || player.trouble().is_some() {
             return None;
         }
-        let page = player.page();
-        let parent = web::handle_of(window);
-        Some(web::Show {
-            page,
-            parent,
-            stage: free.then(|| on_screen(bounds, window.scale_factor())),
-            window_at: on_screen(window.bounds(), window.scale_factor()).corner(),
-        })
-    }
-
-    /// Whether Common shows something that belongs in front of the player. That is a window of its own and lies over
-    /// everything Common draws, so it has to go for as long.
-    fn is_covered(&mut self, stage: Bounds<Pixels>, window: &Window, cx: &Context<Self>) -> bool {
-        let menu = window.context_stack().iter().any(|c| c.contains("PopupMenu"));
-        self.under_menu =
-            menu && (self.under_menu || window.last_input_was_keyboard() || reaches(window.mouse_position(), stage));
-        let Some(ws) = Workspace::global(cx) else { return self.under_menu };
-        let ws = ws.read(cx);
-        // What is dragged is drawn at the pointer. The divider is not, and the player follows it.
-        let dragged = cx.has_active_drag() && !ws.divider_is_held();
-        self.under_menu || dragged || ws.has_overlay()
+        Some(Show::new(player.page(), free.then_some(bounds), window))
     }
 
     /// What stands on the stage of a YouTube video while its player does not.
@@ -1115,20 +1204,15 @@ fn say(text: &'static str, cx: &mut App) {
     });
 }
 
-/// Whether a menu that was opened at `pointer` may lie over the stage.
-fn reaches(pointer: Point<Pixels>, stage: Bounds<Pixels>) -> bool {
-    let reach = gpui_kit::px(MENU_REACH);
-    (stage.left() - reach..stage.right() + reach).contains(&pointer.x)
-}
-
-/// In the pixels of the screen, as Windows counts them.
-fn on_screen(area: Bounds<Pixels>, scale: f32) -> web::Stage {
-    let to = |n: Pixels| (f32::from(n) * scale).round() as i32;
-    web::Stage { left: to(area.left()), top: to(area.top()), right: to(area.right()), bottom: to(area.bottom()) }
+/// Which of these the video is in at that time. A long one may be there in parts: the last of them that has begun.
+pub(crate) fn part_at(videos: &[LessonVideo], youtube: &str, secs: f64) -> Option<usize> {
+    let begun = |v: &LessonVideo| v.youtube == youtube && f64::from(v.from_secs) <= secs + 2.0;
+    let parts = videos.iter().enumerate().rev().filter(|(_, v)| begun(v));
+    parts.max_by_key(|(_, v)| v.from_secs).map(|(ix, _)| ix)
 }
 
 /// A few words in the middle of the stage.
-fn message() -> gpui_kit::Div {
+pub(crate) fn message() -> gpui_kit::Div {
     div().size_full().flex().flex_col().items_center().justify_center().text_center().gap(px(10.)).px(px(28.))
 }
 
@@ -1220,6 +1304,7 @@ impl Render for VideoScreen {
             Player::File { .. } => None,
         };
         let is_youtube = on_youtube.is_some();
+        let in_lesson = self.render_in_lesson(cx);
         let in_place = self.in_place_of_player(cx);
         // A message stands on the page's own colour: dark words would be lost on black.
         let on_paper = self.snapshot.error.is_some() || in_place.is_some();
@@ -1601,6 +1686,7 @@ impl Render for VideoScreen {
                     .children(auto_banner),
             )
             .child(controls)
+            .children(in_lesson)
             .children(marks_bar)
     }
 }

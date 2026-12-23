@@ -36,7 +36,7 @@ fn question() -> UserQuestion {
     }
 }
 
-const CASES: [&str; 32] = [
+const CASES: [&str; 34] = [
     "capture_idempotent_by_id",
     "cite_key_stable",
     "format_insert_every_format",
@@ -69,6 +69,8 @@ const CASES: [&str; 32] = [
     "lessons_removed_leave_what_was_made",
     "an_idea_begins_with_its_question",
     "an_essay_begins_from_a_chapter",
+    "the_notes_on_a_lesson_begin_with_its_topics",
+    "the_steps_of_a_lesson_are_marked",
 ];
 
 #[test]

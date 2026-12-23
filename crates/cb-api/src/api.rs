@@ -10,7 +10,7 @@ use cb_types::{
     DialogueId, DialogueMode, DialogueQuery, DialogueSummary, DialogueView, DocId, DraftCapture, EntryDetail,
     EntryId, EntryPatch, EntryQuery, EntrySummary, ExportFormat, Facets, FolderContents, Folio, HarvestResult,
     HeadlinePref, InsertFormat, InsertPayload, InsertTarget, InsightCandidate, JobId,
-    LessonPlace, LessonRef, LessonSay, LessonsCheck, LessonsFrom, LibraryNodeView, ModelRole, ModelStatus, OpenedDoc, Page, PullProgressView,
+    LessonDone, LessonPlace, LessonRef, LessonSay, LessonsCheck, LessonsFrom, LibraryNodeView, ModelRole, ModelStatus, OpenedDoc, Page, PullProgressView,
     QuestionId, RankedResource, RecentDoc, RecoveryChoice, RecoveryItem, RefineStyle, Resource, ResourceId,
     SaveReason, SavedDoc, SearchHit, SecretsPatch, SecretsStatus, SessionState, Settings, SettingsEdit, Shelf,
     ShutdownReport, SnapshotMeta, SpellConfig, StageSet, StartDialogue, Suggestion,
@@ -322,6 +322,11 @@ pub trait CoreApi: Send + Sync + 'static {
     fn lesson_say(&self, id: DialogueId, say: LessonSay) -> Pending<DialogueView>;
     /// A blank essay that belongs to the chapter, with the notes of the chapter set aside for it.
     fn begin_lesson_essay(&self, at: LessonRef, title: String) -> Pending<DocId>;
+    /// The notes on a chapter: the ones that were begun, or else new ones with its title, where it is from and a heading
+    /// for each of its topics. Closed without a word added they go, like a blank essay.
+    fn begin_lesson_notes(&self, at: LessonRef) -> Pending<DocId>;
+    /// Marks a step of a chapter as done, or no longer.
+    fn mark_lesson_step(&self, id: CourseId, what: LessonDone, done: bool) -> Pending<()>;
     /// The chapter or idea that a note, a dialogue or an essay was made from.
     fn lesson_of(&self, what: WorkRef) -> Pending<Option<LessonPlace>>;
 

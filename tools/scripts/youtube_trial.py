@@ -7,6 +7,7 @@ It needs the internet, Windows' web view and a built prototype (all_tests.py bui
   python tools/scripts/youtube_trial.py --click 1130,250@8     a click there in the player after 8 s (pixels of the picture)
   python tools/scripts/youtube_trial.py --bar times --do "..."  beside an essay with times to click on
   python tools/scripts/youtube_trial.py --minimise 10,13     minimised after 10 s and shown again after 13 s
+  python tools/scripts/youtube_trial.py --course mechanics-mit-801sc/l4 --do "..."   from this lesson of a course
 
 Focus mode (F11) does not belong in the steps: it takes the window to the screen, in front of what the person does.
 
@@ -103,6 +104,7 @@ def main():
     a.add_argument("--click", default="", help="x,y@seconds x,y@seconds")
     a.add_argument("--minimise", default="", help="seconds,seconds")
     a.add_argument("--bar", default="long", help="times: an essay with times in the video beside it")
+    a.add_argument("--course", default="", help="a course that comes with the app, and one of its lessons")
     a.add_argument("--name", default="trial")
     a.add_argument("--loud", action="store_true")
     a = a.parse_args()
@@ -115,6 +117,9 @@ def main():
     quiet = "--disable-features=CalculateNativeWinOcclusion" + ("" if a.loud else " --mute-audio")
     env = {**os.environ, "CB_APART": "1", "CB_BAR": a.bar, "CB_OPEN": "youtube", "CB_YOUTUBE": a.video, "CB_DO": a.do,
            "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS": quiet}
+    if a.course:
+        env = {k: v for k, v in env.items() if k not in ("CB_BAR", "CB_OPEN")}
+        env.update(CB_SCREEN="lessons", CB_COURSE=a.course)
     run = subprocess.Popen([exe], env=env, cwd=ROOT)
     try:
         window, began = None, time.time()

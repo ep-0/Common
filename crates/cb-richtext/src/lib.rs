@@ -353,6 +353,28 @@ impl Document {
         Block { id: self.fresh_id(), kind, path, inline, times, src: None, dirty: true, rev: self.fresh_rev() }
     }
 
+    /// An empty paragraph under each heading that has nothing below it, to write in. They are there only while the text
+    /// is edited: a save leaves out the ones nobody wrote in. Returns the first of them.
+    pub fn make_room_under_headings(&mut self) -> Option<BlockId> {
+        let level = |b: &Block| match b.kind {
+            BlockKind::Heading(level) if b.path.is_empty() => Some(level),
+            _ => None,
+        };
+        let mut first = None;
+        let mut ix = 0;
+        while ix < self.blocks.len() {
+            if let Some(here) = level(&self.blocks[ix])
+                && self.blocks.get(ix + 1).is_none_or(|next| level(next).is_some_and(|next| next <= here))
+            {
+                let room = self.new_block(BlockKind::Paragraph, Vec::new(), Inline::default());
+                first = first.or(Some(room.id));
+                self.blocks.insert(ix + 1, room);
+            }
+            ix += 1;
+        }
+        first
+    }
+
     /// Looks through the blocks one after another.
     pub fn index_of(&self, id: BlockId) -> Option<usize> {
         self.blocks.iter().position(|b| b.id == id)

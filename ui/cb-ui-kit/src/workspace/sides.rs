@@ -328,6 +328,27 @@ impl Workspace {
         }
     }
 
+    /// Opens something to watch or to read where the page in use is, and the notes on it on the other side, with the
+    /// keyboard. Where there is room for one page only, the notes wait behind it.
+    pub fn open_with_notes(&mut self, screen: Screen, notes: Screen, window: &mut Window, cx: &mut Context<Self>) {
+        let all = f32::from(window.viewport_size().width) / crate::theme::scale();
+        if self.in_focus_mode() || all < 2. * WIDE_ENOUGH {
+            self.open(notes, window, cx);
+            return self.open(screen, window, cx);
+        }
+        // Notes that stand on this side already would be covered.
+        if let Some(ix) = self.tabs.iter().position(|t| t.screen.same_tab(&notes))
+            && self.beside.is_some()
+            && self.tabs[ix].right == self.right_in_use()
+        {
+            let (view, right) = (self.tabs[ix].id(), !self.right_in_use());
+            self.show_on_side(view, right, window, cx);
+            self.go_to_other_side(window, cx);
+        }
+        self.open(screen, window, cx);
+        self.open_beside(notes, window, cx);
+    }
+
     /// Whether the essay can be shown beside the page in use: there is one, and it is another.
     pub(super) fn can_open_beside(&self, doc: DocId) -> bool {
         self.active_screen().is_some_and(|s| *s != Screen::Essay { doc: Some(doc) }) && !self.in_focus_mode()

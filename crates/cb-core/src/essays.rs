@@ -44,7 +44,7 @@ pub(crate) async fn make_room(c: &Core, path: &Path) {
 /// become those of the other. One that nobody ever wrote in, or has open to do so, is let go.
 async fn step_aside(c: &Core, other: DocMeta) {
     let blank = other.word_count == 0 && !versions::is_open(c, other.id);
-    if blank && holds_nothing(c, other.id).await && nothing_set_aside(c, other.id).await {
+    if blank && holds_nothing(c, other.id, "").await && nothing_set_aside(c, other.id).await {
         return;
     }
     let stem = other.path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
@@ -116,7 +116,7 @@ pub(crate) async fn save_new(c: &Core, draft: DocId, text: String, reason: SaveR
 }
 
 /// A new file in `dir`, or at the top level when that folder takes none: an essay is never refused for its place.
-fn create(c: &Core, dir: &Path, name: &str) -> Result<PathBuf, CoreError> {
+pub(crate) fn create(c: &Core, dir: &Path, name: &str) -> Result<PathBuf, CoreError> {
     let root = c.library.root();
     c.library
         .create(dir, name)
@@ -288,19 +288,35 @@ pub(crate) async fn close(
     Ok(())
 }
 
-/// Whether the file is there and blank, no version of the essay has a word in it, and nothing was put aside with it. The
-/// file decides, not the window.
+/// Whether the file is there and blank, and nothing else is kept of the essay. The file decides, not the window. The notes
+/// on a chapter are blank as long as they are only what they were begun with.
 async fn was_never_written_in(c: &Core, meta: &DocMeta) -> bool {
-    let blank = c.library.read(&meta.path).is_ok_and(|r| !r.lossy && r.text.trim().is_empty());
-    blank && holds_nothing(c, meta.id).await
+    let begun = crate::lessons::begun_with(c, meta.id).await.unwrap_or_default();
+    let blank = c.library.read(&meta.path).is_ok_and(|r| !r.lossy && says_nothing(&r.text, &begun));
+    blank && holds_nothing(c, meta.id, &begun).await
 }
 
-/// Whether no version of it has a word in it, and nothing was put aside with it or stands beside it.
-async fn holds_nothing(c: &Core, doc: DocId) -> bool {
+/// Whether there is no word in `text`, or only those that notes were `begun` with.
+fn says_nothing(text: &str, begun: &str) -> bool {
+    let (text, begun) = (text.replace('\r', ""), begun.replace('\r', ""));
+    text.trim().is_empty() || text.trim() == begun.trim()
+}
+
+/// Whether no version of it has a word of the person's in it, no text from before a crash waits for it, nothing was put
+/// aside with it or stands beside it, and no note was left for next time.
+async fn holds_nothing(c: &Core, doc: DocId, begun: &str) -> bool {
     let docs = c.store.docs();
-    docs.snapshots(doc).await.is_ok_and(|all| all.iter().all(|s| s.words == 0))
+    let Ok(versions) = docs.snapshots(doc).await else { return false };
+    for version in versions.iter().filter(|v| v.words > 0) {
+        let text = docs.snapshot_text(doc, version.id).await.ok().flatten();
+        if !text.is_some_and(|text| says_nothing(&text, begun)) {
+            return false;
+        }
+    }
+    c.journal.read(doc).is_ok_and(|left| left.is_none_or(|text| says_nothing(&text, begun)))
         && docs.cuttings(doc).await.is_ok_and(|aside| aside.is_empty())
         && docs.beside(doc).await.is_ok_and(|beside| beside.is_empty())
+        && docs.where_stopped(doc).await.is_ok_and(|note| note.is_none())
 }
 
 /// Whether the person gathered no notes for it yet. The ones of the chapter it was begun from came by themselves.

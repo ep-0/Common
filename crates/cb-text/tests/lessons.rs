@@ -1,7 +1,7 @@
 //! Lesson files as people and small AIs write them, and the sentences that tell them what to change.
 
 use cb_text::lessons::{self, read};
-use cb_types::{Course, CourseId, LessonRef, LessonSeed, Timestamp, Turn, TurnId, TurnRole, TurnStatus};
+use cb_types::{Course, CourseId, LessonRef, LessonSeed, LessonStep, Timestamp, Turn, TurnId, TurnRole, TurnStatus};
 
 const PLAIN: &str = r#"---
 common-lessons: 1
@@ -122,11 +122,151 @@ fn the_page_about_writing_lessons_and_the_included_ones_follow_their_own_rules()
     let c = read.course.expect("the form that is shown can be added");
     assert_eq!((c.chapters.len(), c.chapters[0].ideas[0].questions[0].covers.len()), (1, 2));
 
+    let of_a_course = lessons::HOW_TO.lines().skip_while(|l| *l != "    ## Title of the lesson {#short-id}");
+    let of_a_course = of_a_course.take_while(|l| l.is_empty() || l.starts_with("    "));
+    let shown: String = of_a_course.map(|l| format!("{}\n", l.strip_prefix("    ").unwrap_or(l))).collect();
+    let c = course(&format!("---\ncommon-lessons: 1\nwork: A course\nauthor: Somebody\n---\n{shown}"));
+    let lesson = &c.chapters[0];
+    assert_eq!(lesson.steps(), [LessonStep::Watch, LessonStep::Read, LessonStep::Check]);
+    assert!(lesson.part.is_some() && lesson.goal.is_some() && lesson.checks[0].hint.is_some());
+    assert_eq!((lesson.videos.len(), lesson.documents.len(), lesson.topics.len()), (1, 1, 2));
+
     for included in lessons::INCLUDED {
         let c = course(included.text);
         assert_eq!(c.title, included.title);
-        assert!(c.chapters.iter().all(|c| !c.ideas.is_empty()), "{}", c.title);
+        assert!(c.chapters.iter().all(|c| !c.ideas.is_empty() || !c.steps().is_empty()), "{}", c.title);
     }
+}
+
+/// Each lesson of the courses that come with the app has what its page promises, and notes to begin with.
+#[test]
+fn the_included_courses_are_complete() {
+    let courses: Vec<Course> = lessons::INCLUDED.iter().map(|i| course(i.text)).filter(Course::is_in_steps).collect();
+    assert_eq!(courses.iter().map(|c| c.chapters.len()).collect::<Vec<_>>(), [12, 51]);
+    let mut seen = std::collections::HashSet::new();
+    for c in &courses {
+        let mut parts: Vec<&str> = c.chapters.iter().filter_map(|c| c.part.as_deref()).collect();
+        assert_eq!(parts.len(), c.chapters.len());
+        parts.dedup();
+        assert_eq!(parts.iter().collect::<std::collections::HashSet<_>>().len(), parts.len(), "each part is in one piece");
+        for lesson in &c.chapters {
+            let what = format!("{}: {}", c.title, lesson.title);
+            assert!(lesson.goal.is_some() && !lesson.topics.is_empty() && !lesson.checks.is_empty(), "{what}");
+            assert!(!lesson.documents.is_empty() && !lesson.read.is_empty(), "{what}");
+            assert!(lesson.videos.is_empty() == lesson.watch.is_empty(), "{what}");
+            assert!(!lesson.videos.is_empty() || lesson.title.starts_with("Practice"), "{what}");
+            for v in &lesson.videos {
+                assert!(v.minutes.is_some() && seen.insert(v.youtube.clone()), "{what}: {}", v.title);
+            }
+            for d in &lesson.documents {
+                assert!(seen.insert(format!("{} {}", d.address, d.title)), "{what}: {}", d.title);
+            }
+            let sheet = lessons::sheet(c, lesson);
+            assert!(sheet.starts_with(&format!("# {}", lesson.title)), "{sheet}");
+            assert_eq!(sheet.matches("\n## ").count(), lesson.topics.len(), "{sheet}");
+        }
+    }
+}
+
+const LESSON: &str = "---\ncommon-lessons: 1\nwork: Motion\nauthor: Somebody\nlink: https://example.org/course\n---\n\
+    ## The third law {#third}\nPart: Week 2: Forces\nGoal: You find the\npartner of a force.\n\
+    Watch: Look at the arrows.\n- [First](https://youtu.be/aaaaaaaaaaa) (4 min)\n\
+    2. [Second *one*](https://www.youtube.com/watch?v=bbbbbbbbbbb&t=1m5s)\n\
+    Read: Two pages.\n- [The book](https://example.org/book.pdf#page=12)\n- [A page](https://example.org/a)\n\
+    Topics:\n- Pairs of forces\n- What a [pair] is\n\n\
+    ### Check yourself\nQuestion: What pushes back?\nHint: Think of the wall.\nAnswer: The wall.\n\nWith the same force.\n\
+    Question: Why?\nAnswer: Because of the third law.\n";
+
+#[test]
+fn a_lesson_of_a_course_is_read_as_steps() {
+    let c = course(LESSON);
+    let l = &c.chapters[0];
+    assert_eq!((l.part.as_deref(), l.goal.as_deref()), (Some("Week 2: Forces"), Some("You find the partner of a force.")));
+    let videos: Vec<_> = l.videos.iter().map(|v| (v.title.as_str(), v.youtube.as_str(), v.from_secs, v.minutes)).collect();
+    assert_eq!(videos, [("First", "aaaaaaaaaaa", 0, Some(4)), ("Second one", "bbbbbbbbbbb", 65, None)]);
+    let texts: Vec<_> = l.documents.iter().map(|d| (d.title.as_str(), d.address.as_str(), d.is_pdf())).collect();
+    assert_eq!(
+        texts,
+        [("The book", "https://example.org/book.pdf#page=12", true), ("A page", "https://example.org/a", false)]
+    );
+    assert_eq!((l.watch.as_str(), l.read.as_str()), ("Look at the arrows.", "Two pages."));
+    assert_eq!((l.checks.len(), l.checks[0].hint.as_deref()), (2, Some("Think of the wall.")));
+    assert_eq!(l.checks[0].answer, "The wall.\n\nWith the same force.");
+    assert_eq!(l.steps(), [LessonStep::Watch, LessonStep::Read, LessonStep::Check]);
+    assert!(c.is_in_steps() && !course(PLAIN).is_in_steps());
+
+    let sheet = lessons::sheet(&c, l);
+    let lines: Vec<&str> = sheet.lines().filter(|l| !l.is_empty()).collect();
+    assert_eq!(lines[0], "# The third law");
+    assert_eq!(lines[1], "From [Motion](https://example.org/course), Week 2: Forces");
+    assert_eq!(
+        lines[2],
+        "Reading: [The book](https://example.org/book.pdf#page=12); [A page](https://example.org/a)"
+    );
+    assert_eq!((lines.len(), lines[3]), (5, "## Pairs of forces"));
+    assert!(lines[4].contains("pair"), "{sheet}");
+
+    let c = course(&LESSON.replace("[The book]", "[The book \\[PDF\\]]"));
+    let sheet = lessons::sheet(&c, &c.chapters[0]);
+    assert!(sheet.contains(r"[The book \[PDF\]](https://example.org/book.pdf#page=12)"), "{sheet}");
+
+    // Without topics of its own, the videos are what the notes are about.
+    let c = course(&LESSON.replace("Topics:\n- Pairs of forces\n- What a [pair] is\n", ""));
+    assert_eq!(c.chapters[0].note_topics(), ["First", "Second one"]);
+}
+
+#[test]
+fn what_is_wrong_with_a_step_is_told() {
+    let with = |old: &str, new: &str| {
+        assert!(LESSON.contains(old), "{old}");
+        LESSON.replace(old, new)
+    };
+    stops(
+        &with("https://youtu.be/aaaaaaaaaaa", "https://vimeo.com/1"),
+        "Line 12: this isn't the link of a video on YouTube. Only those can be watched here.",
+    );
+    stops(
+        &with("Answer: Because of the third law.\n", ""),
+        "Line 27: this question has no answer. Add a line that begins with \"Answer:\" below it.",
+    );
+    let not_alone = with("(4 min)", "and watch the arrows");
+    let told = read(&not_alone);
+    assert_eq!(told.course.as_ref().map(|c| c.chapters[0].videos.len()), Some(1), "the other one is there");
+    assert!(told.problems.iter().any(|p| p.text.starts_with("Line 12: only the words of this link are shown.")), "{:?}", told.problems);
+    let not_safe = read(&with("https://example.org/a", "http://example.org/a"));
+    let of_the_file = not_safe.course.as_ref().map(|c| (c.chapters[0].documents.len(), c.chapters[0].read.as_str()));
+    assert_eq!(of_the_file, Some((1, "Two pages.\n\n- A page")), "{:?}", not_safe.problems);
+    assert!(not_safe.problems.iter().any(|p| p.text.starts_with("Line 16: only the words of this link are shown.")), "{:?}", not_safe.problems);
+    // Links in what is said about a text are as good as other words.
+    let said = with("Read: Two pages.", "Read: Two pages of [this](https://example.org/this).");
+    assert_eq!(problems(&said), Vec::<String>::new());
+}
+
+/// What came with the steps meant nothing in older files, or something else: none of its words may go.
+#[test]
+fn words_of_older_lessons_stay() {
+    let with = |chapter: &str| {
+        let read = read(&format!("---\ncommon-lessons: 1\nwork: W\nauthor: A\n---\n## One\n{chapter}"));
+        let told: Vec<_> = read.problems.into_iter().map(|p| p.text).collect();
+        (read.course.expect("lessons").chapters.remove(0), told)
+    };
+    let idea = "### Idea: I\nText: It is so.\n";
+    let (c, told) = with(&format!("Read: Part one.\nWatch: How he argues.\nTopics: doubt, *dreams*\n{idea}Question: Q?\n"));
+    assert_eq!(c.read, "Part one.\n\nWatch: How he argues.\n\nTopics: doubt, dreams");
+    assert!(c.topics.is_empty() && c.watch.is_empty() && told.is_empty(), "{told:?}");
+    let (c, _) = with(&format!("Watch: How he argues.\nRead: Part one.\n{idea}Question: Q?\n"));
+    assert_eq!(c.read, "Watch: How he argues.\n\nPart one.");
+    for list in ["- how he argues\n- what he leaves out", "1. one\n2. two"] {
+        let (c, _) = with(&format!("Read: Part one.\nWatch:\n{list}\n{idea}Question: Q?\n"));
+        assert_eq!(c.read, format!("Part one.\n\nWatch:\n\n{list}"));
+    }
+
+    let (c, told) = with(&format!("{idea}Watch: the next step is the one that matters.\nQuestion: Q?\n"));
+    assert!(c.ideas[0].text.contains("It is so.") && c.ideas[0].text.contains("the next step"), "{}", c.ideas[0].text);
+    assert_eq!(told, ["Line 9: \"Watch:\" belongs under the title of the chapter, so it was read as part of the idea it stands in."]);
+
+    let (c, _) = with("### Check yourself\nQuestion: Q?\nHint: First.\nHint: Second.\nAnswer: A.\n");
+    assert_eq!(c.checks[0].hint.as_deref(), Some("First.\n\nSecond."));
 }
 
 #[test]
@@ -161,7 +301,7 @@ fn each_mistake_is_told_with_its_line_and_what_to_do() {
     );
     stops(
         &with("## One\n### Summary\nAll of it.\n### Idea: I\nQuestion: Q?\n"),
-        "Line 7: \"### Summary\" isn't a part Common knows. The parts are Argument, Idea, Terms, Connects with and Essay questions.",
+        "Line 7: \"### Summary\" isn't a part Common knows. The parts are Argument, Idea, Check yourself, Terms, Connects with and Essay questions.",
     );
     let idea = "### Idea: I\nQuestion: Q?\n";
     stops(&with(&format!("## One {{#x}}\n{idea}## Two {{#x}}\n{idea}")), "Line 9: two chapters have the id #x. Give one of them another id.");

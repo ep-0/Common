@@ -736,6 +736,8 @@ impl TabState {
     pub const VIDEO: &'static str = "video";
     /// A YouTube video watched beside notes (`target` is its id and, after a space, its title; `scroll_y` as for a file).
     pub const YOUTUBE: &'static str = "youtube";
+    /// Something to read on the web (`target` is its address and, after a space, its title).
+    pub const WEB: &'static str = "web";
 }
 
 /// Field-level settings edit. cb-core's settings actor applies every edit, from the UI or from core itself (a

@@ -292,8 +292,9 @@ impl EssayScreen {
         let title = title.filter(|t| {
             self.doc.as_ref().is_none_or(|d| d.title != *t && (self.edits > 0 || is_untitled(&d.title)))
         });
-        // One that was changed is told too, so that a version of it is kept.
-        (unsaved.is_some() || blank || title.is_some() || self.edits > 0).then(|| cb_ui_kit::core(cx).close_doc(id, unsaved, title))
+        // One that was changed is told too, so that a version of it is kept, and so are notes on a lesson: the core knows
+        // whether there is more in them than they were begun with.
+        (unsaved.is_some() || blank || title.is_some() || self.edits > 0 || self.sheet).then(|| cb_ui_kit::core(cx).close_doc(id, unsaved, title))
     }
 
     /// Closes the tab of an essay that is nothing yet.

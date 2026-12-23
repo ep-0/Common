@@ -14,12 +14,12 @@ use cb_store::{CourseRow, StoredWork};
 use cb_text::lessons::{self as text, LessonsRead};
 use cb_types::{
     Challenge, CoreEvent, Course, CourseId, CourseSummary, CourseView, DialogueId, DialogueMode, DialogueView, DocId,
-    EntryId, KnownLessons, LessonPlace, LessonRef, LessonSay, LessonWork, LessonsCheck, LessonsFrom, Seed,
-    StartDialogue, Timestamp, WorkRef,
+    EntryId, KnownLessons, LessonDone, LessonPlace, LessonRef, LessonSay, LessonWork, LessonsCheck, LessonsFrom,
+    SaveReason, Seed, StartDialogue, Timestamp, WorkRef,
 };
 
 use crate::api::{Ce as _, Core, dlg, open_doc};
-use crate::essays;
+use crate::{essays, shelf, versions};
 
 const FAILED: &str = "Could not read the lessons";
 const NOT_KEPT: &str = "Could not save the lessons";
@@ -123,6 +123,7 @@ pub(crate) async fn one(c: &Core, id: CourseId) -> Result<CourseView, CoreError>
         id,
         yours: yours.collect(),
         at: at(&row, &course),
+        done: c.store.lessons().done(id).await.ce(FAILED)?,
         can_go_back: row.has_before,
         deleted: row.deleted_at.is_some(),
         course: Course::clone(&course),
@@ -244,7 +245,12 @@ async fn put_in_place(c: &Core, row: &CourseRow, old: &Course, new: &Course, sou
     let follow = |at: &LessonRef| text::place_of(old, at).and_then(|p| text::follow(new, &p));
     let is = was.and_then(|at| follow(&at).or_else(|| follow(&LessonRef { idea: None, ..at })));
     let is = is.map(|at| (at.chapter, at.idea));
-    if !c.store.lessons().replace(row.id, new.key.clone(), source, is).await.ce(NOT_KEPT)? {
+    let called = |chapter: &cb_types::Chapter| {
+        let at = LessonRef { course: row.id, chapter: chapter.id.clone(), idea: None };
+        follow(&at).map(|now| (at.chapter, now.chapter)).filter(|(was, now)| was != now)
+    };
+    let renamed = old.chapters.iter().filter_map(called).collect();
+    if !c.store.lessons().replace(row.id, new.key.clone(), source, is, renamed).await.ce(NOT_KEPT)? {
         return Err(there_already());
     }
     c.lessons.read.lock().unwrap_or_else(PoisonError::into_inner).remove(&row.id);
@@ -388,6 +394,79 @@ pub(crate) async fn begin_essay(c: &Core, at: LessonRef, title: String) -> Resul
     }
     c.emit(CoreEvent::LessonsChanged);
     Ok(meta.id)
+}
+
+/// Whether an essay holds the notes on a chapter.
+pub(crate) async fn is_sheet(c: &Core, doc: DocId) -> bool {
+    begun_with(c, doc).await.is_some()
+}
+
+/// The text such notes were given to begin with.
+pub(crate) async fn begun_with(c: &Core, doc: DocId) -> Option<String> {
+    c.store.lessons().sheet(doc).await.ok().flatten()
+}
+
+pub(crate) async fn begin_notes(c: &Core, at: LessonRef) -> Result<DocId, CoreError> {
+    const NOT_BEGUN: &str = "Could not begin the notes";
+    let _one = c.lessons.one.lock().await;
+    let (_, course) = load_live(c, at.course).await?;
+    let at = LessonRef { idea: None, ..at };
+    let place = text::place_of(&course, &at).ok_or_else(no_such_idea)?;
+    let Some(chapter) = course.chapter(&at.chapter) else { return Err(no_such_idea()) };
+
+    // The ones there are, and the folder most of them are in: wherever the person has moved it.
+    let mut dirs = Vec::new();
+    for work in made_from(c, at.course).await? {
+        let (WorkRef::Essay(doc), Some(path)) = (work.what, &work.path) else { continue };
+        if !is_sheet(c, doc).await {
+            continue;
+        }
+        if text::now_at(&course, &work.place).at.chapter == at.chapter {
+            let _files = c.doc_files.lock().await;
+            if essays::found(c, doc).await.is_ok_and(|meta| meta.path.is_file()) {
+                return Ok(doc);
+            }
+        }
+        dirs.extend(path.parent().filter(|dir| shelf::takes_essays(c, dir)).map(Path::to_path_buf));
+    }
+
+    let _files = c.doc_files.lock().await;
+    let dir = text::most_of(&dirs).cloned().unwrap_or_else(|| folder_for(c, &course));
+    let path = essays::create(c, &dir, &chapter.title)?;
+    essays::make_room(c, &path).await;
+    let meta = open_doc(c, path, Some(chapter.title.clone())).await?.meta;
+    let text = text::sheet(&course, chapter);
+    c.store.lessons().keep_sheet(meta.id, text.clone()).await.ce(NOT_BEGUN)?;
+    essays::keep_own_title(c, meta.id, &meta.title).await;
+    essays::save(c, meta.id, text, SaveReason::Autosave).await?;
+    // No editor has them yet: what is written here is no change of the person's.
+    versions::forget(c, meta.id);
+    if let Err(e) = c.store.lessons().add_essay(meta.id, place).await {
+        tracing::warn!(%e, "could not note which chapter the notes belong to");
+    }
+    c.emit(CoreEvent::LessonsChanged);
+    c.emit(CoreEvent::ListsChanged);
+    Ok(meta.id)
+}
+
+/// The folder for the notes on a course, so that dozens of them don't stand among the person's essays. At the top level
+/// if it can't be made.
+fn folder_for(c: &Core, course: &Course) -> PathBuf {
+    let root = c.library.root();
+    let name = cb_types::title::file_stem_for(&course.title);
+    let dir = root.join(&name);
+    if shelf::takes_essays(c, &dir) { dir } else { shelf::make_folder(c, root, &name).unwrap_or_else(|_| root.to_path_buf()) }
+}
+
+pub(crate) async fn mark(c: &Core, id: CourseId, what: LessonDone, done: bool) -> Result<(), CoreError> {
+    let (_, course) = load_live(c, id).await?;
+    if course.chapter(&what.chapter).is_none() {
+        return Err(refused("That chapter is gone", "The lessons were changed. Choose another chapter."));
+    }
+    if c.store.lessons().mark(id, what, done).await.ce(NOT_KEPT)? {
+        c.emit(CoreEvent::LessonsChanged);
+    }
+    Ok(())
 }
 
 pub(crate) async fn place_of(c: &Core, what: WorkRef) -> Result<Option<LessonPlace>, CoreError> {

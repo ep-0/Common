@@ -5,9 +5,11 @@
 
 mod body;
 mod header;
+mod link;
 mod pair;
 mod passage;
 mod seed;
+mod sheet;
 mod tidy;
 
 use std::borrow::Cow;
@@ -18,6 +20,8 @@ pub use pair::{compare, follow, now_at, place_of, same_book};
 pub use seed::{
     HINT_ASKED, NEXT_ASKED, answer, current_question, hint_to_give, last_question, next_question, now, said_to_it, seed,
 };
+
+pub use sheet::{most_of, sheet};
 
 /// The page to give to whoever writes lessons.
 pub const HOW_TO: &str = include_str!("../../../../assets/lessons/how-to-write-lessons.md");
@@ -51,6 +55,14 @@ pub const INCLUDED: &[Included] = &[
     Included {
         title: "Liu Cixin, The Three-Body Problem",
         text: include_str!("../../../../assets/lessons/cixin-three-body-problem.md"),
+    },
+    Included {
+        title: "Getting ready for physics",
+        text: include_str!("../../../../assets/lessons/getting-ready-for-physics.md"),
+    },
+    Included {
+        title: "Mechanics, along MIT 8.01SC",
+        text: include_str!("../../../../assets/lessons/mechanics-mit-801sc.md"),
     },
 ];
 

@@ -26,6 +26,8 @@ pub struct OpenedDoc {
     pub recovery: Option<RecoveryItem>,
     pub read_only: Option<String>,
     pub markdown: bool,
+    /// It holds the notes on a chapter of a lesson, whose headings were there first: there is room to write under each.
+    pub sheet: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -406,6 +408,7 @@ mod tests {
             }),
             read_only: Some("not UTF-8".into()),
             markdown: true,
+            sheet: true,
         });
         round_trip(&SavedDoc {
             meta: meta.clone(),

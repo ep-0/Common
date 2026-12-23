@@ -46,16 +46,111 @@ pub struct Course {
 pub struct Chapter {
     pub id: String,
     pub title: String,
+    /// The part of the course it belongs to, such as a week. Chapters of the same part stand together.
+    pub part: Option<String>,
     /// Where it is in the book.
     pub place: Option<String>,
+    /// What one can do after it, in a sentence.
+    pub goal: Option<String>,
+    /// What to look out for in the videos. Markdown.
+    pub watch: String,
+    pub videos: Vec<LessonVideo>,
     /// What to read, and what to look out for. Markdown.
     pub read: String,
+    pub documents: Vec<LessonDocument>,
+    /// What the notes are given as headings, if not the names of the videos.
+    pub topics: Vec<String>,
+    /// Questions with an answer to compare one's own with.
+    pub checks: Vec<LessonCheck>,
     /// The steps of the chapter.
     pub argument: Vec<String>,
     pub ideas: Vec<Idea>,
     pub terms: Vec<Term>,
     pub connections: Vec<Connection>,
     pub essay_questions: Vec<String>,
+}
+
+/// A video that a chapter goes with.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LessonVideo {
+    pub title: String,
+    /// Its id on YouTube.
+    pub youtube: String,
+    /// Where to begin.
+    pub from_secs: u32,
+    pub minutes: Option<u32>,
+}
+
+impl LessonVideo {
+    /// Its page on YouTube.
+    #[must_use]
+    pub fn address(&self) -> String {
+        match self.from_secs {
+            0 => format!("https://www.youtube.com/watch?v={}", self.youtube),
+            at => format!("https://www.youtube.com/watch?v={}&t={at}s", self.youtube),
+        }
+    }
+}
+
+/// A web page or a PDF on the web that a chapter goes with.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct LessonDocument {
+    pub title: String,
+    /// Always "https://".
+    pub address: String,
+}
+
+impl LessonDocument {
+    #[must_use]
+    pub fn is_pdf(&self) -> bool {
+        let path = self.address.split(['?', '#']).next().unwrap_or_default();
+        path.to_ascii_lowercase().ends_with(".pdf")
+    }
+}
+
+/// A question to see for oneself whether one has understood.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LessonCheck {
+    pub question: String,
+    /// Shown only when it is asked for. Markdown.
+    pub answer: String,
+    pub hint: Option<String>,
+}
+
+/// What there is to do in a chapter with videos, documents or questions of this kind, in this order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LessonStep {
+    Watch,
+    Read,
+    Check,
+}
+
+/// A step the person has marked as done.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct LessonDone {
+    pub chapter: String,
+    pub step: LessonStep,
+}
+
+impl Chapter {
+    /// The steps there are. None in a chapter of a book that is only read and talked over.
+    #[must_use]
+    pub fn steps(&self) -> Vec<LessonStep> {
+        let there = [
+            (LessonStep::Watch, !self.videos.is_empty()),
+            (LessonStep::Read, !self.documents.is_empty()),
+            (LessonStep::Check, !self.checks.is_empty()),
+        ];
+        there.into_iter().filter(|(_, is)| *is).map(|(step, _)| step).collect()
+    }
+
+    /// The headings its notes begin with.
+    #[must_use]
+    pub fn note_topics(&self) -> Vec<&str> {
+        let own: Vec<&str> = self.topics.iter().map(String::as_str).collect();
+        if own.is_empty() { self.videos.iter().map(|v| v.title.as_str()).collect() } else { own }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -106,6 +201,12 @@ pub struct Connection {
 }
 
 impl Course {
+    /// Whether it is a course to go through step by step, and not a book.
+    #[must_use]
+    pub fn is_in_steps(&self) -> bool {
+        self.chapters.iter().any(|c| !c.steps().is_empty())
+    }
+
     #[must_use]
     pub fn chapter(&self, id: &str) -> Option<&Chapter> {
         self.chapters.iter().find(|c| c.id == id)
@@ -186,10 +287,26 @@ pub struct CourseView {
     pub at: Option<LessonRef>,
     /// The person's own notes, dialogues and essays, the last made first.
     pub yours: Vec<LessonWork>,
+    /// The steps they have marked as done.
+    pub done: Vec<LessonDone>,
     /// There are lessons from before the last update.
     pub can_go_back: bool,
     /// They are in the trash.
     pub deleted: bool,
+}
+
+impl CourseView {
+    #[must_use]
+    pub fn is_done(&self, chapter: &str, step: LessonStep) -> bool {
+        self.done.iter().any(|d| d.chapter == chapter && d.step == step)
+    }
+
+    /// Whether everything there is to do in this chapter is done.
+    #[must_use]
+    pub fn is_finished(&self, chapter: &Chapter) -> bool {
+        let steps = chapter.steps();
+        !steps.is_empty() && steps.into_iter().all(|step| self.is_done(&chapter.id, step))
+    }
 }
 
 /// Something the person made from a chapter.

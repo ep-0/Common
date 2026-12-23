@@ -38,6 +38,7 @@ pub mod validate;
 pub mod versions;
 pub mod working;
 pub mod written;
+pub mod youtube;
 
 mod serde_util;
 

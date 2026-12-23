@@ -150,6 +150,8 @@ pub struct EssayScreen {
     read_only: Option<String>,
     /// Changes made so far, and how many of them are in the file.
     edits: u64,
+    /// It holds the notes on a lesson, which go when nothing was written in them.
+    sheet: bool,
     saved: u64,
     /// When the oldest change that is not in the file was made.
     unsaved_since: Option<Instant>,
@@ -372,6 +374,7 @@ impl EssayScreen {
             begun: false,
             read_only: None,
             edits: 0,
+            sheet: false,
             saved: 0,
             unsaved_since: None,
             told_at: None,
@@ -416,10 +419,11 @@ impl EssayScreen {
 
     fn opened(&mut self, o: OpenedDoc, window: &mut Window, cx: &mut Context<Self>) {
         self.editor.update(cx, |v, cx| {
-            v.load_markdown(&o.text, window, cx);
+            if o.sheet { v.load_sheet(&o.text, window, cx) } else { v.load_markdown(&o.text, window, cx) }
             v.read_only = o.read_only.is_some();
         });
         self.read_only = o.read_only;
+        self.sheet = o.sheet;
         let id = o.meta.id;
         let me = cx.entity_id();
         if let Some((caret, scrolled)) = Workspace::global(cx).and_then(|ws| ws.update(cx, |ws, _| ws.take_place(me))) {

@@ -6,6 +6,32 @@ the scroll bars as `57ea690`, ideas 20 to 36 as `3d0ff8e`, ideas 37 to 45 merged
 
 **What to build next: [`TODO.md`](TODO.md)** (2026-12-18).
 
+**Courses, step by step, and two on physics (2026-12-22, evening):** asked for as lessons that "involve multimedia", with a button that
+opens a course's video or text beside "a pre-populated note taking sheet", for somebody who begins with a little physics from
+school. Pictures were shown; chosen was "B: step by step". Then: "For the MIT textbook, I would like to use the readings they provide."
+- **For the person:** a lesson of a course has up to three steps, Watch, Read and Check yourself, and only the first that is not done
+  is open. "Watch with notes" and "Read with notes" open the video, the web page or the PDF inside Common, beside a page for notes
+  with the lesson's title, where it is from and a heading for each topic. Pressed again, the same notes come back. Notes without a
+  word in them go by themselves. "Next: …" under the player goes on to the lesson's next video. Answers are hidden until asked for.
+- **Getting ready for physics** (12 lessons) needs a little physics from school. **Mechanics** follows MIT 8.01SC (51 lessons in 12
+  weeks): MIT's videos, 44 readings in MIT's course book, each opened at its page, and MIT's 12 problem sets. 155 questions in all.
+  Everything of others is only linked. The words, the questions and the answers are Common's own.
+- **MIT gives no answers** to its problem sets: the results in the "Practice" lessons were worked out for Common. Three readers
+  went over all questions; every result was right, 15 hints or sentences were mended.
+- **Anybody can write such a course:** "How to write lessons" has the form of it.
+- **Checked:** with the real pages, by script and out of sight: MIT's book at its page (all 44 pages were compared with the book), an
+  OpenStax page, the videos one after the other, typing beside them, links that lead elsewhere, a page that does not come and the way
+  back, the keyboard into a page and out again. Three readers and three who doubted them found 22 faults before any test ran; two
+  more, who read only the mends, found nine small ones. All are mended.
+- **Not tried by hand:** a real mouse and keyboard, two texts side by side, a slow connection (the first reading loads 80 MB),
+  another keyboard than a US one.
+  Not each of the 221 videos was played; YouTube says that all of them are there and may be shown elsewhere, and all 25 addresses
+  of texts answer.
+- **All 2,527 tests pass** (33 ignored): 22 more than before.
+- **Installed** the same evening; the 51 files of notes, settings and essays were the same before and after. The program from before
+  is `dist\previous\Common-before-lessons.exe`.
+- **Where it is:** `PROJECT.md` §7.8. No new library, no migration.
+
 **The time in the video beside what is written, and Tab (2026-12-22):** asked for so that one can go back and "watch what inspired the
 question". Three pictures were shown; chosen was "B: in the margin", on the page's own margin at the right, not next to the text.
 - **For the person:** each paragraph or bullet begun while a video is watched gets the video's time in the right margin. A click plays

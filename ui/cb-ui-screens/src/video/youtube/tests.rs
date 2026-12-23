@@ -300,12 +300,3 @@ fn trying_again_goes_on_where_it_was() {
     p.hear(r#"{"here":true}"#);
     assert!(!orders(&mut p).iter().any(|o| o["do"] == "play"), "it stands still");
 }
-
-#[test]
-fn only_web_addresses_are_opened_in_the_browser() {
-    assert!(is_web_address("https://www.youtube.com/watch?v=aqz-KE-bpKQ"));
-    assert!(is_web_address("HTTP://example.org"));
-    for no in ["", "file:///C:/Windows/System32/calc.exe", "javascript:alert(1)", "ms-settings:", "C:\\a.exe", "about:blank"] {
-        assert!(!is_web_address(no), "{no}");
-    }
-}

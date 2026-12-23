@@ -440,6 +440,7 @@ impl Library {
             text: text_now,
             read_only,
             markdown,
+            sheet: false,
         })
     }
 
@@ -475,6 +476,21 @@ impl Library {
         }
         self.files.insert(path.clone(), FileNode::dir(false));
         Ok(path)
+    }
+
+    /// The folder at the top level called `name`, made if there is none.
+    pub(super) fn folder_called(&mut self, name: &str) -> Result<PathBuf, CoreError> {
+        let path = self.root.join(name);
+        if self.files.get(&path).is_some_and(|n| n.is_dir) {
+            return Ok(path);
+        }
+        let root = self.root.clone();
+        self.create_folder(&root, name)
+    }
+
+    /// The folder a document is in.
+    pub(super) fn folder_of(&self, doc: DocId) -> Option<PathBuf> {
+        self.docs.get(&doc)?.path.parent().map(Path::to_path_buf)
     }
 
     /// `dir` has a folder called `name` already.
@@ -870,6 +886,7 @@ impl Library {
         unsaved: Option<String>,
         title: Option<&str>,
         gathered: bool,
+        begun: Option<&str>,
     ) -> Result<(Moves, Moves), CoreError> {
         let doc = match (self.known(doc), unsaved) {
             (Some(doc), Some(text)) => self.save(doc, text, SaveReason::BeforeClose)?.meta.id,
@@ -884,10 +901,12 @@ impl Library {
             self.keep(doc, &last, kept::CLOSED)?;
         }
         let d = self.docs.get(&doc).ok_or_else(|| not_found("document"))?;
-        let blank = self.files.get(&d.path).is_some_and(|n| !n.is_dir && !n.lossy && n.text.trim().is_empty())
-            && d.snapshots.iter().all(|(s, _)| s.words == 0)
+        let blank = |text: &str| text.trim().is_empty() || Some(text.trim()) == begun.map(str::trim);
+        let blank = self.files.get(&d.path).is_some_and(|n| !n.is_dir && !n.lossy && blank(&n.text))
+            && d.snapshots.iter().all(|(s, text)| s.words == 0 || blank(text))
             && self.cuttings(doc).is_empty()
-            && self.beside(doc).is_empty();
+            && self.beside(doc).is_empty()
+            && self.where_stopped(doc).is_none();
         let path = d.path.clone();
         let trashed = if blank && !gathered && self.is_unnamed(doc) { self.trash(&path)?.1 } else { Moves::new() };
         Ok((named, trashed))
@@ -1114,7 +1133,9 @@ impl State {
             .library
             .doc_at(path)
             .and_then(|doc| self.recovery.item(doc));
-        self.library.open(path, recovery)
+        let mut opened = self.library.open(path, recovery)?;
+        opened.sheet = self.begun_with(opened.meta.id).is_some();
+        Ok(opened)
     }
 
     /// As in cb-core: what was saved needs no journal, and what could not be saved waits there. Text from before a crash

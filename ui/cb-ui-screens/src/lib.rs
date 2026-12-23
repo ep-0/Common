@@ -28,6 +28,8 @@ pub mod spelling;
 pub mod toggle;
 pub mod trash;
 pub mod video;
+pub mod web_page;
+pub mod webview;
 pub mod welcome;
 
 use std::borrow::Cow;
@@ -48,6 +50,7 @@ pub use reader::ReaderScreen;
 pub use settings::SettingsScreen;
 pub use trash::TrashScreen;
 pub use video::VideoScreen;
+pub use web_page::WebScreen;
 pub use welcome::WelcomeScreen;
 
 actions!(
@@ -61,7 +64,9 @@ pub fn save_open_essays(cx: &App) -> Vec<cb_api::Pending<()>> {
     let essays = ws.read(cx).tabs.iter().filter_map(|t| t.view.view.clone().downcast::<EssayScreen>().ok());
     let closed = essays.flat_map(|e| {
         let e = e.read(cx);
-        e.close(cx).into_iter().chain(e.store_beside_at_the_end(cx))
+        // First what stands beside it: an essay with nothing at all goes as it is closed.
+        let beside = e.store_beside_at_the_end(cx);
+        beside.into_iter().chain(e.close(cx)).collect::<Vec<_>>()
     });
     closed.chain(book::save_open_forms(cx)).chain(reader::leave_open_books(cx)).collect()
 }
@@ -218,6 +223,12 @@ pub fn register(cx: &mut App) {
             let focus = v.read(cx).focus.clone();
             ScreenView { view: v.into(), focus: Some(focus) }
         }
+        Screen::Web { address, .. } => {
+            let title = screen.default_title();
+            let v = cx.new(|cx| WebScreen::new(address, title, window, cx));
+            let focus = v.read(cx).focus.clone();
+            ScreenView { view: v.into(), focus: Some(focus) }
+        }
         Screen::EssayBeside { doc } => essay::second::build(doc, window, cx),
         Screen::Trash => {
             let v = cx.new(|cx| TrashScreen::new(window, cx));
@@ -303,7 +314,7 @@ pub(crate) fn say(window: &mut gpui_kit::Window, cx: &mut App, text: impl Into<S
 
 gpui_kit::assets::icon_assets!(
     pub ScreenIcons,
-    [Lightbulb, CircleQuestionMark, TextQuote, Gem, BookMarked, MessageCircle, CornerDownLeft, RotateCcw, RotateCw, Play, Pause, Volume2, VolumeX, PenLine, Quote, FolderOpen, Lock, LockOpen, Glasses, Bookmark, MessageSquareText, MoveHorizontal]
+    [Check, ArrowLeft, Lightbulb, CircleQuestionMark, TextQuote, Gem, BookMarked, MessageCircle, CornerDownLeft, RotateCcw, RotateCw, Play, Pause, Volume2, VolumeX, PenLine, Quote, FolderOpen, Lock, LockOpen, Glasses, Bookmark, MessageSquareText, MoveHorizontal]
 );
 
 /// `cb_ui_kit::StudioAssets` plus the icons the screens use (pass to `application().with_assets`).

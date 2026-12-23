@@ -4,8 +4,8 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use cb_types::{
-    Capture, CourseId, DialogueId, EntryKind, EntryOrigin, LessonPlace, LessonQuestion, LessonRef, LessonSeed, Seed,
-    TurnId, TurnRole, TurnStatus, WorkRef,
+    Capture, CourseId, DialogueId, EntryKind, EntryOrigin, LessonDone, LessonPlace, LessonQuestion, LessonRef, LessonSeed,
+    LessonStep, Seed, TurnId, TurnRole, TurnStatus, WorkRef,
 };
 
 use super::dialogues::{new_dialogue, turn};
@@ -65,14 +65,30 @@ async fn an_update_keeps_the_file_before_it_and_undoes_itself() {
     let (id, other) = (CourseId::new(), CourseId::new());
     s.lessons().add(id, "med".into(), "old".into()).await.expect("add");
     s.lessons().add(other, "ethics".into(), "x".into()).await.expect("add");
-    assert!(!s.lessons().replace(id, "ethics".into(), "new".into(), None).await.expect("replace"));
+    assert!(!s.lessons().replace(id, "ethics".into(), "new".into(), None, Vec::new()).await.expect("replace"));
     assert_eq!(s.lessons().source_before(id).await.expect("before"), None, "nothing was done");
     for (now, before) in [("new", "old"), ("old", "new")] {
-        assert!(s.lessons().replace(id, "med".into(), now.into(), Some(("c".into(), None))).await.expect("replace"));
+        assert!(s.lessons().replace(id, "med".into(), now.into(), Some(("c".into(), None)), Vec::new()).await.expect("replace"));
         assert_eq!(s.lessons().source_before(id).await.expect("before").as_deref(), Some(before));
         let (row, source) = s.lessons().source(id).await.expect("source").expect("there");
         assert_eq!((source.as_str(), row.has_before, row.at), (now, true, Some(("c".into(), None))));
     }
+}
+
+#[tokio::test]
+async fn what_is_done_follows_a_chapter_that_is_called_something_else() {
+    let (s, _dir) = store();
+    let id = CourseId::new();
+    s.lessons().add(id, "med".into(), "old".into()).await.expect("add");
+    let step = |chapter: &str, step: LessonStep| LessonDone { chapter: chapter.into(), step };
+    for done in [step("a", LessonStep::Watch), step("b", LessonStep::Read), step("c", LessonStep::Read)] {
+        s.lessons().mark(id, done, true).await.expect("mark");
+    }
+    // Two that change places, and one that was there already.
+    let renamed = [("a", "b"), ("b", "a"), ("d", "c")].map(|(was, now)| (was.to_owned(), now.to_owned())).to_vec();
+    s.lessons().replace(id, "med".into(), "new".into(), None, renamed).await.expect("replace");
+    let done = s.lessons().done(id).await.expect("done");
+    assert_eq!(done, [step("b", LessonStep::Watch), step("a", LessonStep::Read), step("c", LessonStep::Read)]);
 }
 
 /// What is found again by is written into the notes and dialogues themselves, so its form may never change.

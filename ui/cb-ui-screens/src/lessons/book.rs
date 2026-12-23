@@ -9,7 +9,8 @@ use cb_api::CoreError;
 use cb_text::lessons::place_of;
 use cb_types::links::{OwnAddress, own_address};
 use cb_types::{
-    CoreEvent, CourseId, CourseView, DialogueEvent, LessonPlace, LessonRef, LessonWork, NoteSource, TrashRef, file_stem_for,
+    CoreEvent, CourseId, CourseView, DialogueEvent, LessonPlace, LessonRef, LessonStep, LessonWork, NoteSource, TrashRef,
+    file_stem_for,
 };
 use cb_ui_kit::theme::{c, colors, px};
 use cb_ui_kit::{Screen, Workspace, shell};
@@ -34,6 +35,8 @@ use crate::{essay_look, say, with_workspace};
 const GATHER: Duration = Duration::from_millis(50);
 /// The page narrower than this shows its chapters in a menu.
 const NARROW: f32 = 892.;
+/// A menu of more pages than this scrolls.
+const LONG: usize = 14;
 
 /// A page of the book.
 #[derive(Clone, Debug, PartialEq)]
@@ -46,6 +49,47 @@ pub enum Page {
     Gone,
 }
 
+/// What things are called: a book has chapters, a course that one goes through step by step has lessons.
+pub(super) struct Call {
+    about: &'static str,
+    pub all: &'static str,
+    pub first: &'static str,
+    pub next: &'static str,
+    pub page: &'static str,
+}
+
+const BOOK: Call = Call {
+    about: "About this book",
+    all: "Chapters",
+    first: "First chapter",
+    next: "Next chapter",
+    page: "Open the book's page",
+};
+const COURSE: Call = Call {
+    about: "About this course",
+    all: "Lessons",
+    first: "First lesson",
+    next: "Next lesson",
+    page: "Open the course's page",
+};
+
+/// A line of the list of chapters.
+struct Row {
+    page: Page,
+    name: SharedString,
+    here: bool,
+    /// Everything in it is done.
+    finished: bool,
+    /// The part of the lessons that begins with it.
+    part: Option<SharedString>,
+}
+
+impl Row {
+    fn says(&self) -> SharedString {
+        if self.finished { format!("{}, done", self.name).into() } else { self.name.clone() }
+    }
+}
+
 pub struct BookPage {
     pub id: CourseId,
     /// `None` until it is read.
@@ -54,6 +98,11 @@ pub struct BookPage {
     /// What is unfolded. It stays so as long as the tab is open.
     unfolded: HashSet<String>,
     pub scroll: ScrollHandle,
+    /// The list of chapters, and whether the one that is shown has to be brought into sight there.
+    list: ScrollHandle,
+    list_to_page: bool,
+    /// The step that was opened by hand in this chapter, or that none was to be open.
+    pub(super) chosen: Option<Option<LessonStep>>,
     pub focus: FocusHandle,
     pub problem: Option<SharedString>,
     /// The tab it is in.
@@ -102,6 +151,9 @@ impl BookPage {
             page: None,
             unfolded: HashSet::new(),
             scroll: ScrollHandle::new(),
+            list: ScrollHandle::new(),
+            list_to_page: true,
+            chosen: None,
             focus: cx.focus_handle(),
             problem: None,
             tab,
@@ -158,6 +210,7 @@ impl BookPage {
                 } else if !self.page.as_ref().is_some_and(|p| self.pages().contains(p)) {
                     // Their chapter is gone; the core knows where they are in the newer lessons.
                     self.page = Some(at.map_or(Page::Front, |at| Page::Chapter(at.chapter)));
+                    (self.chosen, self.list_to_page) = (None, true);
                     self.scroll.set_offset(point(Pixels::ZERO, Pixels::ZERO));
                 }
             }
@@ -203,15 +256,41 @@ impl BookPage {
         [Page::Front].into_iter().chain(chapters).chain(gone).collect()
     }
 
+    /// The lines of the list of chapters.
+    fn rows(&self) -> Vec<Row> {
+        let mut part = None;
+        let row = |page: Page| {
+            let chapter = match &page {
+                Page::Chapter(id) => self.view.as_ref().and_then(|v| Some((v, v.course.chapter(id)?))),
+                _ => None,
+            };
+            let its_part = chapter.and_then(|(_, chapter)| chapter.part.clone());
+            let begins = its_part != part;
+            part.clone_from(&its_part);
+            Row {
+                name: self.name_of(&page),
+                here: Some(&page) == self.page.as_ref(),
+                finished: chapter.is_some_and(|(v, chapter)| v.is_finished(chapter)),
+                part: its_part.filter(|_| begins).map(SharedString::from),
+                page,
+            }
+        };
+        self.pages().into_iter().map(row).collect()
+    }
+
     /// What was made from something the lessons don't have any more.
     pub(super) fn gone(&self) -> impl Iterator<Item = (usize, &LessonWork)> {
         let all = self.view.iter().flat_map(|v| v.yours.iter().enumerate().map(move |(ix, w)| (v, ix, w)));
         all.filter(|(v, _, w)| v.course.find(&w.at).is_none()).map(|(_, ix, w)| (ix, w))
     }
 
+    pub(super) fn call(&self, v: &CourseView) -> &'static Call {
+        if v.course.is_in_steps() { &COURSE } else { &BOOK }
+    }
+
     fn name_of(&self, page: &Page) -> SharedString {
         match page {
-            Page::Front => "About this book".into(),
+            Page::Front => self.view.as_ref().map_or(&BOOK, |v| self.call(v)).about.into(),
             Page::Gone => "No longer in the lessons".into(),
             Page::Chapter(id) => {
                 let chapter = self.view.as_ref().and_then(|v| v.course.chapter(id));
@@ -258,6 +337,7 @@ impl BookPage {
             cx.spawn(async move |_, _| left.await.ok()).detach();
         }
         self.page = Some(page);
+        (self.chosen, self.list_to_page) = (None, true);
         self.scroll.set_offset(point(Pixels::ZERO, Pixels::ZERO));
         self.to_idea = idea;
         cx.notify();
@@ -416,20 +496,22 @@ impl BookPage {
             .child(div().px(px(4.)).min_w_0().truncate().text_color(c(colors::TEXT)).child(title));
         let there = self.view.as_ref().filter(|v| !v.deleted);
         let me = cx.entity().downgrade();
-        let chapters = there.filter(|_| narrow).map(|_| {
-            let rows: Vec<_> = self.pages().into_iter().map(|p| (self.name_of(&p), Some(&p) == self.page.as_ref(), p)).collect();
-            let me = me.clone();
-            Button::new("lesson-chapters").label("Chapters").small().ghost().dropdown_menu(move |menu, _, _| {
-                rows.iter().fold(menu.max_w(px(420.)), |menu, (name, here, page)| {
-                    let (me, page) = (me.clone(), page.clone());
-                    menu.item(PopupMenuItem::new(name.clone()).checked(*here).on_click(move |_, window, cx| {
+        let chapters = there.filter(|_| narrow).map(|v| {
+            let (rows, me) = (self.rows(), me.clone());
+            Button::new("lesson-chapters").label(self.call(v).all).small().ghost().dropdown_menu(move |menu, _, _| {
+                let menu = if rows.len() > LONG { menu.max_h(px(460.)).scrollable(true) } else { menu };
+                rows.iter().fold(menu.max_w(px(420.)), |menu, row| {
+                    let (me, page) = (me.clone(), row.page.clone());
+                    let menu = row.part.iter().fold(menu, |menu, part| menu.item(PopupMenuItem::label(part.clone())));
+                    // The menu scrolls to the one with the tick as it opens.
+                    menu.item(PopupMenuItem::new(row.says()).checked(row.here).on_click(move |_, window, cx| {
                         me.update(cx, |this, cx| this.open(page.clone(), window, cx)).ok();
                     }))
                 })
             })
         });
         let more = there.map(|v| {
-            let (link, before, id) = (self.link(), v.can_go_back, self.id);
+            let (link, before, id, page) = (self.link(), v.can_go_back, self.id, self.call(v).page);
             Button::new("lessons-more").icon(IconName::Ellipsis).tooltip("More actions").small().ghost().dropdown_menu(
                 move |menu: PopupMenu, _, _| {
                     let item = |label: &'static str, f: fn(&mut Self, &mut Window, &mut Context<Self>)| {
@@ -439,7 +521,7 @@ impl BookPage {
                         })
                     };
                     let link = link.clone().map(|link| {
-                        PopupMenuItem::new("Open the book's page")
+                        PopupMenuItem::new(page)
                             .on_click(move |_, window, cx| crate::source::open(&link, window, cx))
                     });
                     let update = PopupMenuItem::new("Update from a file…")
@@ -454,15 +536,33 @@ impl BookPage {
             .into_any_element()
     }
 
-    fn render_chapters(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let rows = self.pages().into_iter().enumerate().map(|(ix, page)| {
-            let here = Some(&page) == self.page.as_ref();
-            let name = self.name_of(&page);
+    fn render_chapters(&mut self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let mut rows: Vec<AnyElement> = Vec::new();
+        let mut here_at = None;
+        for (ix, row) in self.rows().into_iter().enumerate() {
+            let says = row.says();
+            let Row { page, name, here, finished, part } = row;
             let quiet = matches!(page, Page::Gone);
-            let row = shell::pressable(div().id(("lesson-chapter", ix)), Role::Button, name.clone())
+            rows.extend(part.map(|part| {
+                shell::muted(part.clone())
+                    .id(("lesson-part", ix))
+                    .role(Role::Heading)
+                    .aria_level(2)
+                    .aria_label(part)
+                    .px(px(10.))
+                    .pt(px(14.))
+                    .pb(px(4.))
+                    .text_size(px(12.))
+                    .into_any_element()
+            }));
+            let tick = finished.then(|| div().pt(px(3.)).child(shell::icon(IconName::Check, 13., colors::TEXT_MUTED)));
+            let row = shell::pressable(div().id(("lesson-chapter", ix)), Role::Button, says)
                 .aria_selected(here)
                 .px(px(10.))
                 .py(px(6.))
+                .flex()
+                .flex_row()
+                .gap(px(6.))
                 .rounded(px(6.))
                 .line_height(px(19.))
                 .text_color(c(match (here, quiet) {
@@ -471,17 +571,27 @@ impl BookPage {
                     (false, false) => colors::TEXT_NAV,
                 }))
                 .hover(|s| s.bg(c(colors::HOVER)))
-                .child(name)
+                .child(div().flex_1().min_w_0().child(name))
+                .children(tick)
                 .on_click(cx.listener(move |this, _, window, cx| this.open(page.clone(), window, cx)));
             let row = if here { row.bg(c(colors::HOVER)).font_weight(FontWeight::MEDIUM) } else { row };
-            div().id(("lesson-chapter-row", ix)).role(Role::ListItem).pb(px(2.)).child(row)
-        });
-        let rows: Vec<_> = rows.collect();
+            if here {
+                here_at = Some(rows.len());
+            }
+            let row = div().id(("lesson-chapter-row", ix)).role(Role::ListItem).pb(px(2.)).child(row);
+            rows.push(row.into_any_element());
+        }
+        if std::mem::take(&mut self.list_to_page)
+            && let Some(at) = here_at
+        {
+            self.list.scroll_to_item(at);
+        }
+        let all = self.view.as_ref().map_or(&BOOK, |v| self.call(v)).all;
         cb_ui_kit::scrolls(
             div()
                 .id("lesson-chapters-list")
                 .role(Role::List)
-                .aria_label("Chapters")
+                .aria_label(all)
                 .w(px(220.))
                 .flex_none()
                 .h_full()
@@ -499,6 +609,7 @@ impl BookPage {
                 })
                 .children(rows),
         )
+        .tracked(&self.list)
     }
 
     fn render_page(&mut self, wide: f32, cx: &mut Context<Self>) -> AnyElement {

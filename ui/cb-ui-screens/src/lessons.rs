@@ -1,11 +1,12 @@
 //! Lessons: the books one reads chapter by chapter (`list.rs`), and one book with its chapters and ideas (`book.rs`,
-//! `chapter.rs`). They are added from a file that was written elsewhere (`adding.rs`, `how_to.rs`).
+//! `chapter.rs`, `steps.rs`). They are added from a file that was written elsewhere (`adding.rs`, `how_to.rs`).
 
 mod adding;
 mod book;
 mod chapter;
 mod how_to;
 mod list;
+mod steps;
 
 use cb_types::{CourseId, LessonRef};
 use cb_ui_kit::theme::{c, colors, px};

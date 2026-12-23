@@ -144,6 +144,8 @@ pub enum Screen {
     Video { path: PathBuf },
     /// A video on YouTube watched in the same way, by its id. The title is empty until YouTube has told it.
     YouTube { video: String, title: SharedString },
+    /// Something to read on the web, a page or a PDF, that a lesson goes with. Always "https://".
+    Web { address: String, title: SharedString },
     /// The same essay again, to be read while it is written on the other side. Nothing can be typed in it.
     EssayBeside { doc: DocId },
     /// What was deleted and can be brought back.
@@ -186,6 +188,8 @@ impl Screen {
                 .into(),
             Screen::YouTube { title, .. } if title.is_empty() => Self::YOUTUBE_VIDEO.into(),
             Screen::YouTube { title, .. } => title.clone(),
+            Screen::Web { title, .. } if title.is_empty() => "Web page".into(),
+            Screen::Web { title, .. } => title.clone(),
             Screen::Trash => "Trash".into(),
             Screen::Capture => "Capture".into(),
         }
@@ -202,6 +206,7 @@ impl Screen {
             Screen::Lessons { .. } => IconName::BookMarked,
             Screen::Reading { .. } => IconName::BookOpen,
             Screen::Video { .. } | Screen::YouTube { .. } => IconName::Film,
+            Screen::Web { .. } => IconName::Globe,
             Screen::Trash => IconName::Trash,
             Screen::Capture => IconName::Plus,
         }
@@ -222,6 +227,8 @@ impl Screen {
             (Screen::Reading { id: a }, Screen::Reading { id: b }) => a == b,
             (Screen::Video { path: a }, Screen::Video { path: b }) => a == b,
             (Screen::YouTube { video: a, .. }, Screen::YouTube { video: b, .. }) => a == b,
+            // Two texts can begin on the same page of a PDF.
+            (Screen::Web { address: a, title: t }, Screen::Web { address: b, title: u }) => a == b && t == u,
             (Screen::EssayBeside { doc: a }, Screen::EssayBeside { doc: b }) => a == b,
             (a, b) => a.is_singleton() && a == b,
         }

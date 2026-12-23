@@ -23,7 +23,7 @@ use cb_types::{
     DialogueId, DialogueMode, DialogueQuery, DialogueSummary, DialogueView, DocId, DraftCapture, EntryDetail,
     EntryId, EntryKind, EntryPatch, EntryQuery, EntrySummary, EventSink, ExportFormat, Facets, FolderContents, Folio, HarvestResult,
     HeadlinePref, InsertFormat, InsertPayload, InsertTarget, InsightCandidate, JobId,
-    LessonPlace, LessonRef, LessonSay, LessonsCheck, LessonsFrom, LibraryNodeView, LoadedInfo, ModelRole, ModelStatus, OpenedDoc, Page, Priority,
+    LessonDone, LessonPlace, LessonRef, LessonSay, LessonsCheck, LessonsFrom, LibraryNodeView, LoadedInfo, ModelRole, ModelStatus, OpenedDoc, Page, Priority,
     PullProgressView, QuestionId, RankedResource, RecentDoc, RecoveryChoice, RecoveryItem,
     RefineStyle, Resource, ResourceId, SaveReason, SavedDoc, SearchHit, SearchHitKind, Secrets,
     SecretsPatch, SecretsStatus, SessionState, Settings, SettingsEdit, Shelf, ShutdownReport, SnapshotMeta,
@@ -1233,7 +1233,10 @@ impl CoreApi for CoreImpl {
     }
 
     fn keep_beside(&self, it: cb_types::Beside) -> Pending<()> {
+        // In its turn, as `set_where_stopped`.
+        let mut turn = self.0.essay_line.join();
         self.go(move |c| async move {
+            turn.come().await;
             let doc = it.doc;
             c.store.docs().keep_beside(it).await.ce("Could not keep it")?;
             c.emit(CoreEvent::BesideChanged(doc));
@@ -1242,7 +1245,10 @@ impl CoreApi for CoreImpl {
     }
 
     fn delete_beside(&self, id: cb_types::BesideId) -> Pending<()> {
+        // Not before it is kept.
+        let mut turn = self.0.essay_line.join();
         self.go(move |c| async move {
+            turn.come().await;
             let doc = c.store.docs().mark_beside(id, true).await.ce("Could not delete it")?;
             c.emit(CoreEvent::BesideChanged(doc));
             Ok(())
@@ -1250,7 +1256,9 @@ impl CoreApi for CoreImpl {
     }
 
     fn restore_beside(&self, id: cb_types::BesideId) -> Pending<()> {
+        let mut turn = self.0.essay_line.join();
         self.go(move |c| async move {
+            turn.come().await;
             let doc = c.store.docs().mark_beside(id, false).await.ce("Could not bring it back")?;
             c.emit(CoreEvent::BesideChanged(doc));
             Ok(())
@@ -1262,7 +1270,12 @@ impl CoreApi for CoreImpl {
     }
 
     fn set_where_stopped(&self, doc: DocId, note: Option<String>) -> Pending<()> {
-        self.go(move |c| async move { c.store.docs().set_where_stopped(doc, note).await.ce("Could not keep the note") })
+        // In its turn: an essay that is closed next is not blank if it has such a note.
+        let mut turn = self.0.essay_line.join();
+        self.go(move |c| async move {
+            turn.come().await;
+            c.store.docs().set_where_stopped(doc, note).await.ce("Could not keep the note")
+        })
     }
 
     fn spell_config(&self) -> Pending<SpellConfig> {
@@ -1568,6 +1581,18 @@ impl CoreApi for CoreImpl {
         })
     }
 
+    fn begin_lesson_notes(&self, at: LessonRef) -> Pending<DocId> {
+        let mut turn = self.0.essay_line.join();
+        self.go(move |c| async move {
+            turn.come().await;
+            lessons::begin_notes(&c, at).await
+        })
+    }
+
+    fn mark_lesson_step(&self, id: CourseId, what: LessonDone, done: bool) -> Pending<()> {
+        self.go(move |c| async move { lessons::mark(&c, id, what, done).await })
+    }
+
     fn lesson_of(&self, what: WorkRef) -> Pending<Option<LessonPlace>> {
         self.go(move |c| async move { lessons::place_of(&c, what).await })
     }
@@ -1862,6 +1887,7 @@ pub(crate) async fn open_doc(c: &Core, path: PathBuf, named: Option<String>) -> 
         markdown: is_markdown(&path),
         text: read.text,
         recovery,
+        sheet: lessons::is_sheet(c, meta.id).await,
         meta,
     })
 }

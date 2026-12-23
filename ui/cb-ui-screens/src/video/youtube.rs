@@ -1,23 +1,20 @@
 //! A YouTube video in the video tab: YouTube's own player, in a small web page of ours (`youtube/player.html`) that the
-//! web view of Windows shows on the stage (`youtube/web.rs`).
+//! web view of Windows shows on the stage (`webview.rs`).
 //!
 //! [`YouTubePlayer`] takes the same orders as the player for files. The page tells what the player does, and since it has
 //! buttons of its own, a person can play, pause and jump there too: [`Heard`] tells that apart from our own orders. It
 //! knows nothing of windows or the web, so every case can be tested.
 
-pub(super) mod web;
-
-use std::path::PathBuf;
-use std::sync::OnceLock;
 use std::time::Instant;
 
 use serde_json::{Value, json};
 
 use super::player::{EngineState, PlayerSnapshot};
+use crate::webview::{Fault, Page, What};
 
 /// YouTube wants to know who shows its player: the page says it comes from here. The address is ours alone and never
-/// asked for on the internet, `web.rs` answers for it.
-const PAGE: &str = "https://common.desktop/";
+/// asked for on the internet, `webview.rs` answers for it.
+pub(crate) const PAGE: &str = "https://common.desktop/";
 
 /// The speeds YouTube's player has.
 const SLOWEST: f64 = 0.25;
@@ -40,18 +37,6 @@ const SETTLES_MS: u64 = 1_500;
 /// So long the page may take to say anything.
 const ANSWERS_MS: u64 = 20_000;
 
-static FOLDER: OnceLock<PathBuf> = OnceLock::new();
-
-/// Where the web view keeps what YouTube stores: call once at the start. Without it that is thrown away with the other
-/// temporary files.
-pub fn keep_youtube_in(folder: PathBuf) {
-    let _ = FOLDER.set(folder);
-}
-
-fn folder() -> PathBuf {
-    FOLDER.get().cloned().unwrap_or_else(|| std::env::temp_dir().join("Common YouTube"))
-}
-
 /// Why a video does not play.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Trouble {
@@ -69,6 +54,20 @@ pub enum Trouble {
     /// What else YouTube's player says, with its number.
     Other(i64),
 }
+
+impl From<Fault> for Trouble {
+    fn from(fault: Fault) -> Self {
+        match fault {
+            Fault::NoWebView => Trouble::NoWebView,
+            Fault::Stopped => Trouble::Stopped,
+            Fault::Unreachable => Trouble::Offline,
+        }
+    }
+}
+
+/// Said wherever the web view of Windows is missing.
+pub(crate) const NO_WEB_VIEW: &str = "Microsoft Edge WebView2, a part of Windows that is missing on this PC. It can be \
+                                      downloaded from Microsoft.";
 
 impl Trouble {
     fn of(error: &Value) -> Trouble {
@@ -88,9 +87,7 @@ impl Trouble {
             Trouble::Gone => "This video was removed from YouTube, or it is private.".into(),
             Trouble::Offline => "YouTube could not be reached. Check the internet connection.".into(),
             Trouble::Slow => "YouTube does not answer. Check the internet connection.".into(),
-            Trouble::NoWebView => "Playing YouTube videos needs Microsoft Edge WebView2, a part of Windows that is missing \
-                                   on this PC. It can be downloaded from Microsoft."
-                .into(),
+            Trouble::NoWebView => format!("Playing YouTube videos needs {NO_WEB_VIEW}"),
             Trouble::Stopped => "The player stopped by itself.".into(),
             Trouble::Other(number) => format!("YouTube's player reports a fault (number {number})."),
         }
@@ -410,8 +407,19 @@ impl YouTubePlayer {
     /// Makes the page anew, at the place where it was. It stands still there.
     pub fn try_again(&mut self) {
         let old = &self.heard;
-        let (volume, muted, title) = (old.volume, old.muted, old.title.clone());
-        self.heard = Heard { volume, muted, title, ..Heard::new(&old.video, old.at, old.rate.now) };
+        let same = Heard { title: old.title.clone(), ..Heard::new(&old.video, old.at, old.rate.now) };
+        self.begin_with(same);
+    }
+
+    /// Another video in place of this one, from its beginning.
+    pub fn go_on_with(&mut self, video: &str) {
+        self.begin_with(Heard::new(video, 0., self.heard.rate.now));
+    }
+
+    /// Another page, as loud as the last one.
+    fn begin_with(&mut self, heard: Heard) {
+        let (volume, muted) = (self.heard.volume, self.heard.muted);
+        self.heard = Heard { volume, muted, ..heard };
         self.attempt += 1;
         self.begin_page();
         self.order("volume", volume.now * 100.);
@@ -543,14 +551,18 @@ impl YouTubePlayer {
     }
 
     /// What the web view is to show, now that the page can be seen. The orders go with it once the page takes them.
-    pub fn page(&mut self) -> Page {
+    pub fn attempt(&self) -> u32 {
+        self.attempt
+    }
+
+    pub(crate) fn page(&mut self) -> Page {
         let now = self.now_ms();
         let asked = *self.asked_ms.get_or_insert(now);
         if !self.heard.ready && self.heard.trouble.is_none() && now.saturating_sub(asked) > ANSWERS_MS {
             self.heard.trouble = Some(Trouble::Slow);
         }
         let orders = if self.page_there { std::mem::take(&mut self.orders) } else { Vec::new() };
-        Page { attempt: self.attempt, address: self.address(), orders }
+        Page { what: What::Player, attempt: self.attempt, address: self.address(), orders }
     }
 
     fn address(&self) -> String {
@@ -564,20 +576,6 @@ impl YouTubePlayer {
             at => format!("https://www.youtube.com/watch?v={}&t={at}s", self.heard.video),
         }
     }
-}
-
-/// The page a web view is to show.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Page {
-    attempt: u32,
-    address: String,
-    orders: Vec<String>,
-}
-
-/// An address that may be opened in the browser when the player asks for it.
-fn is_web_address(address: &str) -> bool {
-    let address = address.trim_start().to_ascii_lowercase();
-    address.starts_with("https://") || address.starts_with("http://")
 }
 
 #[cfg(test)]

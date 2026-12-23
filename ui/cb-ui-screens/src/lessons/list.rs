@@ -119,7 +119,7 @@ impl Render for ListPage {
                         .outline()
                         .on_click(move |_, window, cx| add_included(book, window, cx))
                 });
-                alone("Read a book chapter by chapter, and talk its ideas over.")
+                alone("Follow a course lesson by lesson, or read a book chapter by chapter and talk its ideas over.")
                     .child(div().flex().flex_col().gap(px(8.)).children(included))
                     .child(add_button(Button::new("add-lessons").label("Add other lessons").ghost()))
                     .into_any_element()

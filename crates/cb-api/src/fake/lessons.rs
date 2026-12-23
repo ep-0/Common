@@ -7,8 +7,8 @@ use std::path::Path;
 use cb_text::lessons::{self as text, LessonsRead};
 use cb_types::{
     Challenge, CoreEvent, Course, CourseId, CourseSummary, CourseView, DialogueId, DialogueMode,
-    DialogueView, DocId, EntryId, EntryOrigin, KnownLessons, LessonPlace, LessonRef, LessonSay, LessonWork, LessonsCheck,
-    LessonsFrom, Seed, StartDialogue, Timestamp, WorkRef,
+    DialogueView, DocId, EntryId, EntryOrigin, KnownLessons, LessonDone, LessonPlace, LessonRef, LessonSay, LessonWork,
+    LessonsCheck, LessonsFrom, SaveReason, Seed, StartDialogue, Timestamp, WorkRef,
 };
 
 use super::state::{Fx, State, not_found, refused};
@@ -27,6 +27,8 @@ struct FakeEssay {
     begun_at: Timestamp,
     /// The notes that were set aside for it then.
     aside: Vec<EntryId>,
+    /// What the notes on a chapter were given to begin with.
+    sheet: Option<String>,
 }
 
 struct FakeCourse {
@@ -35,6 +37,7 @@ struct FakeCourse {
     course: Course,
     before: Option<String>,
     at: Option<LessonRef>,
+    done: Vec<LessonDone>,
     deleted_at: Option<Timestamp>,
 }
 
@@ -54,6 +57,15 @@ impl FakeCourse {
         let old = std::mem::replace(&mut self.course, new);
         let follow = |at: &LessonRef| text::place_of(&old, at).and_then(|p| text::follow(&self.course, &p));
         self.at = self.at.take().and_then(|at| follow(&at).or_else(|| follow(&LessonRef { idea: None, ..at })));
+        let mut done: Vec<LessonDone> = Vec::new();
+        for LessonDone { chapter, step } in std::mem::take(&mut self.done) {
+            let at = LessonRef { course: self.id, chapter, idea: None };
+            let is = LessonDone { chapter: follow(&at).unwrap_or(at).chapter, step };
+            if !done.contains(&is) {
+                done.push(is);
+            }
+        }
+        self.done = done;
         self.before = Some(std::mem::replace(&mut self.source, source));
     }
 }
@@ -170,6 +182,7 @@ impl State {
             course: c.course.clone(),
             at: c.at(),
             yours: yours.collect(),
+            done: c.done.clone(),
             can_go_back: c.before.is_some(),
             deleted: c.deleted_at.is_some(),
         })
@@ -215,7 +228,8 @@ impl State {
             }
             None => {
                 let id = CourseId::new();
-                let course = FakeCourse { id, source, course: new, before: None, at: None, deleted_at: None };
+                let course =
+                    FakeCourse { id, source, course: new, before: None, at: None, done: Vec::new(), deleted_at: None };
                 self.lessons.courses.push(course);
                 id
             }
@@ -374,9 +388,79 @@ impl State {
                 self.add_to_collection(folio, *note, fx)?;
             }
         }
-        self.lessons.essays.insert(meta.id, FakeEssay { place, begun_at: Timestamp::now(), aside: notes });
+        let essay = FakeEssay { place, begun_at: Timestamp::now(), aside: notes, sheet: None };
+        self.lessons.essays.insert(meta.id, essay);
         fx.emit(CoreEvent::LessonsChanged);
         Ok(meta.id)
+    }
+
+    /// Whether text from before a crash waits for an essay: words that are not only what its notes were begun with.
+    pub(super) fn has_unsaved(&self, doc: DocId) -> bool {
+        self.recovery.item(doc).is_some_and(|left| {
+            let text = left.journal_text.trim();
+            !text.is_empty() && Some(text) != self.begun_with(doc).map(str::trim)
+        })
+    }
+
+    /// The text the notes on a chapter were given to begin with.
+    pub(super) fn begun_with(&self, doc: DocId) -> Option<&str> {
+        self.lessons.essays.get(&doc)?.sheet.as_deref()
+    }
+
+    pub(super) fn begin_lesson_notes(&mut self, at: LessonRef, fx: &mut Fx) -> Result<DocId, CoreError> {
+        let course = self.live_lessons(at.course)?.course.clone();
+        let at = LessonRef { idea: None, ..at };
+        let place = text::place_of(&course, &at).ok_or_else(no_such_idea)?;
+        let Some(chapter) = course.chapter(&at.chapter) else { return Err(no_such_idea()) };
+        let mut dirs = Vec::new();
+        for (place, work) in self.made_from(at.course) {
+            let WorkRef::Essay(doc) = work.what else { continue };
+            if self.begun_with(doc).is_none() {
+                continue;
+            }
+            if text::now_at(&course, &place).at.chapter == at.chapter {
+                return Ok(doc);
+            }
+            dirs.extend(self.library.folder_of(doc));
+        }
+        let dir = match text::most_of(&dirs) {
+            Some(dir) => dir.clone(),
+            None => self.library.folder_called(&cb_types::title::file_stem_for(&course.title))?,
+        };
+        let path = self.library.new_doc(Some(dir), &chapter.title)?;
+        let meta = self.open_doc(&path)?.meta;
+        self.library.named_by_the_app(meta.id);
+        let sheet = text::sheet(&course, chapter);
+        self.library.save(meta.id, sheet.clone(), SaveReason::Autosave)?;
+        // No editor has them yet: what is written here is no change of the person's.
+        self.library.start_editing(meta.id);
+        let essay = FakeEssay { place, begun_at: Timestamp::now(), aside: Vec::new(), sheet: Some(sheet) };
+        self.lessons.essays.insert(meta.id, essay);
+        fx.emit(CoreEvent::LessonsChanged);
+        fx.emit(CoreEvent::ListsChanged);
+        Ok(meta.id)
+    }
+
+    pub(super) fn mark_lesson_step(
+        &mut self,
+        id: CourseId,
+        what: LessonDone,
+        done: bool,
+        fx: &mut Fx,
+    ) -> Result<(), CoreError> {
+        let c = self.live_lessons(id)?;
+        if c.course.chapter(&what.chapter).is_none() {
+            return Err(refused("That chapter is gone", "The lessons were changed. Choose another chapter."));
+        }
+        if c.done.contains(&what) != done {
+            if done {
+                c.done.push(what);
+            } else {
+                c.done.retain(|d| *d != what);
+            }
+            fx.emit(CoreEvent::LessonsChanged);
+        }
+        Ok(())
     }
 
     /// Whether the person set notes aside for an essay. The ones of the chapter it was begun from came by themselves.

@@ -199,6 +199,18 @@ impl RichTextView {
         cx.notify();
     }
 
+    /// The same for notes that were given headings to write under: there is an empty line under each, and the caret is in
+    /// the first.
+    pub fn load_sheet(&mut self, markdown: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.load_markdown(markdown, window, cx);
+        let mut doc = cb_richtext::markdown::parse(markdown);
+        let Some(first) = doc.make_room_under_headings() else { return };
+        self.editor = Editor::new(doc);
+        let first = cb_richtext::edit::Position { block: first, offset: 0 };
+        self.editor.set_selection(cb_richtext::edit::Selection::caret(first));
+        self.mark_saved();
+    }
+
     /// Puts another text in place of this one, as one step that Ctrl+Z takes back, and stays about where it was. Emits no
     /// `Changed` event: whoever replaces it knows what it is.
     pub fn replace_text(&mut self, markdown: &str, window: &mut Window, cx: &mut Context<Self>) {

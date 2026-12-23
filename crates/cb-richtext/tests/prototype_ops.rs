@@ -87,3 +87,18 @@ fn find_is_case_insensitive() {
     assert_eq!(hits[1].1, 4..8);
     assert!(ed.find("", FindOptions::default()).is_empty());
 }
+
+/// Notes that begin with headings get an empty line to write in under each, and what is saved is as before until
+/// something is written there.
+#[test]
+fn there_is_room_under_the_headings_of_a_sheet() {
+    let sheet = "# Forces\n\nFrom a course\n\n## Pairs\n\n## Part\n\n### In it\n\n## With words\n\nThere are some.\n\n## Last\n";
+    let mut doc = cb_richtext::markdown::parse(sheet);
+    let before = doc.blocks.len();
+    let first = doc.make_room_under_headings().expect("room");
+    let empty: Vec<usize> = (0..doc.blocks.len()).filter(|ix| doc.blocks[*ix].inline.is_blank()).collect();
+    assert_eq!(empty.len(), 3, "under Pairs, In it and Last, not under Part, which has a heading of its own");
+    assert_eq!((doc.blocks.len(), doc.blocks[empty[0]].id), (before + 3, first));
+    assert_eq!(Editor::new(doc).to_markdown(), sheet);
+    assert_eq!(cb_richtext::markdown::parse("Only words.\n").make_room_under_headings(), None);
+}

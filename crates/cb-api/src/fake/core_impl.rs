@@ -13,7 +13,7 @@ use cb_types::{
     DialogueId, DialogueMode, DialogueQuery, DialogueSummary, DialogueView, DocId, DraftCapture, EntryDetail,
     EntryId, EntryPatch, EntryQuery, EntrySummary, ExportFormat, Facets, FolderContents, Folio, HarvestResult,
     HeadlinePref, HostState, InsertFormat, InsertPayload, InsertTarget, InsightCandidate, JobId,
-    LessonPlace, LessonRef, LessonSay, LessonsCheck, LessonsFrom, LibraryNodeView, ModelRole, ModelStatus, OpenedDoc, Page, PullProgressView,
+    LessonDone, LessonPlace, LessonRef, LessonSay, LessonsCheck, LessonsFrom, LibraryNodeView, ModelRole, ModelStatus, OpenedDoc, Page, PullProgressView,
     QuestionId, RankedResource, RecentDoc, RecoveryChoice, RecoveryItem, RefineStyle, Resource, ResourceId,
     SaveReason, SavedDoc, SearchHit, SecretsPatch, SecretsStatus, SessionState, Settings, SettingsEdit, Shelf,
     ShutdownReport, SnapshotMeta, SpellConfig, StageSet, StartDialogue, Suggestion,
@@ -493,14 +493,17 @@ impl CoreApi for FakeCore {
 
     fn close_doc(&self, doc: DocId, unsaved: Option<String>, title: Option<String>) -> Pending<()> {
         self.call(move |st, fx| {
-            // Notes set aside for it, or passages put aside with it, keep a blank essay out of the trash.
-            let gathered = st.gathered(st.library.known(doc).unwrap_or(doc));
-            let title = title.as_deref();
+            // Notes set aside for it, passages put aside with it, or text from before a crash that waits for it keep a
+            // blank essay out of the trash.
+            let known = st.library.known(doc).unwrap_or(doc);
+            let gathered = st.gathered(known) || st.has_unsaved(known);
+            let begun = st.begun_with(known).map(str::to_owned);
+            let (title, begun) = (title.as_deref(), begun.as_deref());
             let (named, trashed) = match unsaved {
                 Some(text) => {
-                    st.saving(doc, text, |library, text| library.close(doc, Some(text), title, gathered))?
+                    st.saving(doc, text, |library, text| library.close(doc, Some(text), title, gathered, begun))?
                 }
-                None => st.library.close(doc, None, title, gathered)?,
+                None => st.library.close(doc, None, title, gathered, begun)?,
             };
             st.apply_moves(named, false, fx);
             st.apply_moves(trashed, true, fx);
@@ -936,6 +939,14 @@ impl CoreApi for FakeCore {
 
     fn begin_lesson_essay(&self, at: LessonRef, title: String) -> Pending<DocId> {
         self.call(move |st, fx| st.begin_lesson_essay(&at, &title, fx))
+    }
+
+    fn begin_lesson_notes(&self, at: LessonRef) -> Pending<DocId> {
+        self.call(move |st, fx| st.begin_lesson_notes(at, fx))
+    }
+
+    fn mark_lesson_step(&self, id: CourseId, what: LessonDone, done: bool) -> Pending<()> {
+        self.call(move |st, fx| st.mark_lesson_step(id, what, done, fx))
     }
 
     fn lesson_of(&self, what: WorkRef) -> Pending<Option<LessonPlace>> {

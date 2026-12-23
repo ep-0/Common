@@ -1,9 +1,10 @@
 //! What is open, kept for the next start: the tabs, the one in front, the place in each text, the sidebar, and what was
 //! typed in dialogues and not sent.
 
+use cb_types::links::own_address;
+use cb_types::youtube::is_youtube_id;
 use cb_types::{SessionState, TabState};
 
-use super::youtube::is_youtube_id;
 use super::*;
 
 /// How long a change waits for others before what is open is written.
@@ -42,6 +43,12 @@ fn screen_of(tab: &TabState) -> Option<Screen> {
             let (video, title) = tab.target.split_once(' ').unwrap_or((&tab.target, ""));
             let title = title.to_owned().into();
             is_youtube_id(video).then(|| Screen::YouTube { video: video.to_owned(), title })
+        }
+        TabState::WEB => {
+            let (address, title) = tab.target.split_once(' ').unwrap_or((&tab.target, ""));
+            let title = title.to_owned().into();
+            let address = own_address(address).map(|a| a.url).filter(|url| url.starts_with("https://"))?;
+            Some(Screen::Web { address, title })
         }
         _ => None,
     }
@@ -178,6 +185,7 @@ impl Workspace {
                 Screen::Reading { id } => (TabState::READING, id.to_string()),
                 Screen::Video { path } => (TabState::VIDEO, path.to_string_lossy().into_owned()),
                 Screen::YouTube { video, title } => (TabState::YOUTUBE, format!("{video} {title}").trim_end().to_owned()),
+                Screen::Web { address, title } => (TabState::WEB, format!("{address} {title}").trim_end().to_owned()),
                 _ => nothing(),
             };
             let (caret, scroll_y) = (place.caret, place.scrolled);

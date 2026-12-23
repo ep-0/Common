@@ -46,7 +46,29 @@ Lessons are one plain text file, saved as .md, for one book. Common shows them c
     ### Essay questions
     - A question worth some pages.
 
-Needed are: common-lessons, work and author at the top, and in every chapter at least one idea with one question. All the rest can be left out. An idea can have several passages, questions, misreadings and objections.
+Needed are: common-lessons, work and author at the top, and in every chapter at least one idea with one question, or something to watch, to read or to answer, as below. All the rest can be left out. An idea can have several passages, questions, misreadings and objections.
+
+## A course with videos and texts
+
+A chapter can also be a lesson of a course: something to watch, something to read, and questions. Common shows these as steps, one after the other, and opens each video or text beside a sheet for notes.
+
+    ## Title of the lesson {#short-id}
+    Part: Week 1: Motion
+    Goal: What one can do after this lesson, in one sentence.
+    Watch: What to look out for in the videos.
+    - [Title of the video](https://www.youtube.com/watch?v=aqz-KE-bpKQ) (4 min)
+    Read: What to read, and what can be left out.
+    - [Title of the text](https://openstax.org/details/books/physics)
+    Topics:
+    - a heading for the reader's notes
+    - another heading
+
+    ### Check yourself
+    Question: A question that has a clear answer.
+    Hint: A smaller question that helps.
+    Answer: The answer, and why it is so.
+
+Lessons with the same Part stand together in the list. Every video and every text has a line of its own. Videos have to be on YouTube. A text is a web page or a PDF, and its address begins with https://. To open a PDF at a certain page, add #page= and the number to its address. Such a lesson needs no ideas, but it can have some below these parts, and all the other parts as well. Try every link before you share the file.
 
 ## What makes good lessons
 
@@ -59,7 +81,7 @@ Needed are: common-lessons, work and author at the top, and in every chapter at 
 - Give page or paragraph numbers only if you know them, and name the edition.
 - If scholars disagree about a passage, say so.
 - Put the most important sentences of Text first. In a discussion the AI sees about the first 1,200 characters.
-- Keep it short. At most 200 characters for a title, 2,500 for a text, 400 for a question or a passage, 240 for a point, 300 for a hint, 600 for a misreading, an objection or a reply.
+- Keep it short. At most 200 characters for a title, 2,500 for a text, 400 for a question or a passage, 240 for a point, 300 for a hint or a goal, 600 for a misreading, an objection or a reply, and 1,200 for an answer.
 
 ## If you change the file later
 
@@ -71,4 +93,4 @@ Emphasis, lists and quotations are fine. Pictures, tables and HTML are not shown
 
 ## If you are an AI
 
-Ask which book, which edition and which chapters are wanted if you were not told. Write only what you know about this book. Never invent a quotation, a page number or a chapter: leave it out, and tell the person what you left out. Answer with the file only, from the first line "---" on.
+Ask which book, which edition and which chapters are wanted if you were not told. Write only what you know about this book. Never invent a quotation, a page number, a chapter or a link: leave it out, and tell the person what you left out. Answer with the file only, from the first line "---" on.

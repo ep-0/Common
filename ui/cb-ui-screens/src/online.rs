@@ -18,7 +18,8 @@ use crate::set_status;
 const WHAT_GOES_ONLINE: &str = "Your notes, essays and dialogues stay on this PC, and the AI runs here. To find further \
 reading, a few search words and one sentence on the topic go to Wikipedia, two encyclopedias of philosophy, OpenAlex and \
 Open Library. For a note marked private (the lock where you write it) Common doesn't look online at all. A YouTube video \
-comes from YouTube, which can see when you open it, when you watch it, and when Common starts with it open.";
+comes from YouTube, which can see when you open it, when you watch it, and when Common starts with it open. The web pages \
+and PDFs of a lesson come from their own sites in the same way.";
 
 const OFFLINE: &str = "/network/offline";
 

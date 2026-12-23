@@ -50,7 +50,7 @@ impl Type {
     }
 
     /// Words to be read.
-    fn text(&self) -> Div {
+    pub(super) fn text(&self) -> Div {
         div()
             .font_family(self.font.clone())
             .text_size(px(self.size))
@@ -59,7 +59,7 @@ impl Type {
     }
 
     /// The same, a little smaller, for what is unfolded.
-    fn aside(&self) -> Div {
+    pub(super) fn aside(&self) -> Div {
         self.text().text_size(px(self.size * 0.94)).line_height(px(self.size * 27. / 17.))
     }
 
@@ -80,7 +80,7 @@ impl Type {
 }
 
 /// Tab scrolls the page to this control, as it does to the buttons of the kit.
-fn in_sight(control: Stateful<Div>) -> impl IntoElement {
+pub(super) fn in_sight(control: Stateful<Div>) -> impl IntoElement {
     control.a11y_disabled(false)
 }
 
@@ -90,12 +90,12 @@ fn quiet(id: String, text: &str) -> Div {
 }
 
 /// Plain words that can be selected.
-fn words(id: String, text: &str) -> Div {
+pub(super) fn words(id: String, text: &str) -> Div {
     div().children(plain(&id, text))
 }
 
 /// Text with paragraphs, emphasis, lists and quotations.
-fn rich(id: &str, text: &str) -> Vec<TextView> {
+pub(super) fn rich(id: &str, text: &str) -> Vec<TextView> {
     let mut parts = vec![String::new()];
     for paragraph in text.split_inclusive("\n\n") {
         if parts.last().is_some_and(|p| !p.is_empty() && p.len() + paragraph.len() > PART) {
@@ -172,7 +172,7 @@ fn open_work(what: WorkRef, window: &mut Window, cx: &mut App) {
 
 impl BookPage {
     /// A line that unfolds something. `key` tells it from the others, `about` what it belongs to.
-    fn foldable(
+    pub(super) fn foldable(
         &self,
         key: String,
         says: &'static str,
@@ -221,7 +221,9 @@ impl BookPage {
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let key = |part: &str| format!("{}/{part}", chapter.id);
-        let read = (!chapter.read.is_empty()).then(|| {
+        let in_steps = !chapter.steps().is_empty();
+        // In a step it stands over the texts.
+        let read = (!chapter.read.is_empty() && chapter.documents.is_empty()).then(|| {
             div().pt(px(26.)).child(label("To read")).child(t.text().children(rich(&key("read"), &chapter.read)))
         });
         let argument = (!chapter.argument.is_empty()).then(|| {
@@ -236,14 +238,19 @@ impl BookPage {
                 };
                 t.aside().flex().flex_col().gap(px(6.)).children(chapter.argument.iter().enumerate().map(step)).into_any_element()
             };
-            div().pt(px(16.)).child(self.foldable(key("argument"), "The argument in short", &chapter.title, steps, cx))
+            let says = if in_steps { "The lesson in short" } else { "The argument in short" };
+            div().pt(px(16.)).child(self.foldable(key("argument"), says, &chapter.title, steps, cx))
         });
+        let where_it_is = [chapter.part.as_deref(), chapter.place.as_deref()].into_iter().flatten().collect::<Vec<_>>();
+        let where_it_is = (!where_it_is.is_empty()).then(|| where_it_is.join(" · "));
         let head = t
             .part()
             .pt(px(44.))
             .child(t.heading(key("title"), &chapter.title, 1))
-            .children(chapter.place.as_deref().map(|p| quiet(key("place"), p).pt(px(6.))))
+            .children(where_it_is.map(|p| quiet(key("place"), &p).pt(px(6.))))
+            .children(chapter.goal.as_deref().map(|goal| t.text().pt(px(18.)).child(words(key("goal"), goal))))
             .children(read)
+            .children(in_steps.then(|| self.render_steps(v, chapter, t, cx)))
             .children(argument)
             .into_any_element();
         let ideas = chapter.ideas.iter().enumerate().map(|(ix, idea)| self.render_idea(v, chapter, ix, idea, t, cx));
@@ -438,10 +445,11 @@ impl BookPage {
         });
         let questions: Vec<_> = questions.collect();
         let own = self.own(v, &at);
+        let in_steps = !chapter.steps().is_empty();
         let to_write = (!questions.is_empty() || !own.is_empty()).then(|| {
             div()
                 .pt(px(40.))
-                .child(label("To write about"))
+                .child(label(if questions.is_empty() && in_steps { "Your notes" } else { "To write about" }))
                 .child(div().flex().flex_col().gap(px(14.)).children(questions))
                 .children((!own.is_empty()).then(|| div().pt(px(8.)).children(own.into_iter().map(|(ix, w)| work(ix, w)))))
         });
@@ -451,7 +459,7 @@ impl BookPage {
             .children(terms)
             .children(others)
             .children(to_write)
-            .children(next.map(|next| div().pt(px(48.)).child(self.render_next("Next chapter", next, v, cx))))
+            .children(next.map(|next| div().pt(px(48.)).child(self.render_next(self.call(v).next, next, v, cx))))
             .children(self.render_by(v))
             .into_any_element()
     }
@@ -498,7 +506,7 @@ impl BookPage {
         let by = if course.title.contains(&course.work) { by } else { format!("{by}. {}", course.work) };
         let link = self.link().map(|link| {
             Button::new("lesson-link")
-                .label("Open the book's page")
+                .label(self.call(v).page)
                 .small()
                 .ghost()
                 .on_click(move |_, window, cx| crate::source::open(&link, window, cx))
@@ -515,7 +523,7 @@ impl BookPage {
                 div().pt(px(26.)).child(label("Edition")).child(t.aside().child(words("front-edition".into(), e)))
             }))
             .children(link.map(|link| div().flex().pt(px(16.)).ml(px(-8.)).child(link)))
-            .children(first.map(|first| div().pt(px(36.)).child(self.render_next("First chapter", first, v, cx))))
+            .children(first.map(|first| div().pt(px(36.)).child(self.render_next(self.call(v).first, first, v, cx))))
             .children(self.render_by(v));
         vec![page.into_any_element()]
     }

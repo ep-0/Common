@@ -1,8 +1,8 @@
 //! Lessons: what a person made from them outlives every change to them. None of these cases needs a model.
 
 use cb_types::{
-    Capture, CoreEvent, CourseId, DialogueMode, DialogueQuery, DialogueView, EntryOrigin, LessonPlace, LessonRef,
-    LessonSay, LessonsFrom, SaveReason, TrashRef, TurnOptions, TurnRole, TurnStatus, WorkRef,
+    Capture, CoreEvent, CourseId, DialogueMode, DialogueQuery, DialogueView, EntryOrigin, LessonDone, LessonPlace,
+    LessonRef, LessonSay, LessonStep, LessonsFrom, SaveReason, TrashRef, TurnOptions, TurnRole, TurnStatus, WorkRef,
 };
 
 use super::support::{Ctx, WORK_LIMIT, ensure, fails, ok, run_case};
@@ -22,6 +22,8 @@ pub(super) async fn all(cx: &Ctx) -> Vec<Outcome> {
         lessons_removed_leave_what_was_made,
         an_idea_begins_with_its_question,
         an_essay_begins_from_a_chapter,
+        the_notes_on_a_lesson_begin_with_its_topics,
+        the_steps_of_a_lesson_are_marked,
     );
     out
 }
@@ -222,5 +224,96 @@ pub(super) async fn an_essay_begins_from_a_chapter(cx: &Ctx) -> Result<(), Strin
     is_there(cx, mine).await?;
     let recent = ok("recent_docs", cx.api.recent_docs(0)).await?;
     ensure!(recent.iter().all(|d| d.meta.id != blank), "nor is the blank one among the essays");
+    Ok(())
+}
+
+/// Two lessons of a course called `tok`, each with a video, a text and a question.
+fn in_steps(tok: &str) -> String {
+    let lesson = |title: &str, id: &str| {
+        format!(
+            "## {title} {{#{id}}}\nWatch:\n- [A video](https://www.youtube.com/watch?v=aqz-KE-bpKQ)\n\
+             Read:\n- [A text](https://example.org/{tok}/{id})\nTopics:\n- What moves\n- What rests\n\
+             ### Check yourself\nQuestion: Does it move?\nAnswer: It does.\n"
+        )
+    };
+    let head = format!("---\ncommon-lessons: 1\nid: {tok}\nwork: Course {tok}\nauthor: Somebody\n---\n");
+    head + &lesson("Motion", "one") + &lesson("Rest", "two")
+}
+
+pub(super) async fn the_notes_on_a_lesson_begin_with_its_topics(cx: &Ctx) -> Result<(), String> {
+    let tok = cx.token();
+    let id = add(cx, in_steps(&tok)).await?;
+    let notes = |chapter: &str| cx.api.begin_lesson_notes(at(id, chapter, None));
+    let doc = ok("begin_lesson_notes", notes("one")).await?;
+    let place = ok("lesson_of", cx.api.lesson_of(WorkRef::Essay(doc))).await?;
+    ensure!(place.is_some_and(|p| p.at == at(id, "one", None)), "they belong to the lesson");
+    let opened = ok("open_essay", cx.api.open_essay(doc)).await?;
+    ensure!(opened.sheet && opened.meta.title == "Motion", "it is a sheet for notes: {:?}", opened.meta);
+    let text = opened.text.replace("\r\n", "\n");
+    ensure!(text.starts_with("# Motion\n") && text.contains("\n## What moves\n"), "with headings: {text}");
+    ensure!(text.contains(&format!("https://example.org/{tok}/one")), "and what there is to read: {text}");
+    let folder = opened.meta.path.parent().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned());
+    ensure!(folder.as_deref() == Some(format!("Course {tok}").as_str()), "in a folder for the course: {folder:?}");
+
+    ensure!(ok("again", notes("one")).await? == doc, "there is one sheet for each lesson");
+    let other = ok("begin_lesson_notes", notes("two")).await?;
+    ensure!(other != doc, "another lesson has its own");
+    ok("save_doc", cx.api.save_doc(doc, format!("{text}\nIt does move. {tok}"), SaveReason::Autosave)).await?;
+    for doc in [doc, other] {
+        ok("close_doc", cx.api.close_doc(doc, None, None)).await?;
+    }
+    let yours = ok("course", cx.api.course(id)).await?.yours;
+    ensure!(yours.iter().any(|w| w.what == WorkRef::Essay(doc)), "the ones with words stay: {yours:?}");
+    ensure!(yours.iter().all(|w| w.what != WorkRef::Essay(other)), "where nothing was written they go: {yours:?}");
+    ensure!(ok("again", notes("one")).await? == doc, "they are found again after they were closed");
+    let kept = ok("open_essay", cx.api.open_essay(doc)).await?;
+    ensure!(kept.text.contains("It does move."), "with what was written");
+    let new = ok("begin_lesson_notes", notes("two")).await?;
+    ensure!(new != other, "and new ones can be begun");
+    ok("set_where_stopped", cx.api.set_where_stopped(new, Some(format!("Go on with the video. {tok}")))).await?;
+    ok("close_doc", cx.api.close_doc(new, None, None)).await?;
+    ensure!(ok("again", notes("two")).await? == new, "a note for next time keeps the sheet it was left on");
+    // What was written and taken out again is in the versions, and those go with the sheet.
+    let opened = ok("open_essay", cx.api.open_essay(new)).await?;
+    ok("set_where_stopped", cx.api.set_where_stopped(new, None)).await?;
+    for text in [format!("{}\nIt rests. {tok}", opened.text), opened.text] {
+        ok("save_doc", cx.api.save_doc(new, text, SaveReason::Explicit)).await?;
+    }
+    ok("close_doc", cx.api.close_doc(new, None, None)).await?;
+    ensure!(ok("again", notes("two")).await? == new, "so a sheet with words in its versions stays");
+    fails("notes on a lesson that isn't there", notes("three")).await?;
+    Ok(())
+}
+
+pub(super) async fn the_steps_of_a_lesson_are_marked(cx: &Ctx) -> Result<(), String> {
+    let tok = cx.token();
+    let id = add(cx, in_steps(&tok)).await?;
+    let step = |step: LessonStep| LessonDone { chapter: "one".to_owned(), step };
+    for s in [LessonStep::Watch, LessonStep::Read, LessonStep::Watch] {
+        ok("mark_lesson_step", cx.api.mark_lesson_step(id, step(s), true)).await?;
+    }
+    let v = ok("course", cx.api.course(id)).await?;
+    ensure!(v.done == [step(LessonStep::Watch), step(LessonStep::Read)], "each is marked once: {:?}", v.done);
+    let one = v.course.chapter("one").ok_or("the first lesson")?;
+    ensure!(v.is_done("one", LessonStep::Read) && !v.is_finished(one), "there is a step left");
+    ok("mark_lesson_step", cx.api.mark_lesson_step(id, step(LessonStep::Check), true)).await?;
+    let v = ok("course", cx.api.course(id)).await?;
+    let (one, two) = (v.course.chapter("one").ok_or("one")?, v.course.chapter("two").ok_or("two")?);
+    ensure!(v.is_finished(one) && !v.is_finished(two), "one lesson is finished: {:?}", v.done);
+
+    // Newer lessons keep what was done.
+    let newer = in_steps(&tok).replace("## Motion", "## How things move");
+    ok("updating", cx.api.add_lessons(newer, Some(id))).await?;
+    ok("mark_lesson_step", cx.api.mark_lesson_step(id, step(LessonStep::Read), false)).await?;
+    let v = ok("course", cx.api.course(id)).await?;
+    ensure!(v.done == [step(LessonStep::Watch), step(LessonStep::Check)], "one is no longer done: {:?}", v.done);
+    // A lesson with another id is found by its title, and what is done in it with it.
+    let moved = in_steps(&tok).replace("## Motion {#one}", "## How things move {#uno}");
+    ok("updating", cx.api.add_lessons(moved, Some(id))).await?;
+    let v = ok("course", cx.api.course(id)).await?;
+    let uno = |step: LessonStep| LessonDone { chapter: "uno".to_owned(), step };
+    ensure!(v.done == [uno(LessonStep::Watch), uno(LessonStep::Check)], "they follow the lesson: {:?}", v.done);
+    let nowhere = LessonDone { chapter: "three".to_owned(), step: LessonStep::Read };
+    fails("marking a lesson that isn't there", cx.api.mark_lesson_step(id, nowhere, true)).await?;
     Ok(())
 }

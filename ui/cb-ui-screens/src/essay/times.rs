@@ -65,7 +65,7 @@ impl Times {
         let tall = TALL * (v.typography.zoom / scale()).min(1.);
         let keep = v.locked();
         // While YouTube's player shows, a tooltip would come up under it.
-        let named = !video::is_youtube_in_sight(cx);
+        let named = !crate::webview::is_in_sight(cx);
         let times = of.into_iter().map(|(block, times)| {
             let editor = editor.downgrade();
             let make = move || {

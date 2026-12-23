@@ -1,10 +1,11 @@
 //! The part of a lesson file below its top: chapters, the ideas in them, and what is said about each. Headings and
 //! labels at the beginning of a line give the order; what stands between two of them belongs to the first.
 
-use cb_types::{Chapter, Connection, Course, Idea, LessonQuestion, Objection, Term};
+use cb_types::{Chapter, Connection, Course, Idea, LessonCheck, LessonDocument, LessonQuestion, LessonVideo, Objection, Term};
 
+use super::link::{self, Link};
 use super::passage::{passage, place};
-use super::tidy::{Block, Left, blocks, plain, tidy};
+use super::tidy::{Block, Left, blocks, escape, plain, tidy};
 use super::{Line, Problems, checked_id, slug};
 
 const MOST_CHAPTERS: usize = 200;
@@ -12,6 +13,10 @@ const MOST_IDEAS: usize = 40;
 const MOST_QUESTIONS: usize = 12;
 const MOST_POINTS: usize = 8;
 const MOST_TERMS: usize = 60;
+const MOST_VIDEOS: usize = 20;
+const MOST_DOCUMENTS: usize = 12;
+const MOST_TOPICS: usize = 20;
+const MOST_CHECKS: usize = 12;
 
 const TITLE: usize = 200;
 const TEXT: usize = 2_500;
@@ -20,13 +25,19 @@ const POINT: usize = 240;
 const HINT: usize = 300;
 const AGAINST: usize = 600;
 const PASSAGE: usize = 400;
+const GOAL: usize = 300;
+const ANSWER: usize = 1_200;
 
 /// What the lines being read belong to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Field {
     About,
+    Part,
     Place,
+    Goal,
+    Watch,
     Read,
+    Topics,
     Argument,
     Text,
     Passage,
@@ -39,6 +50,11 @@ enum Field {
     Terms,
     Connects,
     Essays,
+    /// Under "Check yourself", before its first question.
+    Check,
+    CheckQuestion,
+    CheckAnswer,
+    CheckHint,
     /// After a label in the wrong place. That was said; its lines would only make more to say.
     Misplaced,
     /// Under a heading Common doesn't know, where labels mean nothing either.
@@ -49,13 +65,18 @@ impl Field {
     /// The label as it is written in the file.
     fn label(self) -> &'static str {
         match self {
+            Field::Part => "Part:",
             Field::Place => "Place:",
+            Field::Goal => "Goal:",
+            Field::Watch => "Watch:",
             Field::Read => "Read:",
+            Field::Topics => "Topics:",
             Field::Text => "Text:",
             Field::Passage => "Passage:",
-            Field::Question => "Question:",
+            Field::Question | Field::CheckQuestion => "Question:",
+            Field::CheckAnswer => "Answer:",
             Field::Covers => "A good answer covers:",
-            Field::Hint => "Hint:",
+            Field::Hint | Field::CheckHint => "Hint:",
             Field::Misreading => "Misreading:",
             Field::Objection => "Objection:",
             Field::Reply => "Reply:",
@@ -63,8 +84,17 @@ impl Field {
         }
     }
 
-    fn named(label: &str) -> Option<Field> {
+    /// `at` is where the label stands: under "Check yourself" some mean something else, and those that came later mean
+    /// nothing in an idea, where an older file may have a sentence that begins like one.
+    fn named(label: &str, at: Within) -> Option<Field> {
         Some(match label {
+            "question" | "questions" if at == Within::Check => Field::CheckQuestion,
+            "answer" | "answers" if at == Within::Check => Field::CheckAnswer,
+            "hint" | "hints" if at == Within::Check => Field::CheckHint,
+            "part" if at != Within::Idea => Field::Part,
+            "goal" if at != Within::Idea => Field::Goal,
+            "watch" | "to watch" if at != Within::Idea => Field::Watch,
+            "topics" if at != Within::Idea => Field::Topics,
             "place" => Field::Place,
             "read" | "to read" => Field::Read,
             "text" => Field::Text,
@@ -80,6 +110,14 @@ impl Field {
     }
 }
 
+/// What the lines being read stand in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Within {
+    Chapter,
+    Idea,
+    Check,
+}
+
 /// Labels that are often written instead of ours. What follows them would otherwise quietly end up in the wrong place.
 const NOT_OURS: [&str; 14] = [
     "answer", "answers", "points", "key points", "key point", "key idea", "summary", "quote", "quotation", "explanation",
@@ -93,6 +131,7 @@ enum Part<'a> {
     Terms,
     Connects,
     Essays,
+    Check,
 }
 
 impl<'a> Part<'a> {
@@ -103,6 +142,7 @@ impl<'a> Part<'a> {
             "terms" | "term" => return Some(Part::Terms),
             "connects with" | "connects to" | "connections" => return Some(Part::Connects),
             "essay questions" | "essay question" => return Some(Part::Essays),
+            "check yourself" | "check" | "checks" | "self-check" => return Some(Part::Check),
             "idea" => return Some(Part::Idea("")),
             _ => {}
         }
@@ -124,6 +164,11 @@ struct Body<'p> {
     ideas: Vec<(u32, bool)>,
     /// The connections that name a chapter: which one of which chapter, and its line.
     links: Vec<(usize, usize, u32)>,
+    /// Under "Check yourself", and the line of its last question that has no answer yet.
+    checking: bool,
+    asked: Option<u32>,
+    /// "Read:" stood before "Watch:" in this chapter.
+    read_first: bool,
     field: Field,
     /// The lines of the field so far.
     raw: String,
@@ -139,6 +184,9 @@ pub(super) fn read(lines: &[Line<'_>], course: &mut Course, problems: &mut Probl
         chapters: Vec::new(),
         ideas: Vec::new(),
         links: Vec::new(),
+        checking: false,
+        asked: None,
+        read_first: false,
         field: Field::About,
         raw: String::new(),
         at: 0,
@@ -240,7 +288,10 @@ fn label(line: &str) -> Option<(String, String)> {
     let name = name.trim_end();
     let bare = name.trim_end_matches(['*', '_']);
     let mut open = mark.filter(|_| bare.len() == name.len());
-    let name = bare.trim().trim_end_matches(|c: char| c.is_ascii_digit()).trim().to_lowercase();
+    let numbered = bare.trim().to_lowercase();
+    let name = numbered.trim_end_matches(|c: char| c.is_ascii_digit()).trim();
+    // "Part 2: The return" speaks of the book.
+    let name = if name == "part" { numbered.clone() } else { name.to_owned() };
     let mut rest = rest.trim();
     if let Some(r) = open.and_then(|m| rest.strip_prefix(m)) {
         (rest, open) = (r.trim_start(), None);
@@ -250,9 +301,9 @@ fn label(line: &str) -> Option<(String, String)> {
 }
 
 /// The label a line begins with, if it is one of ours.
-fn our_label(line: &str) -> Option<(Field, String)> {
+fn our_label(line: &str, at: Within) -> Option<(Field, String)> {
     let (name, rest) = label(line)?;
-    Some((Field::named(&name)?, rest))
+    Some((Field::named(&name, at)?, rest))
 }
 
 /// A title and the id after it: "A title {#id}".
@@ -287,8 +338,18 @@ impl Body<'_> {
             && self.in_labels()
             && let Some((name, rest)) = label(text)
         {
-            if let Some(field) = Field::named(&name) {
+            if let Some(field) = Field::named(&name, self.within()) {
                 self.labelled(n, field, &rest);
+                return;
+            }
+            let of_chapter = Field::named(&name, Within::Chapter).filter(|_| self.within() == Within::Idea);
+            if let Some(field) = of_chapter {
+                let label = field.label();
+                self.problems.remark(
+                    n,
+                    format!("\"{label}\" belongs under the title of the chapter, so it was read as part of the idea it stands in."),
+                );
+                self.add(n, text);
                 return;
             }
             let start = text.trim_start().trim_start_matches(['-', '+', ' ']);
@@ -306,6 +367,14 @@ impl Body<'_> {
             }
         }
         self.add(n, text);
+    }
+
+    fn within(&self) -> Within {
+        match (self.checking, self.ideas.is_empty()) {
+            (true, _) => Within::Check,
+            (false, true) => Within::Chapter,
+            (false, false) => Within::Idea,
+        }
     }
 
     /// Whether labels mean something here: under a chapter's title and under an idea.
@@ -344,8 +413,9 @@ impl Body<'_> {
             _ => {}
         }
         // "#### Question 1" is a label too.
+        let within = self.within();
         if self.in_labels()
-            && let Some((field, rest)) = our_label(text).or_else(|| our_label(&format!("{text}:")))
+            && let Some((field, rest)) = our_label(text, within).or_else(|| our_label(&format!("{text}:"), within))
         {
             return self.labelled(n, field, &rest);
         }
@@ -355,7 +425,7 @@ impl Body<'_> {
             self.problems.stop(
                 n,
                 format!(
-                    "\"### {name}\" isn't a part {} knows. The parts are Argument, Idea, Terms, Connects with and Essay questions.",
+                    "\"### {name}\" isn't a part {} knows. The parts are Argument, Idea, Check yourself, Terms, Connects with and Essay questions.",
                     cb_types::APP_NAME
                 ),
             );
@@ -380,8 +450,15 @@ impl Body<'_> {
         let chapter = Chapter {
             id: if id.is_empty() { format!("chapter-{}", self.chapters.len() + 1) } else { id },
             title,
+            part: None,
             place: None,
+            goal: None,
+            watch: String::new(),
+            videos: Vec::new(),
             read: String::new(),
+            documents: Vec::new(),
+            topics: Vec::new(),
+            checks: Vec::new(),
             argument: Vec::new(),
             ideas: Vec::new(),
             terms: Vec::new(),
@@ -393,7 +470,10 @@ impl Body<'_> {
     }
 
     fn part(&mut self, n: u32, part: Part<'_>) {
+        self.flush();
+        self.checking = matches!(part, Part::Check);
         let heading = match part {
+            Part::Check => return self.begin(n, Field::Check),
             Part::Argument => return self.begin(n, Field::Argument),
             Part::Terms => return self.begin(n, Field::Terms),
             Part::Connects => return self.begin(n, Field::Connects),
@@ -433,12 +513,39 @@ impl Body<'_> {
         self.problems.length(*line, "the text of this idea", &idea.text, TEXT);
     }
 
+    /// The last question of "Check yourself" is over.
+    fn end_check(&mut self) {
+        if let Some(line) = self.asked.take() {
+            self.problems.stop(line, "this question has no answer. Add a line that begins with \"Answer:\" below it.");
+        }
+    }
+
     fn end_chapter(&mut self) {
+        self.end_check();
+        self.checking = false;
         self.end_idea();
-        let Some((chapter, line, _)) = self.chapters.last() else { return };
-        if chapter.ideas.is_empty() {
+        let Some((chapter, line, _)) = self.chapters.last_mut() else { return };
+        if chapter.ideas.is_empty() && chapter.steps().is_empty() {
             self.problems.stop(*line, "this chapter has no idea. Add \"### Idea: \" and a title.");
         }
+        // What is said of videos that aren't there, as an older file may have it, belongs to what is to be read.
+        if chapter.videos.is_empty() && !chapter.watch.is_empty() {
+            let watch = std::mem::take(&mut chapter.watch);
+            // The first mark of a list or of a quotation has to begin its line.
+            let marked = watch.starts_with(['-', '>']) || watch.trim_start_matches(|c: char| c.is_ascii_digit()).starts_with(". ");
+            let watch = format!("Watch:{}{watch}", if marked { "\n\n" } else { " " });
+            let all = if self.read_first { [std::mem::take(&mut chapter.read), watch] } else { [watch, std::mem::take(&mut chapter.read)] };
+            chapter.read = all.into_iter().filter(|text| !text.is_empty()).collect::<Vec<_>>().join("\n\n");
+        }
+        // And topics are only the headings of the notes on a video or a text.
+        if chapter.videos.is_empty() && chapter.documents.is_empty() && !chapter.topics.is_empty() {
+            if !chapter.read.is_empty() {
+                chapter.read.push_str("\n\n");
+            }
+            chapter.read.push_str("Topics: ");
+            escape(&std::mem::take(&mut chapter.topics).join(", "), &mut chapter.read);
+        }
+        self.read_first = false;
         let ideas = chapter.ideas.iter().zip(&self.ideas).map(|(i, (line, given))| (&i.id, &i.title, *line, *given));
         unique(ideas, "ideas", self.problems);
         self.ideas.clear();
@@ -447,9 +554,23 @@ impl Body<'_> {
     /// A label: what follows belongs to `field`.
     fn labelled(&mut self, n: u32, field: Field, rest: &str) {
         self.begin(n, field);
-        let (label, of_chapter) = (field.label(), matches!(field, Field::Place | Field::Read));
+        if field == Field::CheckQuestion {
+            self.end_check();
+        }
+        let (label, checking) = (field.label(), self.checking);
+        let of_chapter = matches!(field, Field::Part | Field::Place | Field::Goal | Field::Watch | Field::Read | Field::Topics);
+        let of_check = matches!(field, Field::CheckQuestion | Field::CheckAnswer | Field::CheckHint);
         let idea = if self.ideas.is_empty() { None } else { self.chapters.last().and_then(|(c, ..)| c.ideas.last()) };
+        let asked = self.chapters.last().is_some_and(|(c, ..)| !c.checks.is_empty());
         let wrong = match (field, idea) {
+            (Field::CheckAnswer | Field::CheckHint, _) if !asked => {
+                Some(format!("\"{label}\" has no question before it. Put it below one."))
+            }
+            _ if of_check => None,
+            _ if of_chapter && checking => {
+                Some(format!("\"{label}\" belongs to a chapter. Put it under the title of the chapter."))
+            }
+            _ if checking => Some(format!("\"{label}\" belongs to an idea. Add \"### Idea: \" and a title above it.")),
             (_, None) if !of_chapter => {
                 Some(format!("\"{label}\" stands outside an idea. Add \"### Idea: \" and a title above it."))
             }
@@ -490,7 +611,7 @@ impl Body<'_> {
             const GOES_ON: [char; 12] =
                 ['"', '\'', '\u{201C}', '\u{201E}', '\u{AB}', '\u{2018}', '>', '(', '-', '*', '+', '\u{2014}'];
             match self.field {
-                Field::Place => self.begin(n, Field::Read),
+                Field::Place | Field::Part | Field::Goal => self.begin(n, Field::Read),
                 Field::Passage if !next.starts_with(GOES_ON) => self.begin(n, Field::Text),
                 _ => {}
             }
@@ -508,10 +629,14 @@ impl Body<'_> {
     fn flush(&mut self) {
         let (raw, at, field) = (std::mem::take(&mut self.raw), std::mem::take(&mut self.at), self.field);
         let empty = raw.trim().is_empty();
-        if empty && field == Field::Question && at > 0 {
+        if empty && matches!(field, Field::Question | Field::CheckQuestion) && at > 0 {
             self.problems.stop(at, "there is no question after \"Question:\". Write one, or take the line out.");
         }
         if empty || matches!(field, Field::Unknown | Field::Misplaced) {
+            return;
+        }
+        let raw = if matches!(field, Field::Watch | Field::Read) { self.take_links(field, at, &raw) } else { raw };
+        if raw.trim().is_empty() {
             return;
         }
         // The lines after the label may be set in as a whole.
@@ -522,12 +647,21 @@ impl Body<'_> {
 
         let mut left = Vec::new();
         match field {
-            Field::About | Field::Read | Field::Text => {
+            Field::About | Field::Watch | Field::Read | Field::Text | Field::CheckAnswer => {
                 let text = tidy(&raw, &mut left);
+                if field == Field::CheckAnswer {
+                    self.problems.length(at, "this answer", &text, ANSWER);
+                    self.asked = None;
+                }
                 let last = self.chapters.last_mut().map(|(c, ..)| c);
                 let into = match field {
                     Field::About => Some(&mut self.about),
+                    Field::Watch => last.map(|c| {
+                        self.read_first |= !c.read.is_empty();
+                        &mut c.watch
+                    }),
                     Field::Read => last.map(|c| &mut c.read),
+                    Field::CheckAnswer => last.and_then(|c| c.checks.last_mut()).map(|c| &mut c.answer),
                     _ => last.and_then(|c| c.ideas.last_mut()).map(|i| &mut i.text),
                 };
                 if let Some(into) = into.filter(|_| !text.is_empty()) {
@@ -537,7 +671,7 @@ impl Body<'_> {
                     into.push_str(&text);
                 }
             }
-            Field::Place | Field::Hint | Field::Reply => {
+            Field::Part | Field::Place | Field::Goal | Field::Hint | Field::Reply | Field::CheckQuestion | Field::CheckHint => {
                 let text = plain(&raw, &mut left);
                 self.one(field, at, text);
             }
@@ -554,10 +688,88 @@ impl Body<'_> {
         }
     }
 
+    /// Takes the videos or documents out of `raw`, the lines of "Watch:" or "Read:", and gives back what is left.
+    fn take_links(&mut self, field: Field, at: u32, raw: &str) -> String {
+        let Some((chapter, ..)) = self.chapters.last_mut() else { return raw.to_owned() };
+        let mut rest = String::new();
+        for (line, text) in (at..).zip(raw.lines()) {
+            let Some(Link { title, address, after }) = link::in_a_list(text) else {
+                if link::is_meant(text, field == Field::Watch) {
+                    self.problems.remark(
+                        line,
+                        "only the words of this link are shown. To open it from the lesson, give it a line of its own: \"- [Title](https://...) (4 min)\".",
+                    );
+                }
+                rest.push_str(text);
+                rest.push('\n');
+                continue;
+            };
+            self.problems.length(line, "this title", &title, TITLE);
+            if field == Field::Read {
+                match link::to_open(&address) {
+                    Some(address) => chapter.documents.push(LessonDocument { title, address }),
+                    None => {
+                        self.problems.remark(
+                            line,
+                            "only the words of this link are shown. To be opened from the lesson, its address has to begin with \"https://\".",
+                        );
+                        rest.push_str(text);
+                        rest.push('\n');
+                    }
+                }
+            } else {
+                match link::youtube(&address) {
+                    Some((youtube, from_secs)) => {
+                        chapter.videos.push(LessonVideo { title, youtube, from_secs, minutes: link::minutes(&after) });
+                    }
+                    None => {
+                        self.problems.stop(line, "this isn't the link of a video on YouTube. Only those can be watched here.");
+                        rest.push_str(text);
+                        rest.push('\n');
+                    }
+                }
+            }
+            if chapter.videos.len() == MOST_VIDEOS + 1 {
+                self.problems.stop(line, format!("more than {MOST_VIDEOS} videos for one chapter. Leave some out."));
+            }
+            if chapter.documents.len() == MOST_DOCUMENTS + 1 {
+                self.problems.stop(line, format!("more than {MOST_DOCUMENTS} documents for one chapter. Leave some out."));
+            }
+        }
+        rest
+    }
+
     /// The fields there is one of.
     fn one(&mut self, field: Field, at: u32, text: String) {
         let Some((chapter, ..)) = self.chapters.last_mut().filter(|_| !text.is_empty()) else { return };
         match field {
+            Field::Part => {
+                let part = text.replace('\n', " ");
+                self.problems.length(at, "this part", &part, TITLE);
+                chapter.part = Some(part);
+            }
+            Field::Goal => {
+                let goal = text.replace('\n', " ");
+                self.problems.length(at, "this goal", &goal, GOAL);
+                chapter.goal = Some(goal);
+            }
+            Field::CheckQuestion => {
+                self.problems.length(at, "this question", &text, QUESTION);
+                chapter.checks.push(LessonCheck { question: text, answer: String::new(), hint: None });
+                self.asked = Some(at);
+                if chapter.checks.len() == MOST_CHECKS + 1 {
+                    self.problems.stop(at, format!("more than {MOST_CHECKS} questions under \"Check yourself\". Leave some out."));
+                }
+            }
+            Field::CheckHint => {
+                let Some(check) = chapter.checks.last_mut() else { return };
+                let hint = match check.hint.take() {
+                    Some(before) => format!("{before}\n\n{text}"),
+                    None => text,
+                };
+                self.problems.length(at, "this hint", &hint, HINT);
+                check.hint = Some(hint);
+            }
             Field::Place => {
                 let place = text.replace('\n', " ");
                 self.problems.length(at, "this place", &place, TITLE);
@@ -607,6 +819,13 @@ impl Body<'_> {
             match (field, &mut idea) {
                 (Field::Argument, _) => chapter.argument.push(text),
                 (Field::Essays, _) => chapter.essay_questions.push(text),
+                (Field::Topics, _) => {
+                    problems.length(line, "this topic", &text, TITLE);
+                    chapter.topics.push(text.replace('\n', " "));
+                    if chapter.topics.len() == MOST_TOPICS + 1 {
+                        problems.stop(line, format!("more than {MOST_TOPICS} topics for one chapter. Leave some out."));
+                    }
+                }
                 (Field::Connects, _) => {
                     let named = text.trim_start_matches(['{', '[', '(']).strip_prefix('#').map(|named| {
                         let id: String = named.chars().take_while(|c| c.is_alphanumeric() || *c == '-').collect();
@@ -623,6 +842,10 @@ impl Body<'_> {
                     };
                     chapter.connections.push(connection);
                 }
+                (Field::Check, _) => problems.stop(
+                    line,
+                    "under \"Check yourself\" every question begins with \"Question:\", and below it stands its \"Answer:\".",
+                ),
                 (Field::Terms, _) => {
                     let marks = [": ", ":\n", " \u{2013} ", " \u{2014} ", " - ", " = "];
                     let split = marks.iter().filter_map(|m| text.split_once(m)).min_by_key(|(word, _)| word.len());

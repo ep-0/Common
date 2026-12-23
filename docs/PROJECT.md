@@ -22,7 +22,7 @@ Around them: book lessons, a reader for PDF and EPUB books beside the essay, two
 
 It is Rust throughout (edition 2024, Rust 1.100.1, MSVC), about 184,000 lines and 50,000 more of tests, in 23 library crates, 3
 window crates, one binary and one tool (`xtask`). The window is drawn with gpui (`gpui-kit =1.0.0` over `gpui 0.3.0`); there is no
-web view but the one that shows YouTube's own player in a video tab (§7.6). The model is Qwen, run by [Ollama](https://ollama.com) on the same PC. Nothing of the person's writing goes to an online
+web view but for YouTube's own player in a video tab (§7.6) and the web pages and PDFs of a lesson (§7.8). The model is Qwen, run by [Ollama](https://ollama.com) on the same PC. Nothing of the person's writing goes to an online
 model.
 
 **State:** working and in daily use by one person, installed as a commercial app would be (§4). The history is on the git branch `master`, and since 2026-12-21 also in a private repository on GitHub. What is not
@@ -43,7 +43,7 @@ updates (§11).
 | While drafting | Mark a gap and come back to it; put passages aside; write remarks in the margin; number premises that renumber themselves; follow one word through the essay; write the argument out in steps; keep objections until answered; leave a line on where one stopped; see what one has written about this before |
 | Common Book | Catch a thought from anywhere (Ctrl+Alt+J, over any program); quotations recognised with their source and never reworded; reworded notes with the original one click away; tags, related notes, further reading; pinned notes kept at the top; an inbox gone through one at a time; pair two unrelated notes side by side to spark a new essay or dialogue; questions that gather the notes that bear on them |
 | Dialogues | six ways of talking (open, Socratic, devil's advocate, steelman, clarify, critical reader of the essay; the code knows nine more that are not offered, but stored dialogues may use them); four steps of how long the model may think; replies shown only when complete; points kept as notes or objections |
-| Lessons | Study a book chapter by chapter from a lesson file: Descartes' *Meditations*, *Gödel, Escher, Bach*, Hegel's *The Phenomenology of Spirit*, Steinbeck's *East of Eden*, and Liu Cixin's *The Three-Body Problem* are included; others can be added from a file or the clipboard |
+| Lessons | Study a book chapter by chapter from a lesson file: Descartes' *Meditations*, *Gödel, Escher, Bach*, Hegel's *The Phenomenology of Spirit*, Steinbeck's *East of Eden*, and Liu Cixin's *The Three-Body Problem* are included; others can be added from a file or the clipboard. Or follow a **course** lesson by lesson: watch, read, check yourself, with the video or text beside a page for notes that has its headings already. Two on physics are included: *Getting ready for physics* (12 lessons) and *Mechanics*, along MIT 8.01SC (51 lessons in 12 weeks) (§7.8) |
 | Books beside the essay | Open a PDF or EPUB; quote selected words into the essay with a proper footnote (page, or Stephanus/Bekker number for Plato and Aristotle, or "bk. VII"); mark passages, keep them in Common Book, or discuss them; go from a quotation back to its page; read scanned pages with Windows' own text recognition |
 | Videos beside the essay | Open a local video file (`Ctrl+Alt+V`, command palette, or drag-and-drop) or a YouTube video by its link (`Ctrl+Alt+Y`, command palette) beside an essay or notes; automatically pause playback when typing in the other pane or Quick Capture and resume with a short rewind after typing pauses (all customizable in Settings → Video); each paragraph begun meanwhile gets the time in the video in the right margin, and a click on it plays the video from there (§7.7); insert `[m:ss]` timestamps into the open essay (`Ctrl+Alt+T`) with clickable timeline bookmarks, keep timestamped notes in Common Book, and control playback from any pane (`Alt+Space`, `Alt+Left`/`Alt+Right`) |
 | The whole | Two pages side by side; dark and light look, four text sizes; daily backups and restore; reopens where one left off; one copy at a time |
@@ -79,7 +79,8 @@ These came from the person the app is for and have been confirmed many times. A 
 5. **The app must be worth using with the AI switched off.**
 6. **Stop only what was started.** On closing, the app unloads the models it loaded and stops Ollama only if it launched it.
 7. **Never lose words.** Anything that could must have a test.
-8. *Gödel, Escher, Bach* is in copyright: its lesson quotes nothing, and nothing from it may be added.
+8. *Gödel, Escher, Bach* is in copyright: its lesson quotes nothing, and nothing from it may be added. The courses only link to
+   what others teach; goals, questions and answers are in our own words.
 
 The test for any new idea: *does it help someone think or write, and can they ignore it when they don't need it?*
 
@@ -294,7 +295,7 @@ The video tab (`ui/cb-ui-screens/src/video.rs`) gives a file and a YouTube video
 rules (`video/auto_pause.rs`). Only the player differs:
 
 1. The link is read in `ui/cb-ui-kit/src/workspace/youtube.rs`; the tab is `Screen::YouTube` with the video's id and name.
-2. YouTube's own player runs in a small page of ours, `video/youtube/player.html`, which `video/youtube/web.rs` hands to Windows'
+2. YouTube's own player runs in a small page of ours, `video/youtube/player.html`, which `webview.rs` hands to Windows'
    web view (WebView2) from memory under the address `https://common.desktop/`. YouTube wants to know who shows its player and
    refuses without an address (its error 153). No key or account is needed.
 3. The page tells every quarter of a second what the player does; `video/youtube.rs` tells what the person did in YouTube's player
@@ -325,11 +326,42 @@ any program can follow, `[14:22](https://youtu.be/<id>?t=862 "At 14:22 in <name>
   copy of the app older than this lists such a note but cannot open it.
 - **Export:** a time stands before its paragraph; one in a file on this PC is plain text there, because its address names folders.
 
+### 7.8 A course, step by step
+
+A lesson file can hold a course (`assets/lessons/how-to-write-lessons.md`, "A course with videos and texts"): a chapter then has a
+part (a week), a goal, videos on YouTube, texts on the web, topics, and questions with answers. `Chapter::steps` says which of the
+three steps there are (watch, read, check); a chapter without any is a chapter of a book, as before.
+
+- **The page** (`ui/cb-ui-screens/src/lessons/steps.rs`): only the first step that is not done is open. "Done" ticks it and opens
+  the next. What is done is in `app_meta` under `lessons.done.<course>`; there was no need for a migration.
+- **The notes** are an essay that belongs to the chapter (`CoreApi::begin_lesson_notes`), one for each chapter: pressed again, the
+  button opens the same one. It begins with the lesson's title, where it is from and a heading for each topic
+  (`cb-text/src/lessons/sheet.rs`). The empty lines under the headings are only in the editor (`make_room_under_headings`), not in
+  the file. Notes in which nothing was written go when they are closed (`lessons.sheet.<doc>` keeps what they began with). What
+  counts as written: a word in the file, in a version or in the recovery journal, a note for next time, a passage put aside, a note
+  in the margin (`essays.rs::holds_nothing`; the stand-in does the same in `Library::close`).
+- **Side by side:** `Workspace::open_with_notes`. Where there is room for one page only, the notes wait behind the video or text.
+- **A text** is `web_page.rs` (`Screen::Web`), in the web view of `webview.rs` that YouTube's player uses too, with a folder of its
+  own (`cache\web`). Links lead on within the site; others open in the browser, also those that are only led to another site by the
+  server; nothing is downloaded; only `https://`. In Offline mode it asks first. A PDF can be opened at a page with `#page=12` at the
+  end of its address. Whoever comes to the page with the keyboard (F6, Ctrl+Tab) has it in the text at once, and F6 or Tab at its
+  end leads out again. Common's shortcuts work from inside it (`webview::shortcut`): a new one of the whole window has to be
+  known there, and a test says so.
+- **Several videos** of a lesson follow one another in the same tab: "Video 2 of 4" and "Next: …" under the player. Each is another
+  page of the web view with a number of its own (`attempt`), and what the page before still reports is dropped by that number.
+- **An update of the lessons** finds a chapter by its id, or else by its title, and what is done in it goes with it.
+- **The two courses** are files in `assets/lessons/`, listed in `cb_text::lessons::INCLUDED`. The readings of *Mechanics* are pages of
+  MIT's own course book (one PDF of 80 MB). If MIT ever puts another edition there, the page numbers have to be looked up again: some
+  chapters have no text in the PDF, only pictures of it, and the book's own list of contents is off by a page in places.
+- **The book is fetched once.** The web view keeps no file that is larger than an eighth of its cache, so the cache for reading may
+  have 800 MB (`LARGEST_KEPT` in `webview.rs`): the first reading loads 80 MB, the next ones 0.1 MB. It fills only with what is read.
+  MIT gives no answers to its problem sets: the results in the "Practice" lessons were worked out for Common.
+
 ## 8 The window
 
 Screens are in `ui/cb-ui-screens/src/`: `essay.rs` and `essay/`, `book.rs` (Common Book), `dialogue.rs`, `lessons/`, `reader.rs`
 (books), `capture.rs`, `anywhere.rs` (the box over other programs), `settings.rs`, `history.rs`, `trash.rs`, `insert.rs`,
-`welcome.rs`, `video.rs` (lectures, from files and YouTube). The frame around them (sidebar, tabs, two sides, status line) is `ui/cb-ui-kit/src/workspace.rs` and its folder; the
+`welcome.rs`, `video.rs` (lectures, from files and YouTube), `web_page.rs` (the texts of a lesson). The frame around them (sidebar, tabs, two sides, status line) is `ui/cb-ui-kit/src/workspace.rs` and its folder; the
 command palette is `palette.rs` beside it. The kit never depends on the screens; they register a `ScreenFactory`.
 
 - Colours are tokens with a dark and a light value (`theme.rs`), lengths go through `px()` so text size scales, icons must be
@@ -361,14 +393,14 @@ command palette is `palette.rs` beside it. The kit never depends on the screens;
 | F11, F2, Ctrl+Shift+E | Focus mode, rename, export to Word |
 
 **Looking at a screen without opening a window:** the `prototype` example reads `CB_SCREEN` (`essay`, `book`, `dialogue`,
-`settings`, `welcome`, `capture`, `trash`, `lessons`, `reading` for the book in `CB_PDF`, `video` for `CB_VIDEO`, `youtube` for `CB_YOUTUBE`, `capture-window`; `+` after it shows it
+`settings`, `welcome`, `capture`, `trash`, `lessons`, `reading` for the book in `CB_PDF`, `video` for `CB_VIDEO`, `youtube` for `CB_YOUTUBE`, `capture-window`; `lessons` with `CB_COURSE=mechanics-mit-801sc/l4` for a lesson of a course; `+` after it shows it
 in use), `CB_LOOK=light`, `CB_TEXT=1.3`, `CB_SIZE=1440x900`, `CB_BAR` (situations, such as `menu` for a note's menu: search
 `CB_BAR=` in `examples/prototype.rs`), `CB_PDF`, `CB_OPEN`, `CB_DO="press ctrl-h; type x; click X Y"`, and with `CB_SHOT=file.png`
 writes a picture and ends. The app itself takes the first five of `CB_SCREEN`, and `CB_LOG=debug`.
 
 ## 9 Tests
 
-2,505 tests, all passing (2026-12-22), and 33 ignored; a full run needs no network, model or window.
+2,527 tests, all passing (2026-12-22), and 33 ignored; a full run needs no network, model or window.
 
 - The core is tested on a pretend Ollama and pretend web sites (`cb-testkit`, `testdata/scholar`); the window on `FakeCore`,
   headless, driven by keys and clicks (`ui/cb-ui-screens/tests/common/mod.rs`).
@@ -388,7 +420,7 @@ Some test nothing by default. Those in the first three rows pass without doing a
 | `CB_LIVE_NET=1` or `CB_IT_NET=1` | The real scholarly sites: `cb-scholar` |
 | `CB_REAL_EPUB`, `CB_REAL_SCAN`, `CB_REAL_OUT`, `CB_REAL_PAGES` | Real books: run `tools\scripts\trials.ps1`. The books (Plato's *Dialogues*, Standard Ebooks; Taylor's *Aristotle on his Predecessors*, 1907, Internet Archive) are in `testdata\real-books`, not in git |
 | `CB_REAL_VIDEO=<folder>` | Real videos through Windows' own player: `cb-ui-screens/tests/real_video.rs` (run after any change of `video/player.rs`; a name with a letter such as ä belongs in the folder) |
-| the internet | YouTube's real player: `python tools\scripts\youtube_trial.py` plays a video in the trial window, out of sight, and takes pictures (run after any change in `video/youtube/`) |
+| the internet | YouTube's real player: `python tools\scripts\youtube_trial.py` plays a video in the trial window, out of sight, and takes pictures (run after any change in `video/youtube/` or `webview.rs`). With `--course mechanics-mit-801sc/l4` it begins at that lesson, also for its texts |
 | nothing | Known faults waiting to be fixed: `cb-llm/tests/review_*.rs`, `cb-prompts/tests/review_adversarial.rs`; timing tests for release builds |
 
 To see what the real model says: the examples `compare` and `lesson_talks` in `crates/cb-core/examples/` (how to run them is at
@@ -456,10 +488,10 @@ Known small faults:
 - **Text that looks unused may not be:** `app/common/build.rs` embeds `docs/design/brand/app.ico`; a spelling test reads
   `docs/DESIGN.md`; code comments cite `docs/design/*` and `docs/research/*`.
 - **PDF export starts Edge.** It must be started without `__COMPAT_LAYER`, or it starts itself again.
-- **YouTube's player is a window of its own** inside ours and lies over everything gpui draws. Whatever we draw over it (a menu, a
-  dialog, something dragged) is seen only while the player is hidden: `VideoScreen::is_covered`. A new kind of overlay belongs there.
+- **YouTube's player, and a web page, is a window of its own** inside ours and lies over everything gpui draws. Whatever we draw over it (a menu, a
+  dialog, something dragged) is seen only while it is hidden: `webview::is_covered`. A new kind of overlay belongs there.
 - **Never call the web view from inside gpui**, also not by dropping it: such a call lets Windows deliver messages, and gpui panics
-  when one reaches it at work. Its calls are made in the video tab's own loop (`VideoScreen::youtube`), its reports only written down.
+  when one reaches it at work. Its calls are made in the page's own loop (`VideoScreen::youtube`, `WebScreen::new`), its reports only written down.
 - A PC that is already running Ollama is common: it is then used and left alone, also on closing.
 
 ## 13 Other documents

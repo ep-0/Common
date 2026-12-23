@@ -173,8 +173,8 @@ fn main() {
 
     // The words read in the pictures of scanned books, for the next time such a book is opened.
     cb_ui_screens::reader::keep_read_pages_in(dirs.cache.join("read pages"));
-    // What YouTube's player stores, as a browser would keep it.
-    cb_ui_screens::video::keep_youtube_in(dirs.cache.join("youtube"));
+    // What YouTube's player and the pages of lessons store, as a browser would keep it.
+    cb_ui_screens::webview::keep_in(dirs.cache.clone());
 
     gpui_kit::application()
         .with_assets(cb_ui_screens::ScreenAssets)
@@ -277,6 +277,7 @@ fn install_close_handler(
         let again = Rc::clone(&again);
         // Before what is open is remembered. It would be heard until everything is shut down.
         cb_ui_screens::video::pause_all(cx);
+        cb_ui_screens::web_page::close_all(cx);
         let mut unsaved = cb_ui_screens::save_open_essays(cx);
         // After the essays: one that gets its file only now is remembered too, and one that was never begun is not.
         if let Some(workspace) = Workspace::global(cx) {

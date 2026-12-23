@@ -292,7 +292,9 @@ fn open_too(name: &str, window: &mut Window, cx: &mut App) {
         other => return eprintln!("CB_OPEN: what is {other:?}?"),
     };
     ws.update(cx, |ws, cx| match screen {
-        Screen::Reading { .. } | Screen::Video { .. } | Screen::YouTube { .. } => ws.open_to_read(screen, window, cx),
+        Screen::Reading { .. } | Screen::Video { .. } | Screen::YouTube { .. } | Screen::Web { .. } => {
+            ws.open_to_read(screen, window, cx)
+        }
         _ => ws.open(screen, window, cx),
     });
 }
@@ -381,6 +383,11 @@ fn act(step: &str, window: &mut Window, cx: &mut App) {
         "select" => select(window, cx),
         // say paused: what the video does, with these words before it. quit: the end.
         "say" => {
+            let tabs = Workspace::global(cx).map(|ws| ws.read(cx).tabs.iter().map(|t| t.view.view.clone()).collect::<Vec<_>>());
+            for page in tabs.into_iter().flatten().filter_map(|v| v.downcast::<cb_ui_screens::WebScreen>().ok()) {
+                let page = page.read(cx);
+                println!("{with}: {}{}", page.at, if page.has_one_before() { ", can go back" } else { "" });
+            }
             let Some(video) = cb_ui_screens::video::active_video(cx) else { return println!("{with}: no video") };
             let v = video.read(cx);
             let (s, waits) = (&v.snapshot, if v.is_auto_paused() { ", waits for the typing" } else { "" });
@@ -389,6 +396,8 @@ fn act(step: &str, window: &mut Window, cx: &mut App) {
                 s.state, s.position_secs, s.duration_secs, s.rate, s.volume, v.title, s.error
             );
         }
+        // on lesson-read: a click on the button with this id.
+        "on" => window.click(gpui_kit::SharedString::from(with.to_owned()), cx),
         "quit" => cx.quit(),
         // point x y only moves the pointer there.
         "point" => {
@@ -560,6 +569,9 @@ fn lessons(core: &std::sync::Arc<dyn cb_api::CoreApi>, bar: &str) -> Screen {
     if bar == "none" {
         return Screen::Lessons { id: None };
     }
+    if let Ok(course) = std::env::var("CB_COURSE") {
+        return a_course(core, &course);
+    }
     let check = block_on(core.check_lessons(LessonsFrom::Text(cb_text::lessons::INCLUDED[0].text.into()))).expect("the example");
     let id = block_on(core.add_lessons(check.text, None)).expect("added");
     if bar == "front" {
@@ -593,6 +605,29 @@ fn lessons(core: &std::sync::Arc<dyn cb_api::CoreApi>, bar: &str) -> Screen {
     }
     Screen::Lessons { id: (bar != "list").then_some(id) }
 }
+
+/// CB_COURSE=mechanics-mit-801sc/l4: a course that comes with the app, at this lesson. All before it is done, and with
+/// "/l4+" the first step of it too.
+fn a_course(core: &std::sync::Arc<dyn cb_api::CoreApi>, wanted: &str) -> Screen {
+    let (key, lesson) = wanted.split_once('/').unwrap_or((wanted, ""));
+    let (lesson, begun) = lesson.strip_suffix('+').map_or((lesson, false), |l| (l, true));
+    let text = cb_text::lessons::INCLUDED.iter().find(|i| i.text.contains(&format!("\nid: {key}\n"))).expect("a course").text;
+    let id = block_on(core.add_lessons(text.into(), None)).expect("added");
+    let course = block_on(core.course(id)).expect("the lessons").course;
+    let here = course.chapters.iter().position(|c| c.id == lesson).unwrap_or_default();
+    for (ix, chapter) in course.chapters[..=here].iter().enumerate() {
+        for step in chapter.steps().into_iter().take(if ix < here { 3 } else { usize::from(begun) }) {
+            let what = cb_types::LessonDone { chapter: chapter.id.clone(), step };
+            block_on(core.mark_lesson_step(id, what, true)).expect("marked");
+        }
+    }
+    if !lesson.is_empty() {
+        let at = cb_types::LessonRef { course: id, chapter: course.chapters[here].id.clone(), idea: None };
+        block_on(core.leave_off(at)).expect("where they were");
+    }
+    Screen::Lessons { id: Some(id) }
+}
+
 /// CB_BAR=folders: essays in folders, one of which holds a Word document too. With "essay+" some are unfolded.
 fn with_folders(core: &std::sync::Arc<dyn cb_api::CoreApi>) {
     let root = block_on(core.shelf()).expect("the shelf").root;

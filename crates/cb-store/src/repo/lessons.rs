@@ -6,7 +6,7 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-use cb_types::{CourseId, DialogueId, DocId, EntryId, EntryOrigin, LessonPlace, Seed, Timestamp, WorkRef};
+use cb_types::{CourseId, DialogueId, DocId, EntryId, EntryOrigin, LessonDone, LessonPlace, Seed, Timestamp, WorkRef};
 use rusqlite::{Connection, OptionalExtension, params};
 
 use super::docs::{require_doc, stem};
@@ -152,13 +152,15 @@ impl Lessons<'_> {
     }
 
     /// Puts `source` in place of what is there, which is kept as the one before. `at` is where the person is in the new
-    /// lessons. `false`, and nothing done, if other lessons have this key.
+    /// lessons, and `renamed` the chapters that have another id there: old, new. What is done in them stays done. `false`,
+    /// and nothing done, if other lessons have this key.
     pub async fn replace(
         &self,
         id: CourseId,
         key: String,
         source: String,
         at: Option<(String, Option<String>)>,
+        renamed: Vec<(String, String)>,
     ) -> Result<bool, StoreError> {
         self.store
             .write("lessons.replace", move |tx| {
@@ -175,6 +177,18 @@ impl Lessons<'_> {
                     params![id.blob(), key, source, chapter, idea, ts(now())],
                 )
                 .db()?;
+                if !renamed.is_empty() {
+                    let mut all: Vec<LessonDone> = Vec::new();
+                    for mut done in marked(tx, id)? {
+                        if let Some((_, now)) = renamed.iter().find(|(was, _)| *was == done.chapter) {
+                            done.chapter.clone_from(now);
+                        }
+                        if !all.contains(&done) {
+                            all.push(done);
+                        }
+                    }
+                    keep_marked(tx, id, &all)?;
+                }
                 Ok(true)
             })
             .await
@@ -228,6 +242,7 @@ impl Lessons<'_> {
                 for id in ids {
                     let sql = "DELETE FROM courses WHERE id = ?1 AND deleted_at IS NOT NULL";
                     if tx.execute(sql, [id.blob()]).db()? > 0 {
+                        tx.execute("DELETE FROM app_meta WHERE key = ?1", [done_key(id)]).db()?;
                         gone.push(id);
                     }
                 }
@@ -249,6 +264,44 @@ impl Lessons<'_> {
                 Ok(())
             })
             .await
+    }
+
+    /// The steps of these lessons that the person marked as done.
+    pub async fn done(&self, course: CourseId) -> Result<Vec<LessonDone>, StoreError> {
+        let kept = self.store.meta().get(done_key(course)).await?;
+        Ok(kept.and_then(|json| from_json(&json).ok()).unwrap_or_default())
+    }
+
+    /// Marks a step as done, or no longer. `false` if it was so already.
+    pub async fn mark(&self, course: CourseId, what: LessonDone, done: bool) -> Result<bool, StoreError> {
+        self.store
+            .write("lessons.mark", move |tx| {
+                if row_of(tx, course)?.is_none() {
+                    return Err(StoreError::NotFound);
+                }
+                let mut all = marked(tx, course)?;
+                if all.contains(&what) == done {
+                    return Ok(false);
+                }
+                if done {
+                    all.push(what);
+                } else {
+                    all.retain(|d| *d != what);
+                }
+                keep_marked(tx, course, &all)?;
+                Ok(true)
+            })
+            .await
+    }
+
+    /// Remembers that `doc` holds the notes on a chapter, and the text it was given to begin with.
+    pub async fn keep_sheet(&self, doc: DocId, text: String) -> Result<(), StoreError> {
+        self.store.meta().set(sheet_key(doc), text).await
+    }
+
+    /// The text that notes on a chapter were given to begin with. `None` for every other essay.
+    pub async fn sheet(&self, doc: DocId) -> Result<Option<String>, StoreError> {
+        self.store.meta().get(sheet_key(doc)).await
     }
 
     /// Sets these notes aside for an essay by itself, and remembers which, so that they can be told from the ones the
@@ -308,9 +361,37 @@ fn aside_key(doc: DocId) -> String {
     format!("lessons.aside.{doc}")
 }
 
+fn sheet_key(doc: DocId) -> String {
+    format!("lessons.sheet.{doc}")
+}
+
+fn done_key(course: CourseId) -> String {
+    format!("lessons.done.{course}")
+}
+
+/// The steps that are marked as done, inside a change of them.
+fn marked(conn: &Connection, course: CourseId) -> Result<Vec<LessonDone>, StoreError> {
+    let kept: Option<String> = conn
+        .prepare_cached("SELECT value FROM app_meta WHERE key = ?1")
+        .and_then(|mut s| s.query_row([done_key(course)], |r| r.get(0)).optional())
+        .db()?;
+    Ok(kept.and_then(|json| from_json(&json).ok()).unwrap_or_default())
+}
+
+fn keep_marked(conn: &Connection, course: CourseId, all: &[LessonDone]) -> Result<(), StoreError> {
+    conn.execute(
+        "INSERT INTO app_meta(key, value, updated_at) VALUES (?1, ?2, ?3)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+        params![done_key(course), to_json(all)?, ts(now())],
+    )
+    .db()?;
+    Ok(())
+}
+
 /// Removes the folio of a document that is being forgotten if the person set nothing aside in it: as a collection it
 /// would be one they never made.
 pub(super) fn drop_own_folio(conn: &Connection, doc: DocId) -> Result<(), StoreError> {
+    conn.execute("DELETE FROM app_meta WHERE key = ?1", [sheet_key(doc)]).db()?;
     let key = aside_key(doc);
     let kept: Option<String> = conn
         .prepare_cached("SELECT value FROM app_meta WHERE key = ?1")

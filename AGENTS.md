@@ -47,7 +47,7 @@ python tools\scripts\all_tests.py
 ```
 
 It builds everything and runs every test: about 13 minutes for the first build on a fast PC (i7-14700F) and 60 GB in `target`, then
-a minute or two for the tests. It should end with **passed 2505, failed 0, ignored 33**. If PowerShell refuses to run the `.ps1` scripts in `tools\scripts`, start them with
+a minute or two for the tests. It should end with **passed 2527, failed 0, ignored 33**. If PowerShell refuses to run the `.ps1` scripts in `tools\scripts`, start them with
 `powershell -ExecutionPolicy Bypass -File tools\scripts\cargo.ps1 "check --workspace --all-targets"`.
 
 ## What matters most

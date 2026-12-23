@@ -1,19 +1,23 @@
-//! What is begun from an idea in a lesson: a dialogue about it, a note, an essay. And the way back from each of them to
-//! the chapter.
+//! What is begun from an idea in a lesson: a dialogue about it, a note, an essay. What a lesson has to watch and to read,
+//! with the notes on it beside. And the way back from each of them to the chapter.
 
 use std::collections::HashSet;
 use std::rc::Rc;
 use std::sync::Arc;
 
 use cb_api::{CoreApi, CoreError, Pending};
-use cb_types::{Course, EntryOrigin, LessonPlace, LessonRef, NoteSource, WorkRef};
+use cb_types::{
+    Chapter, Course, EntryOrigin, LessonDocument, LessonPlace, LessonRef, LessonVideo, NoteSource, WorkRef,
+};
 use cb_ui_kit::theme::{c, colors, px};
+use cb_ui_kit::workspace::WorkspaceEvent;
 use cb_ui_kit::{PageCommand, Screen, Workspace, shell};
 use gpui_kit::{
     AnyElement, App, Context, Global, InteractiveElement as _, IntoElement as _, ParentElement as _, Role,
     StatefulInteractiveElement as _, Styled as _, Window, div,
 };
 
+use crate::video::{VideoScreen, part_at};
 use crate::{GoToChapter, capture, lessons, set_status, with_workspace};
 
 /// The chapter was taken out of the lessons, or they were deleted for good.
@@ -47,6 +51,89 @@ pub fn begin_essay(at: LessonRef, question: String, window: &mut Window, cx: &mu
         window,
         cx,
     );
+}
+
+/// Opens a video of a lesson with the notes on it beside: `this` one of its `videos`, or else the one that is open
+/// already, or the first.
+pub fn watch(at: LessonRef, videos: &[LessonVideo], this: Option<usize>, window: &mut Window, cx: &mut App) {
+    let this = this.and_then(|ix| videos.get(ix));
+    let shown = |screen: &Screen| match screen {
+        Screen::YouTube { video, .. } => match this {
+            Some(this) => Some(this).filter(|v| v.youtube == *video),
+            None => videos.iter().find(|v| v.youtube == *video),
+        },
+        _ => None,
+    };
+    let open = Workspace::global(cx).and_then(|ws| {
+        ws.read(cx).tabs.iter().find_map(|t| Some((shown(&t.screen)?, t.view.view.clone().downcast::<VideoScreen>().ok())))
+    });
+    let Some(video) = open.as_ref().map(|(video, _)| *video).or(this).or(videos.first()) else { return };
+    let from = match &open {
+        None => Some(video.from_secs).filter(|secs| *secs > 0),
+        // It stays where it is, unless another part of the same video is asked for.
+        Some((_, page)) => {
+            let in_parts = videos.iter().filter(|v| v.youtube == video.youtube).count() > 1;
+            let secs = page.as_ref().map_or(0.0, |page| page.read(cx).snapshot.position_secs);
+            let begins = part_at(videos, &video.youtube, secs).map(|ix| videos[ix].from_secs);
+            this.map(|this| this.from_secs).filter(|from| in_parts && begins != Some(*from))
+        }
+    };
+    let screen = Screen::YouTube { video: video.youtube.clone(), title: video.title.clone().into() };
+    with_notes(at, screen, from, window, cx);
+}
+
+/// Opens a text of a lesson with the notes on it beside.
+pub fn read(at: LessonRef, document: &LessonDocument, window: &mut Window, cx: &mut App) {
+    let screen = Screen::Web { address: document.address.clone(), title: document.title.clone().into() };
+    with_notes(at, screen, None, window, cx);
+}
+
+fn with_notes(at: LessonRef, screen: Screen, from: Option<u32>, window: &mut Window, cx: &mut App) {
+    begin(
+        move |core| core.begin_lesson_notes(at),
+        move |doc, ws, window, cx| {
+            ws.open_with_notes(screen.clone(), Screen::Essay { doc: Some(doc) }, window, cx);
+            if let Some(secs) = from {
+                cx.emit(WorkspaceEvent::VideoAt { screen, secs, play: false });
+            }
+            ws.refresh_lists(cx);
+        },
+        window,
+        cx,
+    );
+}
+
+/// Opens the notes on a lesson beside the page in use, which shows what they are about.
+pub(crate) fn open_notes(at: LessonRef, window: &mut Window, cx: &mut App) {
+    begin(
+        move |core| core.begin_lesson_notes(at),
+        |doc, ws, window, cx| {
+            ws.open_beside(Screen::Essay { doc: Some(doc) }, window, cx);
+            ws.refresh_lists(cx);
+        },
+        window,
+        cx,
+    );
+}
+
+/// The lesson a video or a text belongs to, and its videos.
+#[derive(Clone, Debug)]
+pub(crate) struct InLesson {
+    pub at: LessonRef,
+    pub videos: Vec<LessonVideo>,
+}
+
+/// Looks for the lesson that `has` it: first in the course that was open last, and there where the person is.
+pub(crate) async fn lesson_with(core: Arc<dyn CoreApi>, has: impl Fn(&Chapter) -> bool) -> Option<InLesson> {
+    for course in core.courses().await.ok()? {
+        let Ok(view) = core.course(course.id).await else { continue };
+        let here = view.at.as_ref().and_then(|at| view.course.chapter(&at.chapter));
+        if let Some(chapter) = here.into_iter().chain(&view.course.chapters).find(|c| has(c)) {
+            let at = LessonRef { course: view.id, chapter: chapter.id.clone(), idea: None };
+            return Some(InLesson { at, videos: chapter.videos.clone() });
+        }
+    }
+    None
 }
 
 /// A dialogue or an essay is being begun: a second click on the button must not begin another.

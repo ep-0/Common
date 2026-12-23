@@ -160,7 +160,7 @@ fn finish(cur: &mut String, blocks: &mut Vec<String>) {
 }
 
 /// Plain text as Markdown.
-fn escape(text: &str, out: &mut String) {
+pub(super) fn escape(text: &str, out: &mut String) {
     let mut before = out.chars().next_back();
     let mut chars = text.chars().peekable();
     while let Some(c) = chars.next() {

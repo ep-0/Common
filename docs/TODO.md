@@ -227,6 +227,8 @@ Focused additions borrowed from strong writing and thinking tools, each ignorabl
 52. [x] **The time in the video beside what is written** (M), asked for on 2026-12-21: each paragraph begun while a video is open gets the time in the right margin of the page; a click plays the video from there. "Time links: On/Off" beside "Auto-pause", in the Command Palette and in Settings → Video. Chosen from three pictures: B, in the margin.
 53. [x] **Tab indents a line** (S), asked for on 2026-12-21: at the start of a line it indents it, over a selection every paragraph; Shift+Tab takes it back.
 
+54. [x] **Courses with videos and texts** (L), asked for on 2026-12-22: a lesson can have videos and web pages or PDFs, which open beside notes that have the headings already, and questions to check oneself. Two courses in physics for a beginner come with the app: *Getting ready for physics* and *Mechanics*, along MIT 8.01SC, with the readings in MIT's own book. Chosen from three pictures: B, step by step.
+
 ## Later, if people ask
 
 Videos from other sites than YouTube. Import from Kindle highlights or a folder of Markdown files. Notes grouped into folios. A phone companion for capture.
